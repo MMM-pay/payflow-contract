@@ -61,7 +61,7 @@ parse_budget_toml() {
     # When inside the correct section, look for our call definition
     if [[ "$in_section" == "$section" ]]; then
       # Check if this line defines our call
-      if [[ ! "$found_call" == true ]] && [[ "$line" =~ ^[[:space:]]*${call}[[:space:]]* = ]]; then
+      if [[ "$found_call" != "true" ]] && [[ "$line" =~ ^[[:space:]]*${call}[[:space:]]*\{ ]]; then
         found_call=true
         block="$line"
       fi
@@ -166,6 +166,7 @@ validate_contract() {
   }
 
 # Validate for all three contracts
+pass=true
 validate_contract "subscription"
 validate_contract "plan-registry"
 validate_contract "vault"
