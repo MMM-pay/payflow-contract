@@ -346,18 +346,76 @@ pub struct ExtraCharged {
     pub referrer: Option<Address>,
 }
 
-/// Emitted when the admin changes the protocol fee. Applies to mandates opened
-/// after this point only; existing mandates keep the fee they were opened with.
+/// Emitted when governance changes the protocol fee (#438). Applies to
+/// mandates opened after this point only; existing mandates keep the fee they
+/// were opened with.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FeeChanged {
-    /// Admin account that changed the fee.
+    /// Governance address that authorized the change (the field keeps its
+    /// historical name so the event layout is unchanged).
     #[topic]
     pub admin: Address,
     /// Previous protocol fee in basis points.
     pub old_fee_bps: u32,
     /// New protocol fee in basis points.
     pub new_fee_bps: u32,
+}
+
+/// Emitted when a mandate is moved to its plan's fallback plan after
+/// `downgrade_after_failures` consecutive failed charges (#436). The mandate
+/// keeps its due date and is billed at the fallback plan's lower price from
+/// the next charge on, including the charge that is currently overdue.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateDowngraded {
+    /// Mandate that was downgraded.
+    #[topic]
+    pub mandate_id: u64,
+    /// Merchant owning both plans; the topic a dunning service filters on.
+    #[topic]
+    pub merchant: Address,
+    /// Subscriber whose mandate was downgraded.
+    #[topic]
+    pub subscriber: Address,
+    /// Plan the mandate billed against before the downgrade.
+    pub old_plan_id: u64,
+    /// Fallback plan the mandate bills against now.
+    pub new_plan_id: u64,
+    /// Price per period before the downgrade.
+    pub old_amount: i128,
+    /// Price per period from now on.
+    pub new_amount: i128,
+    /// Billing period in seconds from now on.
+    pub period: u64,
+    /// Consecutive failed charges that triggered the downgrade.
+    pub failed_charges: u32,
+}
+
+/// Emitted when governance changes where the protocol fee is paid (#439).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TreasuryChanged {
+    /// Governance address that authorized the change.
+    #[topic]
+    pub governance: Address,
+    /// Address that received the protocol fee until now.
+    pub old_treasury: Address,
+    /// Address that receives the protocol fee from now on.
+    pub new_treasury: Address,
+}
+
+/// Emitted when the admin binds a governance address on a deployment
+/// upgraded from before #438. Never emitted by a deployment created with the
+/// current constructor, which sets governance at deployment.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GovernanceSet {
+    /// Admin that bound the governance address.
+    #[topic]
+    pub admin: Address,
+    /// Governance address now in force.
+    pub governance: Address,
 }
 
 /// Emitted when the admin pauses or resumes the protocol (#285). Only emitted

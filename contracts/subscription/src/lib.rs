@@ -54,7 +54,12 @@
 //! | `pause_until` | 0 | 0 | 1 (Mandate) | 1 (Mandate) | Extends persistent TTL |
 //! | `refund` | 0 | 0 | 1 (Mandate) | 1 (Mandate) | Token transfer merchant→subscriber |
 //! | `set_seats` | 0 | 0 | 1 (Mandate) | 1 (Mandate) | Extends persistent TTL |
-//! | `set_fee_bps` | 1 (Admin) | 1 (FeeBps) | 0 | 0 | Admin only, extends instance TTL |
+//! | `set_fee_bps` | 1 (Governance) | 1 (FeeBps) | 0 | 0 | Governance only (#438), extends instance TTL |
+//! | `set_treasury` | 3 (Governance, Vault, Treasury) | 1 (Treasury) | 0 | 0 | Governance only (#439), extends instance TTL |
+//! | `set_governance` | 2 (Admin, Governance) | 1 (Governance) | 0 | 0 | Admin, one-shot for pre-#438 deployments |
+//! | `treasury` | 1–2 (Treasury, legacy FeeTo) | 0 | 0 | 0 | |
+//! | `governance` | 1 (Governance) | 0 | 0 | 0 | |
+//! | `flag_failed_charge` | 2 (Vault, PlanRegistry) | 0 | 2–4 (Mandate, FirstFailedCharge, FailedChargeStreak, retry window) | 1–3, + Mandate and seat counts on downgrade | Reads the plan for its downgrade policy (#436) |
 //! | `set_protocol_paused` | 2 (Admin, ProtocolPaused) | 0–1 (ProtocolPaused) | 0 | 0 | Admin only, extends instance TTL |
 //! | `protocol_paused` | 1 (ProtocolPaused) | 0 | 0 | 0 | |
 //! | `extend_merchant_mandates_ttl` | 0 | 0 | ≤101 (count, index slots, Mandates) | 0 | TTL bumps only; page ≤50 |
@@ -129,7 +134,9 @@ pub use events::{
     ProtocolPauseChanged, ReferralPaid, Refunded, SeatsChanged, Subscribed, Upgraded,
     UsageReported,
 };
+pub use events::{GovernanceSet, MandateDowngraded, TreasuryChanged};
 pub use interfaces::{PlanRegistryClient, VaultClient};
+pub use types::FailureStreak;
 pub use types::{
     ChargeQuote, ChargeResult, ChargeSimulation, ContractHealth, DataKey, EstimatedEnd,
     LegacyMandate, Mandate, MandateStatus, MandateSummary, MandateTerms, Plan, PlanChargeTerms,
@@ -152,9 +159,17 @@ const PERSIST_THRESHOLD: u32 = PERSIST_BUMP - DAY_IN_LEDGERS;
 /// contains no floating point arithmetic.
 pub const BPS_DENOMINATOR: i128 = 10_000;
 
-/// Hard ceiling on the protocol fee: 10%. Prevents an admin from setting a
-/// confiscatory fee on mandates that are already open.
-pub const MAX_FEE_BPS: u32 = 1_000;
+/// Hard ceiling on the protocol fee: 10%. Prevents governance from setting a
+/// confiscatory fee on mandates that are already open. Shared with the
+/// governance contract, which refuses to open a vote above it (#438).
+pub const MAX_FEE_BPS: u32 = payflow_shared::MAX_PROTOCOL_FEE_BPS;
+
+/// Minimum spacing between two failed charges that both count toward a
+/// plan's automatic downgrade (#436): one day. `flag_failed_charge` can be
+/// called any number of times on the same missed charge; without the spacing
+/// a keeper could flag it N times in one ledger and downgrade a subscriber
+/// instantly. Spaced out, N counted failures mean N days of failed retries.
+pub const FAILED_CHARGE_COUNT_INTERVAL_SECS: u64 = 24 * 60 * 60;
 
 /// Largest page the index getters return. Each index position is its own
 /// storage entry, and a transaction may touch at most 100 entries in total,
@@ -225,6 +240,11 @@ mod contract {
         MAX_KEEPER_BPS, MAX_PAGE, MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET,
         PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
     };
+    use super::{
+        FailureStreak, GovernanceSet, MandateDowngraded, TreasuryChanged,
+        FAILED_CHARGE_COUNT_INTERVAL_SECS,
+    };
+    use payflow_common::{apply_discount, bps_of, mul_div_trunc};
     use payflow_common::{
         estimated_last_due, load_instance_or_err, load_or_err, next_due_at, prorated_upgrade,
     };
@@ -271,23 +291,37 @@ mod contract {
         /// # Events
         /// Emits no events.
         ///
+        /// `treasury` receives the protocol fee of every charge (#439): in
+        /// production the `payflow-treasury` contract, not the admin's
+        /// account. `governance` is the only address that may later change
+        /// the fee or the treasury (#438): in production the
+        /// `payflow-governance` contract, so both change only by token-holder
+        /// vote.
+        ///
         /// # Errors
         /// Returns [`Error::FeeTooHigh`] if `fee_bps > MAX_FEE_BPS`, or
-        /// [`Error::InvalidAddress`] if `plan_registry` or `vault` is this
-        /// contract, or if `vault` equals `plan_registry`.
+        /// [`Error::InvalidAddress`] if `plan_registry`, `vault`, `treasury`
+        /// or `governance` is this contract, or if `vault` equals
+        /// `plan_registry`.
         pub fn __constructor(
             env: Env,
             admin: Address,
             plan_registry: Address,
             vault: Address,
             fee_bps: u32,
-            fee_to: Address,
+            treasury: Address,
+            governance: Address,
         ) -> Result<(), Error> {
             if fee_bps > MAX_FEE_BPS {
                 return Err(Error::FeeTooHigh);
             }
             let self_addr = env.current_contract_address();
-            if plan_registry == self_addr || vault == self_addr || vault == plan_registry {
+            if plan_registry == self_addr
+                || vault == self_addr
+                || vault == plan_registry
+                || treasury == self_addr
+                || governance == self_addr
+            {
                 return Err(Error::InvalidAddress);
             }
 
@@ -296,7 +330,8 @@ mod contract {
             s.set(&DataKey::PlanRegistry, &plan_registry);
             s.set(&DataKey::Vault, &vault);
             s.set(&DataKey::FeeBps, &fee_bps);
-            s.set(&DataKey::FeeTo, &fee_to);
+            s.set(&DataKey::Treasury, &treasury);
+            s.set(&DataKey::Governance, &governance);
             s.set(&DataKey::NextMandateId, &1u64);
             s.extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
             Ok(())
@@ -808,7 +843,7 @@ mod contract {
 
             // Determine the effective charge amount, applying metering (#35)
             // and discount (#37) before the total-spend cap check.
-            let amount_due = Self::effective_charge_amount(&env, &mandate);
+            let amount_due = Self::effective_charge_amount(&env, &mandate)?;
 
             // A charge that would cross the total-spend cap is not settled at
             // all: a partial debit would bill the subscriber for something the
@@ -840,7 +875,10 @@ mod contract {
                 }
             }
             let partial = charge_amount < amount_due;
-            let next_total = mandate.total_spent + charge_amount;
+            let next_total = mandate
+                .total_spent
+                .checked_add(charge_amount)
+                .ok_or(Error::AmountOverflow)?;
 
             let (fee, tip, referral, merchant_amount) =
                 super::charge::split_amount(&mandate, charge_amount)?;
@@ -854,7 +892,7 @@ mod contract {
             let completed = (mandate.max_charges != 0 && charges_made >= mandate.max_charges)
                 || (mandate.max_total != 0 && next_total >= mandate.max_total);
 
-            let fee_to: Address = Self::cfg_address(&env, DataKey::FeeTo)?;
+            let fee_to: Address = Self::treasury_address(&env)?;
 
             // Build all payment legs for a single vault call. This replaces the
             // three separate calls (merchant+fee split, tip, referral) with one
@@ -1157,7 +1195,7 @@ mod contract {
                 || (mandate.max_total != 0 && next_total >= mandate.max_total);
 
             let vault_addr: Address = Self::cfg_address(&env, DataKey::Vault)?;
-            let fee_to: Address = Self::cfg_address(&env, DataKey::FeeTo)?;
+            let fee_to: Address = Self::treasury_address(&env)?;
             let mut legs = Vec::new(&env);
             legs.push_back((mandate.payout.clone(), merchant_amount));
             if fee > 0 {
@@ -1277,7 +1315,7 @@ mod contract {
                 subscriber: mandate.subscriber.clone(),
                 plan_id: mandate.plan_id,
                 token: mandate.token.clone(),
-                amount: Self::effective_charge_amount(&env, &mandate),
+                amount: Self::effective_charge_amount(&env, &mandate)?,
                 due_at: mandate.next_charge,
                 notice_ledgers,
             }
@@ -1315,9 +1353,17 @@ mod contract {
         /// # Auth
         /// None.
         ///
+        /// Each proven failure, counted at most once per
+        /// [`FAILED_CHARGE_COUNT_INTERVAL_SECS`], also extends the mandate's
+        /// run of consecutive failures (#436). When the run reaches the plan's
+        /// `downgrade_after_failures` and the plan has a `fallback_plan_id`,
+        /// the mandate is moved to the fallback plan and keeps charging there
+        /// at the lower price. A successful `charge` resets the run.
+        ///
         /// # Events
         /// Emits [`ChargeFailed`] on the first flag of a run of failures, and
-        /// nothing otherwise.
+        /// [`MandateUpdated`] plus [`MandateDowngraded`] when the failure
+        /// triggers the plan's automatic downgrade (#436).
         ///
         /// # Errors
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
@@ -1389,30 +1435,37 @@ mod contract {
                 return Err(Error::ChargeWouldSucceed);
             }
 
+            // Notify once per run of failures (#296). Further flags emit
+            // nothing, so retries cannot spam the merchant.
             let key = DataKey::FirstFailedCharge(mandate_id);
-            if env.storage().persistent().has(&key) {
-                // Already notified for this run of failures.
-                return Ok(false);
-            }
-            env.storage().persistent().set(&key, &now);
-            env.storage()
-                .persistent()
-                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            let first_in_run = !env.storage().persistent().has(&key);
+            if first_in_run {
+                env.storage().persistent().set(&key, &now);
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
 
-            ChargeFailed {
-                mandate_id,
-                merchant: mandate.merchant,
-                subscriber: mandate.subscriber,
-                plan_id: mandate.plan_id,
-                token: mandate.token,
-                amount: mandate.amount,
-                due_at: mandate.next_charge,
-                failed_at: now,
-                charges_made: mandate.charges_made,
+                ChargeFailed {
+                    mandate_id,
+                    merchant: mandate.merchant.clone(),
+                    subscriber: mandate.subscriber.clone(),
+                    plan_id: mandate.plan_id,
+                    token: mandate.token.clone(),
+                    amount: mandate.amount,
+                    due_at: mandate.next_charge,
+                    failed_at: now,
+                    charges_made: mandate.charges_made,
+                }
+                .publish(&env);
             }
-            .publish(&env);
 
-            Ok(true)
+            // Every proven failure (spaced at least a day apart) counts
+            // toward the plan's automatic downgrade (#436), whether or not it
+            // was the one that notified.
+            let failures = Self::count_failed_charge(&env, mandate_id, now);
+            Self::downgrade_if_due(&env, mandate, failures)?;
+
+            Ok(first_in_run)
         }
 
         /// When the mandate's current run of failed charges was first flagged
@@ -1533,14 +1586,15 @@ mod contract {
                 // The protocol fee on the difference, at the rate frozen into the
                 // mandate. The keeper tip is not paid here: no charge was
                 // settled, so nobody earned it.
-                let fee = charged
-                    .checked_mul(i128::from(mandate.fee_bps))
-                    .ok_or(Error::AmountOverflow)?
-                    / BPS_DENOMINATOR;
-                let merchant_gross = charged - fee;
+                //
+                // Checked (#441): `bps_of` never forms `charged * fee_bps`,
+                // and is exact for every i128 at fee_bps <= MAX_FEE_BPS.
+                let fee = bps_of(charged, mandate.fee_bps).ok_or(Error::AmountOverflow)?;
+                // 0 <= fee <= charged, so this cannot fail.
+                let merchant_gross = charged.checked_sub(fee).ok_or(Error::AmountOverflow)?;
 
                 let vault_addr: Address = Self::cfg_address(&env, DataKey::Vault)?;
-                let fee_to: Address = Self::cfg_address(&env, DataKey::FeeTo)?;
+                let fee_to: Address = Self::treasury_address(&env)?;
                 let vault = VaultClient::new(&env, &vault_addr);
                 // The prorated difference is settled the same way a charge is:
                 // merchant share and protocol fee from one debit, drawing on
@@ -1904,6 +1958,7 @@ mod contract {
             p.remove(&DataKey::FirstFailedCharge(mandate_id));
             p.remove(&DataKey::ChargeNoticeSent(mandate_id));
             p.remove(&DataKey::PartialShortfall(mandate_id));
+            p.remove(&DataKey::FailedChargeStreak(mandate_id));
             Self::remove_pending_owner(&env, mandate_id);
             Self::write_tombstone(&env, mandate_id);
 
@@ -2087,9 +2142,11 @@ mod contract {
                 return Err(Error::InvalidAmount);
             }
 
+            // Checked (#441): both sides are bounded by what was charged.
             let remaining = super::charge::merchant_received(&mandate)?
-                - Self::read_partial_shortfall(&env, mandate_id)
-                - mandate.refunded;
+                .checked_sub(Self::read_partial_shortfall(&env, mandate_id))
+                .and_then(|left| left.checked_sub(mandate.refunded))
+                .ok_or(Error::AmountOverflow)?;
             if amount > remaining {
                 return Err(Error::RefundExceedsReceived);
             }
@@ -2105,7 +2162,11 @@ mod contract {
                 return Err(Error::UnexpectedTransferAmount);
             }
 
-            mandate.refunded += amount;
+            // amount <= remaining, so refunded stays <= merchant_received.
+            mandate.refunded = mandate
+                .refunded
+                .checked_add(amount)
+                .ok_or(Error::AmountOverflow)?;
             Self::write_mandate(&env, &mandate);
 
             MandateUpdated {
@@ -2195,17 +2256,21 @@ mod contract {
         /// `MAX_FEE_BPS` ceiling still applies.
         ///
         /// # Auth
-        /// Requires authorization from the contract admin.
+        /// Requires authorization from the governance address (#438), not
+        /// the admin. In production that address is the `payflow-governance`
+        /// contract, so the fee changes only through a passed, timelocked
+        /// token-holder vote enacted with `enact_proposal`.
         ///
         /// # Events
-        /// Emits [`FeeChanged`].
+        /// Emits [`FeeChanged`], with the governance address in its `admin`
+        /// field.
         ///
         /// # Errors
-        /// Returns [`Error::NotInitialized`] if no admin is set, or
-        /// [`Error::FeeTooHigh`] if `new_fee_bps > MAX_FEE_BPS`.
+        /// Returns [`Error::NotInitialized`] if no governance address is set,
+        /// or [`Error::FeeTooHigh`] if `new_fee_bps > MAX_FEE_BPS`.
         pub fn set_fee_bps(env: Env, new_fee_bps: u32) -> Result<(), Error> {
-            let admin: Address = Self::cfg_address(&env, DataKey::Admin)?;
-            admin.require_auth();
+            let governance: Address = Self::cfg_address(&env, DataKey::Governance)?;
+            governance.require_auth();
 
             if new_fee_bps > MAX_FEE_BPS {
                 return Err(Error::FeeTooHigh);
@@ -2220,13 +2285,107 @@ mod contract {
                 .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
 
             FeeChanged {
-                admin,
+                admin: governance,
                 old_fee_bps,
                 new_fee_bps,
             }
             .publish(&env);
 
             Ok(())
+        }
+
+        /// Change where the protocol fee of every future charge is paid
+        /// (#439). Charges already settled are unaffected.
+        ///
+        /// # Auth
+        /// Requires authorization from the governance address: the treasury
+        /// can only be changed by a governance vote.
+        ///
+        /// # Events
+        /// Emits [`TreasuryChanged`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no governance address is set,
+        /// or [`Error::InvalidAddress`] if `new_treasury` is this contract or
+        /// the vault (fees sent to either would be stranded).
+        pub fn set_treasury(env: Env, new_treasury: Address) -> Result<(), Error> {
+            let governance: Address = Self::cfg_address(&env, DataKey::Governance)?;
+            governance.require_auth();
+
+            let vault: Address = Self::cfg_address(&env, DataKey::Vault)?;
+            if new_treasury == env.current_contract_address() || new_treasury == vault {
+                return Err(Error::InvalidAddress);
+            }
+
+            let old_treasury = Self::treasury_address(&env)?;
+            env.storage()
+                .instance()
+                .set(&DataKey::Treasury, &new_treasury);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+
+            TreasuryChanged {
+                governance,
+                old_treasury,
+                new_treasury,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Bind the governance address on a deployment upgraded in place from
+        /// before #438, which has none and so could not change its fee at
+        /// all. One-shot: once a governance address exists (always, for a
+        /// deployment created by the current constructor) the admin can never
+        /// set or replace it.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits [`GovernanceSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::AlreadyInitialized`] if a governance address is
+        /// already set, or [`Error::InvalidAddress`] if `governance` is this
+        /// contract.
+        pub fn set_governance(env: Env, governance: Address) -> Result<(), Error> {
+            let admin: Address = Self::cfg_address(&env, DataKey::Admin)?;
+            admin.require_auth();
+
+            if env.storage().instance().has(&DataKey::Governance) {
+                return Err(Error::AlreadyInitialized);
+            }
+            if governance == env.current_contract_address() {
+                return Err(Error::InvalidAddress);
+            }
+            env.storage()
+                .instance()
+                .set(&DataKey::Governance, &governance);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+
+            GovernanceSet { admin, governance }.publish(&env);
+            Ok(())
+        }
+
+        /// Address that receives the protocol fee (#439).
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if neither a treasury nor a
+        /// legacy fee recipient is configured.
+        pub fn treasury(env: Env) -> Result<Address, Error> {
+            Self::treasury_address(&env)
+        }
+
+        /// Address allowed to change the protocol fee and treasury (#438).
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no governance address is set.
+        pub fn governance(env: Env) -> Result<Address, Error> {
+            Self::cfg_address(&env, DataKey::Governance)
         }
 
         /// Pause or resume the whole protocol during an incident (#285).
@@ -2457,7 +2616,10 @@ mod contract {
             let now = env.ledger().timestamp();
             let chargeable = super::lifecycle::active_at(&m, now)
                 && (m.max_charges == 0 || m.charges_made < m.max_charges)
-                && (m.max_total == 0 || m.total_spent.saturating_add(m.amount) <= m.max_total)
+                && (m.max_total == 0
+                    || m.total_spent
+                        .checked_add(m.amount)
+                        .is_some_and(|total| total <= m.max_total))
                 && now >= m.next_charge
                 && !Self::plan_charges_paused(&env, m.plan_id)?;
             let retry_window_ledgers = Self::read_retry_window(&env, mandate_id);
@@ -2589,7 +2751,7 @@ mod contract {
         ) -> Result<ChargeSimulation, Error> {
             let mandate = Self::read_mandate(&env, mandate_id)?;
             let (fee, tip, referral, merchant_amount) = super::charge::split(&mandate)?;
-            let fee_to = Self::cfg_address(&env, DataKey::FeeTo)?;
+            let fee_to = Self::treasury_address(&env)?;
             let now = env.ledger().timestamp();
             let next_total = mandate
                 .total_spent
@@ -2774,11 +2936,12 @@ mod contract {
                 // Integer math only, truncated downwards: a subscriber who plans
                 // against this figure is never told they have more committed than
                 // they do.
-                let contribution = m
-                    .amount
-                    .checked_mul(i128::from(period_secs))
-                    .ok_or(Error::AmountOverflow)?
-                    / i128::from(m.period);
+                //
+                // `mul_div_trunc` (#441) never forms `amount * period_secs`,
+                // so a large price no longer overflows when the quotient fits.
+                let contribution =
+                    mul_div_trunc(m.amount, i128::from(period_secs), i128::from(m.period))
+                        .ok_or(Error::AmountOverflow)?;
                 total = total
                     .checked_add(contribution)
                     .ok_or(Error::AmountOverflow)?;
@@ -3199,7 +3362,7 @@ mod contract {
             // Verify the vault cannot currently cover the charge.
             let vault_addr: Address = Self::cfg_address(&env, DataKey::Vault)?;
             let vault = VaultClient::new(&env, &vault_addr);
-            let charge_amount = Self::effective_charge_amount(&env, &mandate);
+            let charge_amount = Self::effective_charge_amount(&env, &mandate)?;
             if vault.can_debit(
                 &mandate.subscriber,
                 &mandate.token,
@@ -3789,7 +3952,7 @@ mod contract {
 
         /// Effective charge amount for this mandate, applying metering (#35)
         /// and discount (#37). Used by both `charge` and `mark_past_due`.
-        fn effective_charge_amount(env: &Env, mandate: &Mandate) -> i128 {
+        fn effective_charge_amount(env: &Env, mandate: &Mandate) -> Result<i128, Error> {
             let base = if mandate.max_amount > 0 {
                 // Metered mandate: use reported usage, or 0 if none reported yet.
                 env.storage()
@@ -3801,11 +3964,12 @@ mod contract {
             };
 
             if mandate.discount_charges > 0 && mandate.discount_bps > 0 {
-                base.saturating_sub(
-                    base.saturating_mul(i128::from(mandate.discount_bps)) / BPS_DENOMINATOR,
-                )
+                // Checked, not saturating (#441): a saturated product would
+                // silently bill the wrong price. `attach_discount` keeps the
+                // rate below 100%, where this is exact for every i128 amount.
+                apply_discount(base, mandate.discount_bps).ok_or(Error::AmountOverflow)
             } else {
-                base
+                Ok(base)
             }
         }
 
@@ -3879,9 +4043,152 @@ mod contract {
         /// End a mandate's run of failed charges (#296). Removing an absent
         /// key is a no-op, so this is safe on every settled charge.
         fn clear_failed_charge(env: &Env, mandate_id: u64) {
+            let p = env.storage().persistent();
+            p.remove(&DataKey::FirstFailedCharge(mandate_id));
+            // A settled charge also ends the downgrade streak (#436): only
+            // *consecutive* failures count.
+            p.remove(&DataKey::FailedChargeStreak(mandate_id));
+        }
+
+        /// Where the protocol fee is paid (#439): the treasury, or, on a
+        /// deployment upgraded from before #439 that governance has not yet
+        /// pointed at a treasury, the legacy `FeeTo` address.
+        fn treasury_address(env: &Env) -> Result<Address, Error> {
+            if let Some(treasury) = env
+                .storage()
+                .instance()
+                .get::<_, Address>(&DataKey::Treasury)
+            {
+                return Ok(treasury);
+            }
+            Self::cfg_address(env, DataKey::FeeTo)
+        }
+
+        /// Count a proven failed charge toward the mandate's downgrade streak
+        /// (#436) and return the streak length.
+        ///
+        /// A failure is counted only if it is the first of the run or at
+        /// least `FAILED_CHARGE_COUNT_INTERVAL_SECS` after the last counted
+        /// one, so re-flagging the same missed charge in a loop cannot
+        /// fast-forward a downgrade.
+        fn count_failed_charge(env: &Env, mandate_id: u64, now: u64) -> u32 {
+            let key = DataKey::FailedChargeStreak(mandate_id);
+            let p = env.storage().persistent();
+            let mut streak: FailureStreak = p.get(&key).unwrap_or(FailureStreak {
+                count: 0,
+                last_counted_at: 0,
+            });
+            let spaced = now
+                >= streak
+                    .last_counted_at
+                    .saturating_add(FAILED_CHARGE_COUNT_INTERVAL_SECS);
+            if streak.count == 0 || spaced {
+                streak.count = streak.count.saturating_add(1);
+                streak.last_counted_at = now;
+                p.set(&key, &streak);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            }
+            streak.count
+        }
+
+        /// Move `mandate` to its plan's fallback plan once its failure streak
+        /// reaches the plan's `downgrade_after_failures` (#436). Returns
+        /// whether it downgraded.
+        ///
+        /// The registry validated the policy when the merchant set it, but
+        /// plans can be deactivated, fill up or change owner afterwards, so
+        /// every condition is checked again here. A policy that cannot be
+        /// applied right now is skipped rather than failing: the failure
+        /// itself must still be recorded. Metered mandates are never
+        /// downgraded, because their price is the reported usage, not the
+        /// plan's amount.
+        fn downgrade_if_due(env: &Env, mut mandate: Mandate, failures: u32) -> Result<bool, Error> {
+            if mandate.max_amount != 0 {
+                return Ok(false);
+            }
+            let registry: Address = Self::cfg_address(env, DataKey::PlanRegistry)?;
+            let plan = Self::read_plan(env, &registry, mandate.plan_id)?;
+            let Some(fallback_id) = plan.fallback_plan_id else {
+                return Ok(false);
+            };
+            let threshold = plan.downgrade_after_failures;
+            if threshold == 0 || failures < threshold || fallback_id == mandate.plan_id {
+                return Ok(false);
+            }
+            let Ok(fallback) = Self::read_plan(env, &registry, fallback_id) else {
+                return Ok(false);
+            };
+
+            // Never more per charge, and never more per second, than the
+            // subscriber pays now: a downgrade may only lower the price.
+            // Checked (#441); an overflowing comparison skips the downgrade.
+            let cheaper_per_second = fallback
+                .amount
+                .checked_mul(i128::from(mandate.period))
+                .zip(mandate.amount.checked_mul(i128::from(fallback.period)))
+                .is_some_and(|(new_rate, old_rate)| new_rate <= old_rate);
+            if !fallback.active
+                || fallback.merchant != mandate.merchant
+                || !Self::plan_accepts_token(&fallback, &mandate.token)
+                || fallback.amount <= 0
+                || fallback.amount > mandate.amount
+                || fallback.period == 0
+                || !cheaper_per_second
+            {
+                return Ok(false);
+            }
+            if fallback.max_subscribers != 0
+                && Self::plan_open_count(env, fallback_id) >= fallback.max_subscribers
+            {
+                return Ok(false);
+            }
+
+            let mandate_id = mandate.id;
+            let old_plan_id = mandate.plan_id;
+            let old_amount = mandate.amount;
+
+            // Move the seat (#158) and the mandate's terms, exactly as
+            // `upgrade` does. The due date is untouched: the overdue charge
+            // is now billed at the fallback price.
+            Self::plan_open_dec(env, old_plan_id);
+            Self::plan_open_inc(env, fallback_id);
+            mandate.plan_id = fallback_id;
+            mandate.amount = fallback.amount;
+            mandate.period = fallback.period;
+            mandate.keeper_bps = fallback.keeper_bps.min(MAX_KEEPER_BPS);
+            mandate.plan_snapshot = PlanSnapshot {
+                name: fallback.name.clone(),
+                amount: fallback.amount,
+                period: fallback.period,
+            };
+            Self::write_mandate(env, &mandate);
+            // The fallback plan's own policy starts from zero.
             env.storage()
                 .persistent()
-                .remove(&DataKey::FirstFailedCharge(mandate_id));
+                .remove(&DataKey::FailedChargeStreak(mandate_id));
+
+            MandateUpdated {
+                mandate_id,
+                mandate: mandate.clone(),
+            }
+            .publish(env);
+
+            MandateDowngraded {
+                mandate_id,
+                merchant: mandate.merchant.clone(),
+                subscriber: mandate.subscriber.clone(),
+                old_plan_id,
+                new_plan_id: fallback_id,
+                old_amount,
+                new_amount: fallback.amount,
+                period: fallback.period,
+                failed_charges: failures,
+            }
+            .publish(env);
+
+            Self::recompute_committed_revenue(env, old_plan_id);
+            Self::recompute_committed_revenue(env, fallback_id);
+            Ok(true)
         }
 
         fn write_pending_owner(env: &Env, mandate_id: u64, owner: &Address) {
@@ -4029,12 +4336,14 @@ mod contract {
                 let contribution = if mandate.period == period {
                     mandate.amount
                 } else {
-                    mandate
-                        .amount
-                        .checked_mul(i128::from(period))
-                        .ok_or(Error::AmountOverflow)
-                        .unwrap_or(0)
-                        / i128::from(mandate.period)
+                    // Exact via `mul_div_trunc` (#441); only a normalised
+                    // amount that does not fit in i128 contributes nothing.
+                    mul_div_trunc(
+                        mandate.amount,
+                        i128::from(period),
+                        i128::from(mandate.period),
+                    )
+                    .unwrap_or(0)
                 };
                 total = total.checked_add(contribution).unwrap_or(total);
             }

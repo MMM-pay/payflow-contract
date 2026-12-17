@@ -3,9 +3,18 @@
 #
 #   ./scripts/deploy.sh [--dry-run] [--confirm-mainnet] [network] [source-identity]
 #
-# Dependency order is not optional: the subscription contract is constructed
-# with the addresses of the registry and the vault, and the vault must be told
-# which subscription contract may debit it.
+# Dependency order is not optional: the treasury is constructed with the
+# governance contract's address (#439), the subscription contract with the
+# addresses of the registry, the vault, the treasury and governance (#438), and
+# the vault and governance must then be told which subscription contract they
+# serve.
+#
+# Governance (#438) is configured through the environment:
+#   GOV_TOKEN          token whose balances weight votes (required on mainnet;
+#                      defaults to the native asset elsewhere)
+#   GOV_QUORUM         minimum total votes, in token units (default 1000 XLM)
+#   GOV_VOTING_PERIOD  seconds a proposal is open for voting (default 3 days)
+#   GOV_TIMELOCK       seconds between a passed vote and enactment (default 2 days)
 #
 # Writes the resulting deployment details to deployments/<network>.env and
 # deployments/<network>.json.
@@ -71,9 +80,13 @@ fi
 
 DEPLOYER="$(stellar keys address "$SOURCE")"
 ADMIN_OVERRIDE="${ADMIN:-}"
-FEE_TO_OVERRIDE="${FEE_TO:-}"
 ADMIN="${ADMIN_OVERRIDE:-$DEPLOYER}"
-FEE_TO="${FEE_TO_OVERRIDE:-$ADMIN}"
+# Protocol fees go to the treasury contract deployed below (#439), never to the
+# admin's account; FEE_TO is no longer used.
+GOV_TOKEN_OVERRIDE="${GOV_TOKEN:-}"
+GOV_QUORUM="${GOV_QUORUM:-10000000000}"
+GOV_VOTING_PERIOD="${GOV_VOTING_PERIOD:-259200}"
+GOV_TIMELOCK="${GOV_TIMELOCK:-172800}"
 
 if [[ "$NETWORK" == "mainnet" ]]; then
   if [[ "$CONFIRM_MAINNET" != true ]]; then
@@ -84,16 +97,12 @@ if [[ "$NETWORK" == "mainnet" ]]; then
     echo "Mainnet deployment requires ADMIN to be set to the multisig admin address." >&2
     exit 2
   fi
-  if [[ -z "$FEE_TO_OVERRIDE" ]]; then
-    echo "Mainnet deployment requires FEE_TO to be set explicitly." >&2
+  if [[ -z "$GOV_TOKEN_OVERRIDE" ]]; then
+    echo "Mainnet deployment requires GOV_TOKEN, the governance token, to be set explicitly." >&2
     exit 2
   fi
   if [[ "$ADMIN" == "$DEPLOYER" ]]; then
     echo "Mainnet ADMIN must not be the deployer address." >&2
-    exit 2
-  fi
-  if [[ "$FEE_TO" == "$DEPLOYER" ]]; then
-    echo "Mainnet FEE_TO must not be the deployer address." >&2
     exit 2
   fi
   if [[ -z "$RPC_URL" ]]; then
@@ -104,7 +113,8 @@ fi
 
 echo "network : $NETWORK"
 echo "admin   : $ADMIN"
-echo "fee     : ${FEE_BPS}bps -> $FEE_TO"
+echo "fee     : ${FEE_BPS}bps -> treasury contract (deployed below)"
+echo "gov     : quorum $GOV_QUORUM, voting ${GOV_VOTING_PERIOD}s, timelock ${GOV_TIMELOCK}s"
 echo
 
 # Print shell-escaped commands in dry-run mode without running any command that
@@ -122,20 +132,34 @@ if [[ "$DRY_RUN" == true ]]; then
   echo '==> reading latest ledger'
   print_command curl -s -X POST -H 'content-type: application/json' \
     -d '{"jsonrpc":"2.0","id":1,"method":"getLatestLedger"}' "$RPC_URL"
-  echo '==> 1/3 plan-registry'
+  echo '==> 1/5 plan-registry'
   print_command stellar contract deploy --wasm "$WASM_DIR/payflow_plan_registry.wasm" \
     --source "$SOURCE" --network "$NETWORK" -- --admin "$ADMIN"
   echo '    result: <REGISTRY_ID>'
-  echo '==> 2/3 vault'
+  echo '==> 2/5 vault'
   print_command stellar contract deploy --wasm "$WASM_DIR/payflow_vault.wasm" \
     --source "$SOURCE" --network "$NETWORK" -- --admin "$ADMIN" \
     --reserve_cap_bps "$RESERVE_CAP_BPS" --cooldown_ledgers "$COOLDOWN_LEDGERS"
   echo '    result: <VAULT_ID>'
-  echo '==> 3/3 subscription'
+  echo '==> 3/5 governance'
+  print_command stellar contract deploy --wasm "$WASM_DIR/payflow_governance.wasm" \
+    --source "$SOURCE" --network "$NETWORK" -- --admin "$ADMIN" \
+    --token "${GOV_TOKEN_OVERRIDE:-<NATIVE_TOKEN_ID>}" --quorum "$GOV_QUORUM" \
+    --voting_period "$GOV_VOTING_PERIOD" --timelock "$GOV_TIMELOCK"
+  echo '    result: <GOVERNANCE_ID>'
+  echo '==> 4/5 treasury'
+  print_command stellar contract deploy --wasm "$WASM_DIR/payflow_treasury.wasm" \
+    --source "$SOURCE" --network "$NETWORK" -- --governance '<GOVERNANCE_ID>'
+  echo '    result: <TREASURY_ID>'
+  echo '==> 5/5 subscription'
   print_command stellar contract deploy --wasm "$WASM_DIR/payflow_subscription.wasm" \
     --source "$SOURCE" --network "$NETWORK" -- --admin "$ADMIN" \
-    --plan_registry '<REGISTRY_ID>' --vault '<VAULT_ID>' --fee_bps "$FEE_BPS" --fee_to "$FEE_TO"
+    --plan_registry '<REGISTRY_ID>' --vault '<VAULT_ID>' --fee_bps "$FEE_BPS" \
+    --treasury '<TREASURY_ID>' --governance '<GOVERNANCE_ID>'
   echo '    result: <SUBSCRIPTION_ID>'
+  echo '==> binding governance to subscription'
+  print_command stellar contract invoke --id '<GOVERNANCE_ID>' --source "$SOURCE" \
+    --network "$NETWORK" -- set_subscription --admin "$ADMIN" --subscription '<SUBSCRIPTION_ID>'
   echo '==> granting debit rights to subscription'
   print_command stellar contract invoke --id '<VAULT_ID>' --source "$SOURCE" \
     --network "$NETWORK" -- set_subscription --subscription '<SUBSCRIPTION_ID>'
@@ -161,6 +185,8 @@ wasm_sha256() {
 REGISTRY_WASM_SHA256="$(wasm_sha256 payflow_plan_registry.wasm)"
 VAULT_WASM_SHA256="$(wasm_sha256 payflow_vault.wasm)"
 SUBSCRIPTION_WASM_SHA256="$(wasm_sha256 payflow_subscription.wasm)"
+GOVERNANCE_WASM_SHA256="$(wasm_sha256 payflow_governance.wasm)"
+TREASURY_WASM_SHA256="$(wasm_sha256 payflow_treasury.wasm)"
 
 # deploy <wasm> [constructor args...]
 # stderr is left alone on purpose: hiding it made a failed deploy
@@ -181,16 +207,29 @@ START_LEDGER="$(curl -s -X POST -H 'content-type: application/json' \
 # Each contract takes its configuration as constructor arguments, so it is
 # deployed and configured in one transaction and there is no window in which
 # someone else could claim it.
-echo "==> 1/3 plan-registry"
+TOKEN="$(stellar contract id asset --asset native --network "$NETWORK" | tail -1)"
+GOV_TOKEN="${GOV_TOKEN_OVERRIDE:-$TOKEN}"
+
+echo "==> 1/5 plan-registry"
 REGISTRY="$(deploy payflow_plan_registry.wasm --admin "$ADMIN")"
 
-echo "==> 2/3 vault"
+echo "==> 2/5 vault"
 VAULT="$(deploy payflow_vault.wasm --admin "$ADMIN" --reserve_cap_bps "$RESERVE_CAP_BPS" \
   --cooldown_ledgers "$COOLDOWN_LEDGERS")"
 
-echo "==> 3/3 subscription"
+# Fee changes and treasury changes go through a token-holder vote (#438).
+echo "==> 3/5 governance"
+GOVERNANCE="$(deploy payflow_governance.wasm --admin "$ADMIN" --token "$GOV_TOKEN" \
+  --quorum "$GOV_QUORUM" --voting_period "$GOV_VOTING_PERIOD" --timelock "$GOV_TIMELOCK")"
+
+# Protocol fees accrue here; only a governance vote can move them (#439).
+echo "==> 4/5 treasury"
+TREASURY="$(deploy payflow_treasury.wasm --governance "$GOVERNANCE")"
+
+echo "==> 5/5 subscription"
 SUBSCRIPTION="$(deploy payflow_subscription.wasm --admin "$ADMIN" \
-  --plan_registry "$REGISTRY" --vault "$VAULT" --fee_bps "$FEE_BPS" --fee_to "$FEE_TO")"
+  --plan_registry "$REGISTRY" --vault "$VAULT" --fee_bps "$FEE_BPS" \
+  --treasury "$TREASURY" --governance "$GOVERNANCE")"
 
 # Both contracts are wired to the subscription after all three contracts exist.
 echo "==> granting debit rights to subscription"
@@ -201,7 +240,9 @@ echo "==> configuring subscription address in plan registry"
 stellar contract invoke --id "$REGISTRY" --source "$SOURCE" --network "$NETWORK" \
   -- set_subscription_contract --subscription "$SUBSCRIPTION" >/dev/null
 
-TOKEN="$(stellar contract id asset --asset native --network "$NETWORK" | tail -1)"
+echo "==> binding governance to subscription"
+stellar contract invoke --id "$GOVERNANCE" --source "$SOURCE" --network "$NETWORK" \
+  -- set_subscription --admin "$ADMIN" --subscription "$SUBSCRIPTION" >/dev/null
 
 mkdir -p deployments
 cat > "deployments/$NETWORK.env" <<EOF
@@ -209,12 +250,17 @@ cat > "deployments/$NETWORK.env" <<EOF
 NETWORK=$NETWORK
 ADMIN=$ADMIN
 FEE_BPS=$FEE_BPS
-FEE_TO=$FEE_TO
 RESERVE_CAP_BPS=$RESERVE_CAP_BPS
 COOLDOWN_LEDGERS=$COOLDOWN_LEDGERS
 PLAN_REGISTRY_ID=$REGISTRY
 VAULT_ID=$VAULT
 SUBSCRIPTION_ID=$SUBSCRIPTION
+GOVERNANCE_ID=$GOVERNANCE
+TREASURY_ID=$TREASURY
+GOV_TOKEN=$GOV_TOKEN
+GOV_QUORUM=$GOV_QUORUM
+GOV_VOTING_PERIOD=$GOV_VOTING_PERIOD
+GOV_TIMELOCK=$GOV_TIMELOCK
 TOKEN_ID=$TOKEN
 START_LEDGER=$START_LEDGER
 EOF
@@ -223,32 +269,40 @@ jq -n \
   --arg NETWORK "$NETWORK" \
   --arg ADMIN "$ADMIN" \
   --arg FEE_BPS "$FEE_BPS" \
-  --arg FEE_TO "$FEE_TO" \
   --arg RESERVE_CAP_BPS "$RESERVE_CAP_BPS" \
   --arg COOLDOWN_LEDGERS "$COOLDOWN_LEDGERS" \
   --arg PLAN_REGISTRY_ID "$REGISTRY" \
   --arg VAULT_ID "$VAULT" \
   --arg SUBSCRIPTION_ID "$SUBSCRIPTION" \
+  --arg GOVERNANCE_ID "$GOVERNANCE" \
+  --arg TREASURY_ID "$TREASURY" \
+  --arg GOV_TOKEN "$GOV_TOKEN" \
   --arg TOKEN_ID "$TOKEN" \
   --arg START_LEDGER "$START_LEDGER" \
   --arg PLAN_REGISTRY_WASM_SHA256 "$REGISTRY_WASM_SHA256" \
   --arg VAULT_WASM_SHA256 "$VAULT_WASM_SHA256" \
   --arg SUBSCRIPTION_WASM_SHA256 "$SUBSCRIPTION_WASM_SHA256" \
+  --arg GOVERNANCE_WASM_SHA256 "$GOVERNANCE_WASM_SHA256" \
+  --arg TREASURY_WASM_SHA256 "$TREASURY_WASM_SHA256" \
   '{
     NETWORK: $NETWORK,
     ADMIN: $ADMIN,
     FEE_BPS: $FEE_BPS,
-    FEE_TO: $FEE_TO,
     RESERVE_CAP_BPS: $RESERVE_CAP_BPS,
     COOLDOWN_LEDGERS: $COOLDOWN_LEDGERS,
     PLAN_REGISTRY_ID: $PLAN_REGISTRY_ID,
     VAULT_ID: $VAULT_ID,
     SUBSCRIPTION_ID: $SUBSCRIPTION_ID,
+    GOVERNANCE_ID: $GOVERNANCE_ID,
+    TREASURY_ID: $TREASURY_ID,
+    GOV_TOKEN: $GOV_TOKEN,
     TOKEN_ID: $TOKEN_ID,
     START_LEDGER: $START_LEDGER,
     PLAN_REGISTRY_WASM_SHA256: $PLAN_REGISTRY_WASM_SHA256,
     VAULT_WASM_SHA256: $VAULT_WASM_SHA256,
-    SUBSCRIPTION_WASM_SHA256: $SUBSCRIPTION_WASM_SHA256
+    SUBSCRIPTION_WASM_SHA256: $SUBSCRIPTION_WASM_SHA256,
+    GOVERNANCE_WASM_SHA256: $GOVERNANCE_WASM_SHA256,
+    TREASURY_WASM_SHA256: $TREASURY_WASM_SHA256
   }' > "deployments/$NETWORK.json"
 jq empty "deployments/$NETWORK.json"
 

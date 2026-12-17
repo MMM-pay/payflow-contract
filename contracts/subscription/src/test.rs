@@ -40,7 +40,10 @@ struct World<'a> {
     token_client: TokenClient<'a>,
     minter: StellarAssetClient<'a>,
     merchant: Address,
+    /// The protocol fee recipient: the treasury (#439).
     fee_to: Address,
+    /// The only address that may change the fee or treasury (#438).
+    governance: Address,
     /// An independent keeper: not the merchant, not the subscriber.
     keeper: Address,
 }
@@ -54,6 +57,7 @@ fn world() -> World<'static> {
     let issuer = Address::generate(&env);
     let merchant = Address::generate(&env);
     let fee_to = Address::generate(&env);
+    let governance = Address::generate(&env);
     let keeper = Address::generate(&env);
 
     let sac = env.register_stellar_asset_contract_v2(issuer);
@@ -73,6 +77,7 @@ fn world() -> World<'static> {
             vault_id.clone(),
             FEE_BPS,
             fee_to.clone(),
+            governance.clone(),
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -91,6 +96,7 @@ fn world() -> World<'static> {
         token,
         merchant,
         fee_to,
+        governance,
         keeper,
     }
 }
@@ -2271,6 +2277,7 @@ fn zero_fee_pays_merchant_in_full() {
             vault_id.clone(),
             0u32,
             fee_to.clone(),
+            Address::generate(&env),
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -2312,7 +2319,14 @@ fn constructor_rejects_excessive_fee() {
     let a = Address::generate(&env);
     env.register(
         Subscription,
-        (a.clone(), a.clone(), a.clone(), MAX_FEE_BPS + 1, a.clone()),
+        (
+            a.clone(),
+            a.clone(),
+            a.clone(),
+            MAX_FEE_BPS + 1,
+            a.clone(),
+            a.clone(),
+        ),
     );
 }
 
@@ -2326,7 +2340,7 @@ fn constructor_rejects_same_vault_and_plan_registry() {
     let fee_to = Address::generate(&env);
     env.register(
         Subscription,
-        (admin, shared.clone(), shared, FEE_BPS, fee_to),
+        (admin.clone(), shared.clone(), shared, FEE_BPS, fee_to, admin),
     );
 }
 
@@ -2342,7 +2356,14 @@ fn constructor_rejects_self_plan_registry() {
     env.register_at(
         &contract_id,
         Subscription,
-        (admin.clone(), contract_id.clone(), vault, FEE_BPS, fee_to),
+        (
+            admin.clone(),
+            contract_id.clone(),
+            vault,
+            FEE_BPS,
+            fee_to,
+            admin.clone(),
+        ),
     );
 }
 
@@ -2364,6 +2385,7 @@ fn constructor_rejects_self_vault() {
             contract_id.clone(),
             FEE_BPS,
             fee_to,
+            Address::generate(&env),
         ),
     );
 }
@@ -2908,6 +2930,7 @@ fn charge_falls_back_when_registry_lacks_plan_charge_terms() {
             w.vault.address.clone(),
             FEE_BPS,
             w.fee_to.clone(),
+            Address::generate(&w.env),
         ),
     );
     let sub = SubscriptionClient::new(&w.env, &sub_id);
@@ -3255,12 +3278,43 @@ fn set_fee_bps_accepts_exactly_the_ceiling() {
 }
 
 #[test]
-fn set_fee_bps_requires_admin_auth() {
+fn set_fee_bps_requires_governance_auth() {
     let w = world();
-    // Drop the blanket mock: the call must carry the admin's authorization.
+    // Drop the blanket mock: the call must carry governance's authorization.
     w.env.set_auths(&[]);
     assert!(w.sub.try_set_fee_bps(&0).is_err());
     assert_eq!(w.sub.fee_bps(), FEE_BPS);
+}
+
+/// #438: the admin can no longer change the fee unilaterally. Its signature
+/// alone is refused; governance's is accepted.
+#[test]
+fn admin_signature_alone_cannot_change_the_fee() {
+    let w = world();
+    let admin = w.sub.admin();
+    w.env.mock_auths(&[MockAuth {
+        address: &admin,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "set_fee_bps",
+            args: (0u32,).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(w.sub.try_set_fee_bps(&0).is_err());
+    assert_eq!(w.sub.fee_bps(), FEE_BPS);
+
+    w.env.mock_auths(&[MockAuth {
+        address: &w.governance,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "set_fee_bps",
+            args: (0u32,).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+    w.sub.set_fee_bps(&0);
+    assert_eq!(w.sub.fee_bps(), 0);
 }
 
 #[test]
@@ -3707,6 +3761,7 @@ fn fee_paid_to_address() {
             vault_id.clone(),
             FEE_BPS,
             fee_to.clone(),
+            Address::generate(&env),
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -4545,6 +4600,7 @@ fn fee_to_contract_address_receives_the_fee() {
             vault_id.clone(),
             FEE_BPS,
             registry_id.clone(),
+            Address::generate(&env),
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -4677,6 +4733,7 @@ fn failing_token_world() -> FailingTokenWorld<'static> {
             vault_id.clone(),
             FEE_BPS,
             fee_to.clone(),
+            Address::generate(&env),
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -12561,4 +12618,377 @@ fn refunds_after_a_partial_charge_stop_at_what_the_merchant_received() {
         Err(Ok(Error::RefundExceedsReceived))
     );
     w.sub.refund(&w.merchant, &id, &3_960);
+}
+
+
+// ---------------------------------------------------------------------------
+// Protocol fee treasury (#439) and governance-only fee changes (#438)
+// ---------------------------------------------------------------------------
+
+/// Whether the last contract invocation emitted an event named `name`.
+fn last_call_emitted(env: &Env, name: &str) -> bool {
+    let expected: soroban_sdk::xdr::StringM<32> = name.try_into().unwrap();
+    env.events().all().events().iter().any(|event| {
+        let ContractEventBody::V0(body) = &event.body;
+        !body.topics.is_empty()
+            && matches!(&body.topics[0], ScVal::Symbol(ScSymbol(topic)) if *topic == expected)
+    })
+}
+
+#[test]
+fn protocol_fee_is_paid_to_the_treasury_not_the_admin() {
+    let w = world();
+    let admin = w.sub.admin();
+    assert_eq!(w.sub.treasury(), w.fee_to);
+    assert_eq!(w.sub.governance(), w.governance);
+
+    let plan_id = w.plan();
+    let user = w.subscriber(PRICE);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let result = w.sub.charge(&w.keeper, &id);
+
+    assert_eq!(result.fee, PRICE * i128::from(FEE_BPS) / 10_000);
+    assert_eq!(w.token_client.balance(&w.fee_to), result.fee);
+    assert_eq!(w.token_client.balance(&admin), 0);
+}
+
+#[test]
+fn set_treasury_routes_later_fees_to_the_new_treasury() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(2 * PRICE);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let fee = PRICE * i128::from(FEE_BPS) / 10_000;
+
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.token_client.balance(&w.fee_to), fee);
+
+    let new_treasury = Address::generate(&w.env);
+    w.sub.set_treasury(&new_treasury);
+    assert!(last_call_emitted(&w.env, "treasury_changed"));
+    assert_eq!(w.sub.treasury(), new_treasury);
+
+    w.advance(MONTH);
+    w.sub.charge(&w.keeper, &id);
+    // The old treasury keeps what it collected; the new one gets the rest.
+    assert_eq!(w.token_client.balance(&w.fee_to), fee);
+    assert_eq!(w.token_client.balance(&new_treasury), fee);
+}
+
+#[test]
+fn set_treasury_requires_governance_auth() {
+    let w = world();
+    let new_treasury = Address::generate(&w.env);
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_set_treasury(&new_treasury).is_err());
+    assert_eq!(w.sub.treasury(), w.fee_to);
+}
+
+#[test]
+fn admin_signature_alone_cannot_change_the_treasury() {
+    let w = world();
+    let admin = w.sub.admin();
+    let new_treasury = Address::generate(&w.env);
+    w.env.mock_auths(&[MockAuth {
+        address: &admin,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "set_treasury",
+            args: (&new_treasury,).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(w.sub.try_set_treasury(&new_treasury).is_err());
+    assert_eq!(w.sub.treasury(), w.fee_to);
+}
+
+#[test]
+fn set_treasury_rejects_this_contract_and_the_vault() {
+    let w = world();
+    assert_eq!(
+        w.sub.try_set_treasury(&w.sub_id),
+        Err(Ok(Error::InvalidAddress))
+    );
+    assert_eq!(
+        w.sub.try_set_treasury(&w.vault.address),
+        Err(Ok(Error::InvalidAddress))
+    );
+}
+
+#[test]
+fn set_governance_is_one_shot() {
+    let w = world();
+    let other = Address::generate(&w.env);
+    assert_eq!(
+        w.sub.try_set_governance(&other),
+        Err(Ok(Error::AlreadyInitialized))
+    );
+    assert_eq!(w.sub.governance(), w.governance);
+}
+
+#[test]
+fn set_governance_requires_admin_auth() {
+    let w = world();
+    w.env.as_contract(&w.sub_id, || {
+        w.env.storage().instance().remove(&DataKey::Governance);
+    });
+    let other = Address::generate(&w.env);
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_set_governance(&other).is_err());
+}
+
+/// A deployment upgraded in place from before #438/#439 has no governance
+/// and no treasury key. Its fees keep reaching the legacy recipient, its fee
+/// is frozen until the admin binds governance once, and from then on only
+/// governance can change it.
+#[test]
+fn legacy_deployment_binds_governance_once_and_keeps_its_fee_recipient() {
+    let w = world();
+    w.env.as_contract(&w.sub_id, || {
+        let s = w.env.storage().instance();
+        s.remove(&DataKey::Governance);
+        s.remove(&DataKey::Treasury);
+        s.set(&DataKey::FeeTo, &w.fee_to);
+    });
+
+    assert_eq!(w.sub.treasury(), w.fee_to);
+    assert_eq!(w.sub.try_set_fee_bps(&0), Err(Ok(Error::NotInitialized)));
+
+    let governance = Address::generate(&w.env);
+    w.sub.set_governance(&governance);
+    assert!(last_call_emitted(&w.env, "governance_set"));
+    assert_eq!(w.sub.governance(), governance);
+
+    w.sub.set_fee_bps(&0);
+    assert_eq!(w.sub.fee_bps(), 0);
+    assert_eq!(
+        w.sub.try_set_governance(&Address::generate(&w.env)),
+        Err(Ok(Error::AlreadyInitialized))
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #2047)")]
+fn constructor_rejects_self_treasury() {
+    let env = Env::default();
+    let admin = Address::generate(&env);
+    let registry = Address::generate(&env);
+    let vault = Address::generate(&env);
+    let contract_id = Address::generate(&env);
+    env.register_at(
+        &contract_id,
+        Subscription,
+        (
+            admin.clone(),
+            registry,
+            vault,
+            FEE_BPS,
+            contract_id.clone(),
+            admin,
+        ),
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #2047)")]
+fn constructor_rejects_self_governance() {
+    let env = Env::default();
+    let admin = Address::generate(&env);
+    let registry = Address::generate(&env);
+    let vault = Address::generate(&env);
+    let treasury = Address::generate(&env);
+    let contract_id = Address::generate(&env);
+    env.register_at(
+        &contract_id,
+        Subscription,
+        (
+            admin,
+            registry,
+            vault,
+            FEE_BPS,
+            treasury,
+            contract_id.clone(),
+        ),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Automatic plan downgrade on repeated failed charges (#436)
+// ---------------------------------------------------------------------------
+
+/// A premium plan whose mandates fall back to a half-price plan of the same
+/// merchant after `after` consecutive failed charges.
+fn plans_with_fallback(w: &World, after: u32) -> (u64, u64) {
+    let premium = w.plan_amount(PRICE, MONTH);
+    let basic = w.plan_amount(PRICE / 2, MONTH);
+    w.registry
+        .set_downgrade_policy(&w.merchant, &premium, &Some(basic), &after);
+    (premium, basic)
+}
+
+/// A mandate on `plan_id` whose second charge is due and unfunded.
+fn lapsed_on(w: &World, plan_id: u64) -> (Address, u64) {
+    let user = w.subscriber(PRICE);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+    w.advance(MONTH);
+    (user, id)
+}
+
+#[test]
+fn mandate_downgrades_after_n_consecutive_failed_charges() {
+    let w = world();
+    let (premium, basic) = plans_with_fallback(&w, 3);
+    let (_user, id) = lapsed_on(&w, premium);
+
+    // Failures 1 and 2: recorded, no downgrade yet.
+    assert!(w.sub.flag_failed_charge(&id));
+    w.advance(FAILED_CHARGE_COUNT_INTERVAL_SECS);
+    assert!(!w.sub.flag_failed_charge(&id));
+    assert_eq!(w.sub.get_mandate(&id).plan_id, premium);
+    assert_eq!(w.sub.plan_subscriber_count(&premium), 1);
+
+    // Failure 3 reaches the threshold.
+    w.advance(FAILED_CHARGE_COUNT_INTERVAL_SECS);
+    w.sub.flag_failed_charge(&id);
+    assert!(last_call_emitted(&w.env, "mandate_downgraded"));
+
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(mandate.plan_id, basic);
+    assert_eq!(mandate.amount, PRICE / 2);
+    assert_eq!(mandate.period, MONTH);
+    assert_eq!(mandate.status, MandateStatus::Active);
+    // The seat moved with the mandate.
+    assert_eq!(w.sub.plan_subscriber_count(&premium), 0);
+    assert_eq!(w.sub.plan_subscriber_count(&basic), 1);
+    assert_eq!(w.sub.plan_committed_revenue(&premium, &w.token), 0);
+    assert_eq!(w.sub.plan_committed_revenue(&basic, &w.token), PRICE / 2);
+}
+
+#[test]
+fn downgraded_mandate_keeps_charging_at_the_lower_tier() {
+    let w = world();
+    let (premium, _basic) = plans_with_fallback(&w, 1);
+    let (user, id) = lapsed_on(&w, premium);
+
+    // One failure is the threshold here.
+    w.sub.flag_failed_charge(&id);
+    assert_eq!(w.sub.get_mandate(&id).amount, PRICE / 2);
+
+    // The overdue charge now settles at the fallback price...
+    w.vault.deposit(&user, &w.token, &(PRICE / 2));
+    let result = w.sub.charge(&w.keeper, &id);
+    let fee = (PRICE / 2) * i128::from(FEE_BPS) / 10_000;
+    assert_eq!(result.fee, fee);
+    assert_eq!(result.merchant_amount, PRICE / 2 - fee);
+    assert_eq!(w.vault.balance(&user, &w.token), 0);
+
+    // ...and so does every charge after it.
+    w.vault.deposit(&user, &w.token, &(PRICE / 2));
+    w.advance(MONTH);
+    let result = w.sub.charge(&w.keeper, &id);
+    assert_eq!(result.merchant_amount + result.fee, PRICE / 2);
+}
+
+#[test]
+fn repeated_flags_within_the_count_interval_count_once() {
+    let w = world();
+    let (premium, basic) = plans_with_fallback(&w, 2);
+    let (_user, id) = lapsed_on(&w, premium);
+
+    // A keeper flagging the same missed charge in a loop cannot
+    // fast-forward the downgrade.
+    for _ in 0..5 {
+        w.sub.flag_failed_charge(&id);
+    }
+    assert_eq!(w.sub.get_mandate(&id).plan_id, premium);
+
+    w.advance(FAILED_CHARGE_COUNT_INTERVAL_SECS);
+    w.sub.flag_failed_charge(&id);
+    assert_eq!(w.sub.get_mandate(&id).plan_id, basic);
+}
+
+#[test]
+fn a_successful_charge_resets_the_failure_streak() {
+    let w = world();
+    let (premium, basic) = plans_with_fallback(&w, 2);
+    let (user, id) = lapsed_on(&w, premium);
+
+    w.sub.flag_failed_charge(&id); // streak 1
+    w.vault.deposit(&user, &w.token, &PRICE);
+    w.sub.charge(&w.keeper, &id); // settles: streak cleared
+
+    w.advance(MONTH);
+    w.sub.flag_failed_charge(&id); // streak 1 again, not 2
+    assert_eq!(w.sub.get_mandate(&id).plan_id, premium);
+
+    w.advance(FAILED_CHARGE_COUNT_INTERVAL_SECS);
+    w.sub.flag_failed_charge(&id); // streak 2
+    assert_eq!(w.sub.get_mandate(&id).plan_id, basic);
+}
+
+#[test]
+fn no_downgrade_without_a_policy() {
+    let w = world();
+    let (_user, id) = lapsed_mandate(&w);
+    let plan_id = w.sub.get_mandate(&id).plan_id;
+    for _ in 0..10 {
+        w.sub.flag_failed_charge(&id);
+        w.advance(FAILED_CHARGE_COUNT_INTERVAL_SECS);
+    }
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(mandate.plan_id, plan_id);
+    assert_eq!(mandate.amount, PRICE);
+}
+
+#[test]
+fn downgrade_is_skipped_while_the_fallback_is_inactive() {
+    let w = world();
+    let (premium, basic) = plans_with_fallback(&w, 1);
+    w.registry.set_plan_active(&w.merchant, &basic, &false);
+    let (_user, id) = lapsed_on(&w, premium);
+
+    // The failure is still recorded; the mandate stays where it is.
+    assert!(w.sub.flag_failed_charge(&id));
+    assert!(w.sub.first_failed_charge(&id).is_some());
+    assert_eq!(w.sub.get_mandate(&id).plan_id, premium);
+}
+
+#[test]
+fn downgrade_is_skipped_when_the_fallback_is_full() {
+    let w = world();
+    let premium = w.plan_amount(PRICE, MONTH);
+    // A half-price fallback with a single seat.
+    let cheap_full = w.registry.create_plan(
+        &w.merchant,
+        &soroban_sdk::vec![&w.env, w.token.clone()],
+        &(PRICE / 2),
+        &MONTH,
+        &String::from_str(&w.env, "Basic"),
+        &String::from_str(&w.env, ""),
+        &0,
+        &Symbol::new(&w.env, ""),
+        &String::from_str(&w.env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &1u32,
+        &None::<u32>,
+    );
+    w.registry
+        .set_downgrade_policy(&w.merchant, &premium, &Some(cheap_full), &1);
+    // Fill the fallback's only seat.
+    let other = w.subscriber(PRICE);
+    w.sub
+        .subscribe(&other, &cheap_full, &w.token, &0, &0, &None::<Address>);
+
+    let (_user, id) = lapsed_on(&w, premium);
+    assert!(w.sub.flag_failed_charge(&id));
+    assert_eq!(w.sub.get_mandate(&id).plan_id, premium);
 }

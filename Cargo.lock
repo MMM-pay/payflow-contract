@@ -1208,6 +1208,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "payflow-governance"
+version = "0.2.0"
+dependencies = [
+ "payflow-common",
+ "payflow-shared",
+ "payflow-treasury",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "payflow-plan-registry"
 version = "0.2.0"
 dependencies = [
@@ -1240,6 +1250,15 @@ dependencies = [
 name = "payflow-test-token"
 version = "0.2.0"
 dependencies = [
+ "soroban-sdk",
+]
+
+[[package]]
+name = "payflow-treasury"
+version = "0.2.0"
+dependencies = [
+ "payflow-common",
+ "payflow-shared",
  "soroban-sdk",
 ]
 

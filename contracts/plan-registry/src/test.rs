@@ -6379,3 +6379,240 @@ fn delete_plan_requires_merchant_auth() {
     assert!(client.try_delete_plan(&merchant, &id).is_err());
     assert_eq!(client.get_plan(&id).id, id);
 }
+
+
+// ---------------------------------------------------------------------------
+// Automatic downgrade policy (#436)
+// ---------------------------------------------------------------------------
+
+fn plan_for(
+    env: &Env,
+    client: &PlanRegistryClient,
+    merchant: &Address,
+    tokens: soroban_sdk::Vec<Address>,
+    amount: i128,
+    period: u64,
+) -> u64 {
+    client.create_plan(
+        merchant,
+        &tokens,
+        &amount,
+        &period,
+        &String::from_str(env, "Tier"),
+        &String::from_str(env, ""),
+        &0,
+        &Symbol::new(env, ""),
+        &String::from_str(env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    )
+}
+
+/// A premium and a half-price basic plan of the same merchant and token.
+fn tiers(env: &Env, client: &PlanRegistryClient) -> (Address, Address, u64, u64) {
+    let merchant = Address::generate(env);
+    let token = Address::generate(env);
+    let tokens = soroban_sdk::vec![env, token.clone()];
+    let premium = plan_for(env, client, &merchant, tokens.clone(), 2_000, 2_592_000);
+    let basic = plan_for(env, client, &merchant, tokens, 1_000, 2_592_000);
+    (merchant, token, premium, basic)
+}
+
+#[test]
+fn new_plans_have_downgrades_disabled() {
+    let (env, client, _) = setup();
+    let (_, _, premium, _) = tiers(&env, &client);
+    let plan = client.get_plan(&premium);
+    assert_eq!(plan.fallback_plan_id, None);
+    assert_eq!(plan.downgrade_after_failures, 0);
+}
+
+#[test]
+fn set_downgrade_policy_stores_the_fallback_and_threshold() {
+    let (env, client, _) = setup();
+    let (merchant, _, premium, basic) = tiers(&env, &client);
+
+    client.set_downgrade_policy(&merchant, &premium, &Some(basic), &3);
+    let last = env.events().all().events().last().cloned().unwrap();
+    let ContractEventBody::V0(body) = &last.body;
+    let ScVal::Symbol(ScSymbol(name)) = &body.topics[0] else {
+        panic!("topic 0 is not a symbol");
+    };
+    let expected: soroban_sdk::xdr::StringM<32> =
+        "plan_downgrade_policy_set".try_into().unwrap();
+    assert_eq!(name, &expected);
+
+    let plan = client.get_plan(&premium);
+    assert_eq!(plan.fallback_plan_id, Some(basic));
+    assert_eq!(plan.downgrade_after_failures, 3);
+    // Nothing else about the plan changed.
+    assert_eq!(plan.amount, 2_000);
+
+    // And it can be cleared again.
+    client.set_downgrade_policy(&merchant, &premium, &None, &0);
+    let plan = client.get_plan(&premium);
+    assert_eq!(plan.fallback_plan_id, None);
+    assert_eq!(plan.downgrade_after_failures, 0);
+}
+
+#[test]
+fn set_downgrade_policy_accepts_the_u8_range_only() {
+    let (env, client, _) = setup();
+    let (merchant, _, premium, basic) = tiers(&env, &client);
+    client.set_downgrade_policy(
+        &merchant,
+        &premium,
+        &Some(basic),
+        &MAX_DOWNGRADE_AFTER_FAILURES,
+    );
+    assert_eq!(
+        client.try_set_downgrade_policy(
+            &merchant,
+            &premium,
+            &Some(basic),
+            &(MAX_DOWNGRADE_AFTER_FAILURES + 1)
+        ),
+        Err(Ok(Error::InvalidDowngradeThreshold))
+    );
+}
+
+#[test]
+fn set_downgrade_policy_rejects_inconsistent_settings() {
+    let (env, client, _) = setup();
+    let (merchant, _, premium, basic) = tiers(&env, &client);
+    // A fallback that never triggers, or a threshold with nowhere to go.
+    assert_eq!(
+        client.try_set_downgrade_policy(&merchant, &premium, &Some(basic), &0),
+        Err(Ok(Error::InvalidDowngradeThreshold))
+    );
+    assert_eq!(
+        client.try_set_downgrade_policy(&merchant, &premium, &None, &3),
+        Err(Ok(Error::InvalidDowngradeThreshold))
+    );
+}
+
+#[test]
+fn set_downgrade_policy_rejects_self_missing_and_pricier_fallbacks() {
+    let (env, client, _) = setup();
+    let (merchant, token, premium, basic) = tiers(&env, &client);
+
+    assert_eq!(
+        client.try_set_downgrade_policy(&merchant, &premium, &Some(premium), &3),
+        Err(Ok(Error::InvalidFallbackPlan))
+    );
+    assert_eq!(
+        client.try_set_downgrade_policy(&merchant, &premium, &Some(999), &3),
+        Err(Ok(Error::FallbackPlanNotFound))
+    );
+    // Upward is not a downgrade.
+    assert_eq!(
+        client.try_set_downgrade_policy(&merchant, &basic, &Some(premium), &3),
+        Err(Ok(Error::InvalidFallbackPlan))
+    );
+    // Same price is not a lower tier either, so fallback chains cannot loop.
+    let same = plan_for(
+        &env,
+        &client,
+        &merchant,
+        soroban_sdk::vec![&env, token.clone()],
+        2_000,
+        2_592_000,
+    );
+    assert_eq!(
+        client.try_set_downgrade_policy(&merchant, &premium, &Some(same), &3),
+        Err(Ok(Error::InvalidFallbackPlan))
+    );
+    // Cheaper per charge but dearer per second: 1_000 a week costs more
+    // than 2_000 a month.
+    let weekly = plan_for(
+        &env,
+        &client,
+        &merchant,
+        soroban_sdk::vec![&env, token],
+        1_000,
+        604_800,
+    );
+    assert_eq!(
+        client.try_set_downgrade_policy(&merchant, &premium, &Some(weekly), &3),
+        Err(Ok(Error::InvalidFallbackPlan))
+    );
+}
+
+#[test]
+fn set_downgrade_policy_requires_every_token_to_be_accepted() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let a = Address::generate(&env);
+    let b = Address::generate(&env);
+    let premium = plan_for(
+        &env,
+        &client,
+        &merchant,
+        soroban_sdk::vec![&env, a.clone(), b.clone()],
+        2_000,
+        2_592_000,
+    );
+    let basic_a_only = plan_for(
+        &env,
+        &client,
+        &merchant,
+        soroban_sdk::vec![&env, a.clone()],
+        1_000,
+        2_592_000,
+    );
+    assert_eq!(
+        client.try_set_downgrade_policy(&merchant, &premium, &Some(basic_a_only), &3),
+        Err(Ok(Error::InvalidFallbackPlan))
+    );
+    let basic_both = plan_for(
+        &env,
+        &client,
+        &merchant,
+        soroban_sdk::vec![&env, b, a],
+        1_000,
+        2_592_000,
+    );
+    client.set_downgrade_policy(&merchant, &premium, &Some(basic_both), &3);
+}
+
+#[test]
+fn set_downgrade_policy_rejects_another_merchants_plans() {
+    let (env, client, _) = setup();
+    let (merchant, token, premium, _) = tiers(&env, &client);
+    let other = Address::generate(&env);
+    let foreign = plan_for(
+        &env,
+        &client,
+        &other,
+        soroban_sdk::vec![&env, token],
+        1_000,
+        2_592_000,
+    );
+    assert_eq!(
+        client.try_set_downgrade_policy(&merchant, &premium, &Some(foreign), &3),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_downgrade_policy(&other, &premium, &None, &0),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_downgrade_policy(&merchant, &999, &None, &0),
+        Err(Ok(Error::PlanNotFound))
+    );
+}
+
+#[test]
+fn set_downgrade_policy_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let (merchant, _, premium, basic) = tiers(&env, &client);
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_downgrade_policy(&merchant, &premium, &Some(basic), &3)
+        .is_err());
+    env.mock_all_auths();
+    assert_eq!(client.get_plan(&premium).fallback_plan_id, None);
+}

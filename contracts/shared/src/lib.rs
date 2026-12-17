@@ -29,6 +29,16 @@ pub const MAX_REFERRAL_BPS: u32 = 2_000;
 /// follow-ups"). At most `MAX_DESCRIPTION_LEN` bytes; may be empty.
 pub const MAX_DESCRIPTION_LEN: u32 = 280;
 
+/// Hard ceiling on the protocol fee, in basis points of each charge: 10%.
+/// The subscription contract refuses any fee above it, and the governance
+/// contract refuses to even open a vote on one (#438).
+pub const MAX_PROTOCOL_FEE_BPS: u32 = 1_000;
+
+/// Largest `Plan::downgrade_after_failures` a merchant may set (#436). The
+/// counter is conceptually a `u8`; Soroban has no `u8` contract type, so the
+/// field is a `u32` and the registry enforces the `u8` range here.
+pub const MAX_DOWNGRADE_AFTER_FAILURES: u32 = 255;
+
 /// Protocol-level minimum charge amount in the token's smallest unit.
 /// Plans with an amount below this are rejected at creation to avoid
 /// dust charges that cost more in fees than they transfer.
@@ -40,12 +50,18 @@ pub const PLAN_REGISTRY_ERROR_BASE: u32 = 1_000;
 pub const SUBSCRIPTION_ERROR_BASE: u32 = 2_000;
 /// First error code reserved for the vault contract.
 pub const VAULT_ERROR_BASE: u32 = 3_000;
+/// First error code reserved for the governance contract (#438).
+pub const GOVERNANCE_ERROR_BASE: u32 = 4_000;
+/// First error code reserved for the treasury contract (#439).
+pub const TREASURY_ERROR_BASE: u32 = 5_000;
 /// Number of codes reserved for each contract. Local error numbers must be
 /// smaller than this so no two contracts can ever return the same code.
 pub const ERROR_RANGE_SIZE: u32 = 1_000;
 
 const _: () = assert!(PLAN_REGISTRY_ERROR_BASE + ERROR_RANGE_SIZE <= SUBSCRIPTION_ERROR_BASE);
 const _: () = assert!(SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE <= VAULT_ERROR_BASE);
+const _: () = assert!(VAULT_ERROR_BASE + ERROR_RANGE_SIZE <= GOVERNANCE_ERROR_BASE);
+const _: () = assert!(GOVERNANCE_ERROR_BASE + ERROR_RANGE_SIZE <= TREASURY_ERROR_BASE);
 
 /// A Payflow contract family, used to interpret the absolute error codes
 /// returned by the contracts.
@@ -57,6 +73,10 @@ pub enum ErrorDomain {
     Subscription,
     /// The vault contract.
     Vault,
+    /// The protocol governance contract (#438).
+    Governance,
+    /// The protocol fee treasury contract (#439).
+    Treasury,
 }
 
 impl ErrorDomain {
@@ -66,6 +86,8 @@ impl ErrorDomain {
             Self::PlanRegistry => PLAN_REGISTRY_ERROR_BASE,
             Self::Subscription => SUBSCRIPTION_ERROR_BASE,
             Self::Vault => VAULT_ERROR_BASE,
+            Self::Governance => GOVERNANCE_ERROR_BASE,
+            Self::Treasury => TREASURY_ERROR_BASE,
         }
     }
 
@@ -86,8 +108,12 @@ impl ErrorDomain {
             Some(Self::PlanRegistry)
         } else if code >= SUBSCRIPTION_ERROR_BASE && code < VAULT_ERROR_BASE {
             Some(Self::Subscription)
-        } else if code >= VAULT_ERROR_BASE && code < VAULT_ERROR_BASE + ERROR_RANGE_SIZE {
+        } else if code >= VAULT_ERROR_BASE && code < GOVERNANCE_ERROR_BASE {
             Some(Self::Vault)
+        } else if code >= GOVERNANCE_ERROR_BASE && code < TREASURY_ERROR_BASE {
+            Some(Self::Governance)
+        } else if code >= TREASURY_ERROR_BASE && code < TREASURY_ERROR_BASE + ERROR_RANGE_SIZE {
+            Some(Self::Treasury)
         } else {
             None
         }
@@ -246,6 +272,20 @@ mod plan {
         /// default, skips such a charge entirely. The shortfall is not carried
         /// over, and the next cycle is billed at the full price again.
         pub allow_partial_charge: bool,
+        /// Plan a mandate is moved to after `downgrade_after_failures`
+        /// consecutive failed charges (#436). `None` disables automatic
+        /// downgrades. Set by the merchant with `set_downgrade_policy`; the
+        /// registry only accepts a plan of the same merchant that accepts
+        /// every token this plan does and never costs more, per charge or per
+        /// second, so a downgrade can only ever lower what a subscriber pays.
+        pub fallback_plan_id: Option<u64>,
+        /// Number of consecutive failed charges (as recorded by the
+        /// subscription contract's `flag_failed_charge`) after which a mandate
+        /// is downgraded to `fallback_plan_id` (#436). 0 disables automatic
+        /// downgrades. At most `MAX_DOWNGRADE_AFTER_FAILURES` (255): the value
+        /// is conceptually a `u8`, stored as `u32` because Soroban has no `u8`
+        /// contract type.
+        pub downgrade_after_failures: u32,
     }
 
     /// The slice of a plan that settling a charge needs, returned by the
@@ -304,6 +344,8 @@ mod test {
             ErrorDomain::PlanRegistry,
             ErrorDomain::Subscription,
             ErrorDomain::Vault,
+            ErrorDomain::Governance,
+            ErrorDomain::Treasury,
         ] {
             for local in 0..ERROR_RANGE_SIZE {
                 let code = ErrorCode::from_local(domain, local);
@@ -321,7 +363,7 @@ mod test {
             0,
             1,
             PLAN_REGISTRY_ERROR_BASE - 1,
-            VAULT_ERROR_BASE + ERROR_RANGE_SIZE,
+            TREASURY_ERROR_BASE + ERROR_RANGE_SIZE,
         ] {
             let error = ErrorCode::new(code);
             assert_eq!(error.domain(), None);
