@@ -192,6 +192,14 @@ pub const CANCELLED_PLAN_DELETED: &str = "plan_deleted";
 /// shares its transaction with the registry's own deletion.
 pub const MAX_PLAN_CANCEL_PAGE: u32 = 25;
 
+/// Most mandates one `charge_many` call may settle (#448).
+///
+/// Every mandate in a batch is settled in the same invocation, so the whole
+/// batch shares one transaction's resource budget. The cap keeps a keeper from
+/// assembling a batch that cannot fit in a ledger, where the atomic failure
+/// would waste the whole run.
+pub const MAX_CHARGE_BATCH: u32 = 20;
+
 /// How far ahead of the current ledger timestamp billing may be scheduled
 /// with `subscribe_at`: one year, in seconds. Far ahead enough to set up an
 /// annual subscription in advance, close enough that a mandate cannot be
@@ -221,9 +229,9 @@ mod contract {
         PlanRegistryClient, PlanSnapshot, ProrationQuote, ProtocolPauseChanged, ReferralPaid,
         Refunded, SeatsChanged, String, Subscribed, Symbol, TryFromVal, UpgradeRecord, Upgraded,
         UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR, CANCELLED_PLAN_DELETED,
-        CANCEL_REASON_NONE, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_CANCEL_REASON, MAX_FEE_BPS,
-        MAX_KEEPER_BPS, MAX_PAGE, MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET,
-        PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
+        CANCEL_REASON_NONE, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_CANCEL_REASON, MAX_CHARGE_BATCH,
+        MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE, MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS,
+        MAX_START_OFFSET, PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
     };
     use payflow_common::{
         estimated_last_due, load_instance_or_err, load_or_err, next_due_at, prorated_upgrade,
@@ -783,9 +791,23 @@ mod contract {
         /// or [`Error::AmountOverflow`] if math overflows.
         pub fn charge(env: Env, keeper: Address, mandate_id: u64) -> Result<ChargeResult, Error> {
             keeper.require_auth();
-            Self::require_not_protocol_paused(&env)?;
+            Self::settle_charge(&env, &keeper, mandate_id)
+        }
 
-            let mut mandate = Self::read_mandate(&env, mandate_id)?;
+        /// The settlement itself, with `keeper` already authorized.
+        ///
+        /// `charge` authorizes and calls this; `charge_many` (#448)
+        /// authorizes once and calls it per id. The host rejects a second
+        /// `require_auth` for the same address in one invocation frame, so
+        /// the authorization cannot live in here.
+        fn settle_charge(
+            env: &Env,
+            keeper: &Address,
+            mandate_id: u64,
+        ) -> Result<ChargeResult, Error> {
+            Self::require_not_protocol_paused(env)?;
+
+            let mut mandate = Self::read_mandate(env, mandate_id)?;
             if matches!(
                 mandate.status,
                 MandateStatus::Cancelled | MandateStatus::Completed
@@ -808,7 +830,7 @@ mod contract {
 
             // Determine the effective charge amount, applying metering (#35)
             // and discount (#37) before the total-spend cap check.
-            let amount_due = Self::effective_charge_amount(&env, &mandate);
+            let amount_due = Self::effective_charge_amount(env, &mandate);
 
             // A charge that would cross the total-spend cap is not settled at
             // all: a partial debit would bill the subscriber for something the
@@ -822,13 +844,13 @@ mod contract {
             }
             // One registry call yields both the paused flag checked here and
             // the plan fields the committed-revenue refresh needs below.
-            let terms = Self::read_plan_charge_terms(&env, mandate.plan_id)?;
+            let terms = Self::read_plan_charge_terms(env, mandate.plan_id)?;
             if terms.charges_paused {
                 return Err(Error::PlanChargesPaused);
             }
 
-            let vault_addr: Address = Self::cfg_address(&env, DataKey::Vault)?;
-            let vault = VaultClient::new(&env, &vault_addr);
+            let vault_addr: Address = Self::cfg_address(env, DataKey::Vault)?;
+            let vault = VaultClient::new(env, &vault_addr);
 
             // A plan may let a short vault pay what it can (#429). An empty
             // one still fails at the debit below, exactly as without the flag.
@@ -854,14 +876,14 @@ mod contract {
             let completed = (mandate.max_charges != 0 && charges_made >= mandate.max_charges)
                 || (mandate.max_total != 0 && next_total >= mandate.max_total);
 
-            let fee_to: Address = Self::cfg_address(&env, DataKey::FeeTo)?;
+            let fee_to: Address = Self::cfg_address(env, DataKey::FeeTo)?;
 
             // Build all payment legs for a single vault call. This replaces the
             // three separate calls (merchant+fee split, tip, referral) with one
             // call that does a single authorization check and balance update.
             // Order matches the original sequential execution so Debit event
             // balances are identical: merchant, fee, tip, referral.
-            let mut legs = soroban_sdk::Vec::new(&env);
+            let mut legs = soroban_sdk::Vec::new(env);
             legs.push_back((mandate.payout.clone(), merchant_amount));
             if fee > 0 {
                 legs.push_back((fee_to.clone(), fee));
@@ -889,7 +911,7 @@ mod contract {
                 let shortfall = (full_merchant_amount - merchant_amount).max(0);
                 let key = DataKey::PartialShortfall(mandate_id);
                 let p = env.storage().persistent();
-                let total = Self::read_partial_shortfall(&env, mandate_id)
+                let total = Self::read_partial_shortfall(env, mandate_id)
                     .checked_add(shortfall)
                     .ok_or(Error::AmountOverflow)?;
                 p.set(&key, &total);
@@ -933,19 +955,19 @@ mod contract {
             if completed {
                 mandate.status = MandateStatus::Completed;
                 // A completed mandate releases its seat on the plan (#158).
-                Self::plan_open_dec(&env, mandate.plan_id);
+                Self::plan_open_dec(env, mandate.plan_id);
             }
 
-            Self::write_mandate(&env, &mandate);
+            Self::write_mandate(env, &mandate);
             // A settled charge ends any run of failures (#296), so the next
             // failure notifies the merchant again.
-            Self::clear_failed_charge(&env, mandate_id);
+            Self::clear_failed_charge(env, mandate_id);
 
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
             }
-            .publish(&env);
+            .publish(env);
 
             Charged {
                 mandate_id,
@@ -955,13 +977,13 @@ mod contract {
                 amount: merchant_amount,
                 fee,
                 tip,
-                keeper,
+                keeper: keeper.clone(),
                 charges_made: mandate.charges_made,
                 next_charge: mandate.next_charge,
                 referral,
                 referrer: mandate.referrer.clone(),
             }
-            .publish(&env);
+            .publish(env);
 
             if partial {
                 PartialCharge {
@@ -972,7 +994,7 @@ mod contract {
                     amount_due,
                     amount_billed: charge_amount,
                 }
-                .publish(&env);
+                .publish(env);
             }
 
             if let Some(ref referrer) = mandate.referrer {
@@ -983,7 +1005,7 @@ mod contract {
                         token: mandate.token.clone(),
                         amount: referral,
                     }
-                    .publish(&env);
+                    .publish(env);
                 }
             }
 
@@ -993,18 +1015,18 @@ mod contract {
                     subscriber: mandate.subscriber,
                     charges_made: mandate.charges_made,
                 }
-                .publish(&env);
+                .publish(env);
             }
 
             Self::recompute_committed_revenue_with(
-                &env,
+                env,
                 mandate.plan_id,
                 &terms.merchant,
                 &terms.token,
                 terms.period,
             );
             if completed {
-                Self::recompute_committed_revenue(&env, mandate.plan_id);
+                Self::recompute_committed_revenue(env, mandate.plan_id);
             }
 
             Ok(ChargeResult {
@@ -1014,6 +1036,56 @@ mod contract {
                 next_charge,
                 completed,
             })
+        }
+
+        /// Settle several due charges in one transaction, all or nothing (#448).
+        ///
+        /// Each id is settled exactly as [`Subscription::charge`] settles it —
+        /// same checks, same splits, same events, same `ChargeResult` — and the
+        /// results come back in the order the ids were given.
+        ///
+        /// The batch is **atomic**: the first id that cannot be settled returns
+        /// its own error and the whole call fails, so none of the earlier
+        /// charges in the batch are kept. A keeper batching a merchant's due
+        /// mandates therefore never half-bills a run; it retries the batch, or
+        /// falls back to settling the ids one at a time to find the one that
+        /// cannot pay. That is the opposite of sending N separate `charge`
+        /// transactions, where the ones that already landed stay landed.
+        ///
+        /// An empty batch settles nothing and returns an empty vector.
+        ///
+        /// # Auth
+        /// Requires authorization from `keeper`, once for the whole batch; the
+        /// tip from every settled mandate is paid to it.
+        ///
+        /// # Events
+        /// Emits what each settled charge emits, in batch order.
+        ///
+        /// # Errors
+        /// Returns [`Error::ChargeBatchTooLarge`] if `mandate_ids` holds more
+        /// than [`MAX_CHARGE_BATCH`] ids, or whatever
+        /// [`Subscription::charge`] returns for the first id that cannot be
+        /// settled — commonly [`Error::NotDue`], [`Error::MandateNotActive`],
+        /// or [`Error::VaultCallFailed`] when the subscriber's vault balance
+        /// is short.
+        pub fn charge_many(
+            env: Env,
+            keeper: Address,
+            mandate_ids: Vec<u64>,
+        ) -> Result<Vec<ChargeResult>, Error> {
+            keeper.require_auth();
+            if mandate_ids.len() > MAX_CHARGE_BATCH {
+                return Err(Error::ChargeBatchTooLarge);
+            }
+
+            // `?` on the first failure is what makes the batch atomic: the
+            // host rolls the whole invocation back, including the charges
+            // already settled in this loop and their vault debits.
+            let mut results = Vec::new(&env);
+            for mandate_id in mandate_ids.iter() {
+                results.push_back(Self::settle_charge(&env, &keeper, mandate_id)?);
+            }
+            Ok(results)
         }
 
         /// Set or revoke a one-time authorization for an additional charge.
