@@ -88,6 +88,9 @@ pub use payflow_shared::ContractHealth;
 pub use types::{DataKey, Plan, PlanChargeTerms, PlanListing, PlanParams, Profile, UpgradeRecord};
 
 use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
+
+pub use events::PlanDowngradePolicySet;
+pub use payflow_shared::MAX_DOWNGRADE_AFTER_FAILURES;
 use soroban_sdk::{
     contract, contractimpl, Address, BytesN, ContractExecutable, Env, String, Symbol, Vec,
 };
@@ -158,6 +161,7 @@ mod contract {
         MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_URL_LEN,
         MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
     };
+    use super::{PlanDowngradePolicySet, MAX_DOWNGRADE_AFTER_FAILURES};
     use payflow_common::{load_instance_or_err, load_or_err};
 
     /// Contract implementation for publishing and managing subscription plans.
@@ -1021,6 +1025,100 @@ mod contract {
             Ok(())
         }
 
+        /// Configure automatic downgrades for `plan_id` (#436): after
+        /// `downgrade_after_failures` consecutive failed charges, the
+        /// subscription contract moves a mandate on this plan to
+        /// `fallback_plan_id` and keeps charging it there.
+        ///
+        /// Pass `None` and `0` to disable downgrades. Otherwise the fallback
+        /// must be another plan of the same merchant that accepts every token
+        /// this plan accepts (so any open mandate can move), and must be a
+        /// lower tier: strictly cheaper per charge and no more expensive per
+        /// second. Because each step is strictly cheaper, a chain of fallback
+        /// plans can never loop. The threshold is at most
+        /// `MAX_DOWNGRADE_AFTER_FAILURES` (255, the `u8` range).
+        ///
+        /// The policy is read live when a failure is recorded, so it also
+        /// applies to mandates opened before it was set; it can only ever
+        /// lower what they pay.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanDowngradePolicySet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist,
+        /// [`Error::NotPlanOwner`] if `merchant` does not own both plans,
+        /// [`Error::InvalidDowngradeThreshold`] for an out-of-range or
+        /// inconsistent threshold, [`Error::FallbackPlanNotFound`] if the
+        /// fallback does not exist, or [`Error::InvalidFallbackPlan`] if it is
+        /// not a valid lower tier of this plan.
+        pub fn set_downgrade_policy(
+            env: Env,
+            merchant: Address,
+            plan_id: u64,
+            fallback_plan_id: Option<u64>,
+            downgrade_after_failures: u32,
+        ) -> Result<(), Error> {
+            merchant.require_auth();
+
+            let plan_key = DataKey::Plan(plan_id);
+            let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+            if downgrade_after_failures > MAX_DOWNGRADE_AFTER_FAILURES
+                || fallback_plan_id.is_some() != (downgrade_after_failures != 0)
+            {
+                return Err(Error::InvalidDowngradeThreshold);
+            }
+
+            if let Some(fallback_id) = fallback_plan_id {
+                if fallback_id == plan_id {
+                    return Err(Error::InvalidFallbackPlan);
+                }
+                let fallback: Plan =
+                    Self::read_plan(&env, fallback_id).ok_or(Error::FallbackPlanNotFound)?;
+                if fallback.merchant != merchant {
+                    return Err(Error::NotPlanOwner);
+                }
+                if !Self::accepts_all_tokens(&fallback, &plan) {
+                    return Err(Error::InvalidFallbackPlan);
+                }
+                // A lower tier: strictly cheaper per charge, and no more per
+                // second (a cheaper weekly plan can cost more than a monthly
+                // one). Compared as amount_a * period_b <= amount_b * period_a
+                // with checked arithmetic (#441); an overflowing comparison
+                // is rejected rather than guessed.
+                let cheaper_per_second = fallback
+                    .amount
+                    .checked_mul(i128::from(plan.period))
+                    .zip(plan.amount.checked_mul(i128::from(fallback.period)))
+                    .is_some_and(|(new_rate, old_rate)| new_rate <= old_rate);
+                if fallback.amount >= plan.amount || !cheaper_per_second {
+                    return Err(Error::InvalidFallbackPlan);
+                }
+            }
+
+            plan.fallback_plan_id = fallback_plan_id;
+            plan.downgrade_after_failures = downgrade_after_failures;
+            env.storage().persistent().set(&plan_key, &plan);
+            env.storage()
+                .persistent()
+                .extend_ttl(&plan_key, PERSIST_THRESHOLD, PERSIST_BUMP);
+
+            PlanDowngradePolicySet {
+                merchant,
+                plan_id,
+                fallback_plan_id,
+                downgrade_after_failures,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
         /// Set or replace `merchant`'s self-declared profile: a display name and a
         /// URL (website or terms). The profile is not verified by the contract;
         /// subscribers should treat it as a claim the merchant makes about itself.
@@ -1641,6 +1739,14 @@ mod contract {
             Ok(())
         }
 
+        /// Whether `fallback` accepts every token `plan` accepts, so a mandate
+        /// in any of `plan`'s tokens can move to it (#436).
+        fn accepts_all_tokens(fallback: &Plan, plan: &Plan) -> bool {
+            plan.accepted_tokens
+                .iter()
+                .all(|token| fallback.accepted_tokens.iter().any(|t| t == token))
+        }
+
         fn plans_share_token(first: &Plan, second: &Plan) -> bool {
             for first_token in first.accepted_tokens.iter() {
                 for second_token in second.accepted_tokens.iter() {
@@ -1678,6 +1784,10 @@ mod contract {
                 max_subscribers: params.max_subscribers,
                 retry_window_ledgers: params.retry_window_ledgers,
                 allow_partial_charge: params.allow_partial_charge,
+                // Automatic downgrades are opt-in (#436): set afterwards with
+                // `set_downgrade_policy`.
+                fallback_plan_id: None,
+                downgrade_after_failures: 0,
             };
 
             env.storage().persistent().set(&DataKey::Plan(id), &plan);

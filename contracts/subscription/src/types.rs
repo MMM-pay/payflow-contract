@@ -367,5 +367,16 @@ pub struct UpgradeRecord {
     pub wasm_hash: soroban_sdk::BytesN<32>,
 }
 
+/// A mandate's run of consecutive failed charges (#436), as counted by
+/// `flag_failed_charge`. Drives the plan's automatic downgrade.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FailureStreak {
+    /// Failed charges counted in the current run.
+    pub count: u32,
+    /// Unix seconds of the most recent counted failure.
+    pub last_counted_at: u64,
+}
+
 // Keep the historical types::DataKey path available to existing consumers.
 pub use crate::storage_keys::DataKey;
