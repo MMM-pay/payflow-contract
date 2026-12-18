@@ -22,6 +22,16 @@
 //! authorization against subscriber entry points and fails if any accepts it,
 //! and a source check there fails the build if a raw signature check appears.
 //!
+//! ## Roles (#424)
+//!
+//! | Role | Entry points |
+//! |---|---|
+//! | admin | `set_fee_bps`, `set_protocol_paused`, `pause_protocol`, `unpause_protocol`, `set_operator`, `remove_operator`, `propose_admin`, `upgrade_wasm` |
+//! | operator | `charge_batch`, `set_charge_batch_limit` |
+//!
+//! Neither role includes the other. The admin may appoint itself operator.
+//! `charge` stays permissionless, so billing never depends on the operator.
+//!
 //! ## Resource costs
 //!
 //! All storage TTLs are expressed in ledgers (~5s each). Instance storage
@@ -30,7 +40,7 @@
 //!
 //! | Entry point | Instance reads | Instance writes | Persistent reads | Persistent writes | Notes |
 //! |---|---|---|---|---|---|
-//! | `__constructor` | 0 | 6 (config keys) | 0 | 0 | Extends instance TTL |
+//! | `__constructor` | 0 | 7 (config keys) | 0 | 0 | Extends instance TTL |
 //! | `subscribe` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–7 (Mandate, 3 index slots, 1 count, optional grace, optional retry window) | Plus registry grace read; extends TTLs |
 //! | `subscribe_with_id` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–7 (Mandate, 3 index slots, 1 count, optional grace, optional retry window) | Explicit ID checked against tombstones; extends TTLs |
 //! | `subscribe_at` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–7 (Mandate, 3 index slots, 1 count, optional grace, optional retry window) | Plus registry grace read; extends TTLs |
@@ -54,7 +64,13 @@
 //! | `pause_until` | 0 | 0 | 1 (Mandate) | 1 (Mandate) | Extends persistent TTL |
 //! | `refund` | 0 | 0 | 1 (Mandate) | 1 (Mandate) | Token transfer merchant→subscriber |
 //! | `set_seats` | 0 | 0 | 1 (Mandate) | 1 (Mandate) | Extends persistent TTL |
-//! | `set_fee_bps` | 1 (Admin) | 1 (FeeBps) | 0 | 0 | Admin only, extends instance TTL |
+//! | `set_fee_bps` | 4 (Admin, FeeBps, MinFeeDelay, PendingFee) | 1–2 (PendingFee, FeeBps) | 0 | 0 | Admin only, timelocked (#426); extends instance TTL |
+//! | `activate_fee` | 2 (PendingFee, FeeBps) | 2 (FeeBps, PendingFee) | 0 | 0 | Permissionless once due (#426); extends instance TTL |
+//! | `pending_fee` / `min_fee_delay` | 1 | 0 | 0 | 0 | |
+//! | `set_operator` / `remove_operator` | 1–2 (Admin, Operator) | 1 (Operator) | 0 | 0 | Admin only (#424); extends instance TTL |
+//! | `set_charge_batch_limit` | 1 (Operator) | 1 (ChargeBatchLimit) | 0 | 0 | Operator only (#424); extends instance TTL |
+//! | `charge_batch` | As `charge`, per mandate | 0 | As `charge`, per mandate | As `charge`, per mandate | Operator only (#424); at most `MAX_CHARGE_BATCH` |
+//! | `pause_protocol` / `unpause_protocol` | 2 (Admin, MandateCreationPaused) | 0–1 (MandateCreationPaused) | 0 | 0 | Admin only (#425); extends instance TTL |
 //! | `set_protocol_paused` | 2 (Admin, ProtocolPaused) | 0–1 (ProtocolPaused) | 0 | 0 | Admin only, extends instance TTL |
 //! | `protocol_paused` | 1 (ProtocolPaused) | 0 | 0 | 0 | |
 //! | `extend_merchant_mandates_ttl` | 0 | 0 | ≤101 (count, index slots, Mandates) | 0 | TTL bumps only; page ≤50 |
@@ -122,18 +138,19 @@ mod test_events;
 
 pub use error::Error;
 pub use events::{
-    Cancelled, ChargeFailed, ChargeUpcoming, Charged, CommittedRevenueChanged, ContractUpgraded,
-    DiscountAttached, ExtraChargeCapChanged, ExtraCharged, FeeChanged, MandateCancelled,
-    MandateCompleted, MandateDeleted, MandateEnded, MandateTransferred, MandateUpdated,
-    MarkedPastDue, MaxChargesChanged, PartialCharge, PastDueExpired, PauseChanged,
-    ProtocolPauseChanged, ReferralPaid, Refunded, SeatsChanged, Subscribed, Upgraded,
+    Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeUpcoming, Charged,
+    CommittedRevenueChanged, ContractUpgraded, DiscountAttached, ExtraChargeCapChanged,
+    ExtraCharged, FeeActivated, FeePending, MandateCancelled, MandateCompleted, MandateDeleted,
+    MandateEnded, MandateTransferred, MandateUpdated, MarkedPastDue, MaxChargesChanged,
+    OperatorChanged, PartialCharge, PastDueExpired, PauseChanged, ProtocolPauseChanged,
+    ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged, Subscribed, Upgraded,
     UsageReported,
 };
 pub use interfaces::{PlanRegistryClient, VaultClient};
 pub use types::{
-    ChargeQuote, ChargeResult, ChargeSimulation, ContractHealth, DataKey, EstimatedEnd,
-    LegacyMandate, Mandate, MandateStatus, MandateSummary, MandateTerms, Plan, PlanChargeTerms,
-    PlanSnapshot, ProrationQuote, UpgradeRecord,
+    BatchChargeResult, ChargeQuote, ChargeResult, ChargeSimulation, ContractHealth, DataKey,
+    EstimatedEnd, LegacyMandate, Mandate, MandateStatus, MandateSummary, MandateTerms, PendingFee,
+    Plan, PlanChargeTerms, PlanSnapshot, ProrationQuote, UpgradeRecord,
 };
 
 use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
@@ -155,6 +172,20 @@ pub const BPS_DENOMINATOR: i128 = 10_000;
 /// Hard ceiling on the protocol fee: 10%. Prevents an admin from setting a
 /// confiscatory fee on mandates that are already open.
 pub const MAX_FEE_BPS: u32 = 1_000;
+
+/// Fee-change delay used by a contract upgraded in place from a version without
+/// one, and the `scripts/deploy.sh` default: 72 hours of 5-second ledgers
+/// (#426).
+pub const DEFAULT_MIN_FEE_DELAY: u32 = 3 * DAY_IN_LEDGERS;
+
+/// Hard ceiling on the `charge_batch` limit (#424). The binding constraint is
+/// the network's 16 KiB of contract events per transaction: a plain charge
+/// publishes about 3.4 KiB, so a fifth one would not fit.
+pub const MAX_CHARGE_BATCH: u32 = 4;
+
+/// `charge_batch` limit until the operator sets one (#424). Fits even when
+/// every charge also pays a referral and completes its mandate.
+pub const DEFAULT_CHARGE_BATCH: u32 = 3;
 
 /// Largest page the index getters return. Each index position is its own
 /// storage entry, and a transaction may touch at most 100 entries in total,
@@ -211,19 +242,22 @@ pub const SECONDS_PER_LEDGER: u64 = 5;
 #[allow(missing_docs)]
 mod contract {
     use super::{
-        contract, contractimpl, token, Address, BytesN, Cancelled, ChargeFailed, ChargeQuote,
-        ChargeResult, ChargeSimulation, ChargeUpcoming, Charged, CommittedRevenueChanged,
-        ContractExecutable, ContractHealth, ContractUpgraded, DataKey, DiscountAttached, Env,
-        Error, EstimatedEnd, ExtraChargeCapChanged, ExtraCharged, FeeChanged, LegacyMandate,
-        Mandate, MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded, MandateStatus,
+        contract, contractimpl, token, Address, BatchChargeResult, BytesN, Cancelled,
+        ChargeBatchLimitChanged, ChargeFailed, ChargeQuote, ChargeResult, ChargeSimulation,
+        ChargeUpcoming, Charged, CommittedRevenueChanged, ContractExecutable, ContractHealth,
+        ContractUpgraded, DataKey, DiscountAttached, Env, Error, EstimatedEnd,
+        ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending, LegacyMandate, Mandate,
+        MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded, MandateStatus,
         MandateSummary, MandateTerms, MandateTransferred, MandateUpdated, MarkedPastDue,
-        MaxChargesChanged, PartialCharge, PastDueExpired, PauseChanged, Plan, PlanChargeTerms,
-        PlanRegistryClient, PlanSnapshot, ProrationQuote, ProtocolPauseChanged, ReferralPaid,
-        Refunded, SeatsChanged, String, Subscribed, Symbol, TryFromVal, UpgradeRecord, Upgraded,
+        MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
+        PendingFee, Plan, PlanChargeTerms, PlanRegistryClient, PlanSnapshot, ProrationQuote,
+        ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded,
+        SeatsChanged, String, Subscribed, Symbol, TryFromVal, UpgradeRecord, Upgraded,
         UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR, CANCELLED_PLAN_DELETED,
-        CANCEL_REASON_NONE, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_CANCEL_REASON, MAX_FEE_BPS,
-        MAX_KEEPER_BPS, MAX_PAGE, MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET,
-        PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
+        CANCEL_REASON_NONE, DEFAULT_CHARGE_BATCH, DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP,
+        INSTANCE_THRESHOLD, MAX_CANCEL_REASON, MAX_CHARGE_BATCH, MAX_FEE_BPS, MAX_KEEPER_BPS,
+        MAX_PAGE, MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET, PERSIST_BUMP,
+        PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
     };
     use payflow_common::{
         estimated_last_due, load_instance_or_err, load_or_err, next_due_at, prorated_upgrade,
@@ -243,9 +277,14 @@ mod contract {
 
     #[contractimpl]
     impl Subscription {
-        /// The version of this contract's crate.
+        /// This contract's name and version, as `name@semver`, for example
+        /// `payflow-subscription@1.0.0`. Both parts come from Cargo at compile
+        /// time (#423). [`ContractHealth::version`] stays the bare semver.
         pub fn version(env: Env) -> String {
-            String::from_str(&env, env!("CARGO_PKG_VERSION"))
+            String::from_str(
+                &env,
+                concat!(env!("CARGO_PKG_NAME"), "@", env!("CARGO_PKG_VERSION")),
+            )
         }
 
         /// Read-only deployment identity and linked contract addresses.
@@ -265,6 +304,9 @@ mod contract {
         /// separate `initialize` call, anyone watching the ledger could call it
         /// between the deploy and the owner's own call and make themselves admin.
         ///
+        /// `min_fee_delay` is the fewest ledgers between scheduling a fee change
+        /// and it taking effect (#426); it cannot be changed afterwards.
+        ///
         /// # Auth
         /// None (invoked during deployment).
         ///
@@ -282,6 +324,7 @@ mod contract {
             vault: Address,
             fee_bps: u32,
             fee_to: Address,
+            min_fee_delay: u32,
         ) -> Result<(), Error> {
             if fee_bps > MAX_FEE_BPS {
                 return Err(Error::FeeTooHigh);
@@ -298,6 +341,7 @@ mod contract {
             s.set(&DataKey::FeeBps, &fee_bps);
             s.set(&DataKey::FeeTo, &fee_to);
             s.set(&DataKey::NextMandateId, &1u64);
+            s.set(&DataKey::MinFeeDelay, &min_fee_delay);
             s.extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
             Ok(())
         }
@@ -381,7 +425,7 @@ mod contract {
             referrer: Option<Address>,
         ) -> Result<u64, Error> {
             subscriber.require_auth();
-            Self::require_not_protocol_paused(&env)?;
+            Self::require_creation_open(&env)?;
             let now = env.ledger().timestamp();
             Self::do_subscribe_at(
                 env,
@@ -430,7 +474,7 @@ mod contract {
             referrer: Option<Address>,
         ) -> Result<u64, Error> {
             subscriber.require_auth();
-            Self::require_not_protocol_paused(&env)?;
+            Self::require_creation_open(&env)?;
 
             let registry: Address = Self::cfg_address(&env, DataKey::PlanRegistry)?;
             let plan = Self::read_plan(&env, &registry, plan_id)?;
@@ -499,7 +543,7 @@ mod contract {
             referrer: Option<Address>,
         ) -> Result<u64, Error> {
             subscriber.require_auth();
-            Self::require_not_protocol_paused(&env)?;
+            Self::require_creation_open(&env)?;
             Self::do_subscribe_at(
                 env,
                 subscriber,
@@ -619,7 +663,9 @@ mod contract {
                 }
             }
 
-            let fee_bps: u32 = load_instance_or_err(&env, &DataKey::FeeBps, Error::NotInitialized)?;
+            // Last fallible step, so a fee activated here is never left behind
+            // by a sign-up that then fails.
+            let fee_bps = Self::settle_fee(&env)?;
 
             // The registry already caps this, but clamp again here: the mandate's
             // tip must never exceed MAX_KEEPER_BPS even if the registry contract
@@ -784,8 +830,61 @@ mod contract {
         pub fn charge(env: Env, keeper: Address, mandate_id: u64) -> Result<ChargeResult, Error> {
             keeper.require_auth();
             Self::require_not_protocol_paused(&env)?;
+            Self::do_charge(&env, keeper, mandate_id)
+        }
 
-            let mut mandate = Self::read_mandate(&env, mandate_id)?;
+        /// Charge several mandates in one transaction (#424).
+        ///
+        /// Each mandate is settled exactly as by `charge`, with `operator` as
+        /// the keeper that receives any tip. One that cannot be charged is
+        /// skipped with its error code in the result, and the rest still
+        /// settle. Results are in the order of `mandate_ids`.
+        ///
+        /// # Role
+        /// **operator** (#424).
+        ///
+        /// # Auth
+        /// Requires authorization from `operator`.
+        ///
+        /// # Events
+        /// As `charge`, for each mandate charged.
+        ///
+        /// # Errors
+        /// Returns [`Error::NotOperator`] if `operator` does not hold the role,
+        /// [`Error::ProtocolPaused`] while `set_protocol_paused` is on, or
+        /// [`Error::InvalidBatchSize`] if `mandate_ids` is empty or longer than
+        /// `charge_batch_limit`.
+        pub fn charge_batch(
+            env: Env,
+            operator: Address,
+            mandate_ids: Vec<u64>,
+        ) -> Result<Vec<BatchChargeResult>, Error> {
+            Self::require_operator(&env, &operator)?;
+            Self::require_not_protocol_paused(&env)?;
+            if mandate_ids.is_empty() || mandate_ids.len() > Self::charge_batch_limit(env.clone()) {
+                return Err(Error::InvalidBatchSize);
+            }
+
+            let mut results = Vec::new(&env);
+            for mandate_id in mandate_ids.iter() {
+                let error_code = match Self::do_charge(&env, operator.clone(), mandate_id) {
+                    Ok(_) => 0,
+                    Err(error) => error as u32,
+                };
+                results.push_back(BatchChargeResult {
+                    mandate_id,
+                    charged: error_code == 0,
+                    error_code,
+                });
+            }
+            Ok(results)
+        }
+
+        /// Settlement shared by `charge` and `charge_batch`, which authorize the
+        /// keeper first. `charge_batch` continues after an error, so every
+        /// error must be returned before the vault debit and any state write.
+        fn do_charge(env: &Env, keeper: Address, mandate_id: u64) -> Result<ChargeResult, Error> {
+            let mut mandate = Self::read_mandate(env, mandate_id)?;
             if matches!(
                 mandate.status,
                 MandateStatus::Cancelled | MandateStatus::Completed
@@ -808,7 +907,7 @@ mod contract {
 
             // Determine the effective charge amount, applying metering (#35)
             // and discount (#37) before the total-spend cap check.
-            let amount_due = Self::effective_charge_amount(&env, &mandate);
+            let amount_due = Self::effective_charge_amount(env, &mandate);
 
             // A charge that would cross the total-spend cap is not settled at
             // all: a partial debit would bill the subscriber for something the
@@ -822,13 +921,13 @@ mod contract {
             }
             // One registry call yields both the paused flag checked here and
             // the plan fields the committed-revenue refresh needs below.
-            let terms = Self::read_plan_charge_terms(&env, mandate.plan_id)?;
+            let terms = Self::read_plan_charge_terms(env, mandate.plan_id)?;
             if terms.charges_paused {
                 return Err(Error::PlanChargesPaused);
             }
 
-            let vault_addr: Address = Self::cfg_address(&env, DataKey::Vault)?;
-            let vault = VaultClient::new(&env, &vault_addr);
+            let vault_addr: Address = Self::cfg_address(env, DataKey::Vault)?;
+            let vault = VaultClient::new(env, &vault_addr);
 
             // A plan may let a short vault pay what it can (#429). An empty
             // one still fails at the debit below, exactly as without the flag.
@@ -854,14 +953,14 @@ mod contract {
             let completed = (mandate.max_charges != 0 && charges_made >= mandate.max_charges)
                 || (mandate.max_total != 0 && next_total >= mandate.max_total);
 
-            let fee_to: Address = Self::cfg_address(&env, DataKey::FeeTo)?;
+            let fee_to: Address = Self::cfg_address(env, DataKey::FeeTo)?;
 
             // Build all payment legs for a single vault call. This replaces the
             // three separate calls (merchant+fee split, tip, referral) with one
             // call that does a single authorization check and balance update.
             // Order matches the original sequential execution so Debit event
             // balances are identical: merchant, fee, tip, referral.
-            let mut legs = soroban_sdk::Vec::new(&env);
+            let mut legs = soroban_sdk::Vec::new(env);
             legs.push_back((mandate.payout.clone(), merchant_amount));
             if fee > 0 {
                 legs.push_back((fee_to.clone(), fee));
@@ -875,6 +974,20 @@ mod contract {
                 }
             }
 
+            // The refund ceiling assumes every charge paid the full price, so
+            // record what this one fell short by.
+            let shortfall_total = if partial {
+                let (_, _, _, full_merchant_amount) = super::charge::split(&mandate)?;
+                let shortfall = (full_merchant_amount - merchant_amount).max(0);
+                Some(
+                    Self::read_partial_shortfall(env, mandate_id)
+                        .checked_add(shortfall)
+                        .ok_or(Error::AmountOverflow)?,
+                )
+            } else {
+                None
+            };
+
             if vault
                 .try_debit_multi_mandate(&mandate.subscriber, &mandate.token, &mandate_id, &legs)
                 .is_err()
@@ -882,16 +995,9 @@ mod contract {
                 return Err(Error::VaultCallFailed);
             }
 
-            // The refund ceiling assumes every charge paid the full price, so
-            // record what this one fell short by.
-            if partial {
-                let (_, _, _, full_merchant_amount) = super::charge::split(&mandate)?;
-                let shortfall = (full_merchant_amount - merchant_amount).max(0);
+            if let Some(total) = shortfall_total {
                 let key = DataKey::PartialShortfall(mandate_id);
                 let p = env.storage().persistent();
-                let total = Self::read_partial_shortfall(&env, mandate_id)
-                    .checked_add(shortfall)
-                    .ok_or(Error::AmountOverflow)?;
                 p.set(&key, &total);
                 p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
             }
@@ -933,19 +1039,19 @@ mod contract {
             if completed {
                 mandate.status = MandateStatus::Completed;
                 // A completed mandate releases its seat on the plan (#158).
-                Self::plan_open_dec(&env, mandate.plan_id);
+                Self::plan_open_dec(env, mandate.plan_id);
             }
 
-            Self::write_mandate(&env, &mandate);
+            Self::write_mandate(env, &mandate);
             // A settled charge ends any run of failures (#296), so the next
             // failure notifies the merchant again.
-            Self::clear_failed_charge(&env, mandate_id);
+            Self::clear_failed_charge(env, mandate_id);
 
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
             }
-            .publish(&env);
+            .publish(env);
 
             Charged {
                 mandate_id,
@@ -961,7 +1067,7 @@ mod contract {
                 referral,
                 referrer: mandate.referrer.clone(),
             }
-            .publish(&env);
+            .publish(env);
 
             if partial {
                 PartialCharge {
@@ -972,7 +1078,7 @@ mod contract {
                     amount_due,
                     amount_billed: charge_amount,
                 }
-                .publish(&env);
+                .publish(env);
             }
 
             if let Some(ref referrer) = mandate.referrer {
@@ -983,7 +1089,7 @@ mod contract {
                         token: mandate.token.clone(),
                         amount: referral,
                     }
-                    .publish(&env);
+                    .publish(env);
                 }
             }
 
@@ -993,18 +1099,18 @@ mod contract {
                     subscriber: mandate.subscriber,
                     charges_made: mandate.charges_made,
                 }
-                .publish(&env);
+                .publish(env);
             }
 
             Self::recompute_committed_revenue_with(
-                &env,
+                env,
                 mandate.plan_id,
                 &terms.merchant,
                 &terms.token,
                 terms.period,
             );
             if completed {
-                Self::recompute_committed_revenue(&env, mandate.plan_id);
+                Self::recompute_committed_revenue(env, mandate.plan_id);
             }
 
             Ok(ChargeResult {
@@ -2188,45 +2294,251 @@ mod contract {
             Ok(())
         }
 
-        /// Change the protocol fee for mandates opened from now on.
+        /// Schedule a protocol fee change (#426).
         ///
-        /// Safe to call at any time: every open mandate carries the fee it was
-        /// created with, so this cannot reprice an existing subscriber. The
-        /// `MAX_FEE_BPS` ceiling still applies.
+        /// `new_bps` applies from ledger sequence `effective_at`, which must be
+        /// at least `min_fee_delay` ledgers away. Until then new mandates still
+        /// get the old fee. Every open mandate keeps the fee it was created
+        /// with, so a change never reprices an existing subscriber. Scheduling
+        /// again replaces a change that has not taken effect.
+        ///
+        /// # Role
+        /// **admin** (#424).
         ///
         /// # Auth
-        /// Requires authorization from the contract admin.
+        /// Requires authorization from `admin`.
         ///
         /// # Events
-        /// Emits [`FeeChanged`].
+        /// Emits [`FeePending`], preceded by [`FeeActivated`] if an earlier
+        /// change had taken effect but was not yet activated.
         ///
         /// # Errors
-        /// Returns [`Error::NotInitialized`] if no admin is set, or
-        /// [`Error::FeeTooHigh`] if `new_fee_bps > MAX_FEE_BPS`.
-        pub fn set_fee_bps(env: Env, new_fee_bps: u32) -> Result<(), Error> {
-            let admin: Address = Self::cfg_address(&env, DataKey::Admin)?;
-            admin.require_auth();
-
-            if new_fee_bps > MAX_FEE_BPS {
+        /// Returns [`Error::NotAdmin`] if `admin` does not hold the role,
+        /// [`Error::FeeTooHigh`] if `new_bps > MAX_FEE_BPS`, or
+        /// [`Error::FeeDelayTooShort`] if `effective_at` is too soon.
+        pub fn set_fee_bps(
+            env: Env,
+            admin: Address,
+            new_bps: u32,
+            effective_at: u64,
+        ) -> Result<(), Error> {
+            Self::require_admin(&env, &admin)?;
+            if new_bps > MAX_FEE_BPS {
                 return Err(Error::FeeTooHigh);
             }
+            let earliest =
+                u64::from(env.ledger().sequence()) + u64::from(Self::min_fee_delay(env.clone()));
+            if effective_at < earliest {
+                return Err(Error::FeeDelayTooShort);
+            }
 
-            let old_fee_bps: u32 =
-                load_instance_or_err(&env, &DataKey::FeeBps, Error::NotInitialized)?;
-
-            env.storage().instance().set(&DataKey::FeeBps, &new_fee_bps);
-            env.storage()
-                .instance()
-                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
-
-            FeeChanged {
+            let old_fee_bps = Self::settle_fee(&env)?;
+            env.storage().instance().set(
+                &DataKey::PendingFee,
+                &PendingFee {
+                    fee_bps: new_bps,
+                    effective_at,
+                },
+            );
+            Self::bump_instance(&env);
+            FeePending {
                 admin,
                 old_fee_bps,
-                new_fee_bps,
+                new_fee_bps: new_bps,
+                effective_at,
             }
             .publish(&env);
-
             Ok(())
+        }
+
+        /// Write a scheduled fee that has reached its ledger as the current fee
+        /// and return it (#426).
+        ///
+        /// Optional: the fee applies from `effective_at` either way, and the
+        /// next new mandate activates it too. Calling this publishes
+        /// [`FeeActivated`] without waiting for one.
+        ///
+        /// # Auth
+        /// None. Anyone may call it; the admin already chose the outcome.
+        ///
+        /// # Events
+        /// Emits [`FeeActivated`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NoPendingFee`] if nothing is scheduled, or
+        /// [`Error::FeeNotEffective`] before `effective_at`.
+        pub fn activate_fee(env: Env) -> Result<u32, Error> {
+            let pending = Self::pending_fee(env.clone()).ok_or(Error::NoPendingFee)?;
+            if !Self::fee_is_effective(&env, &pending) {
+                return Err(Error::FeeNotEffective);
+            }
+            let fee_bps = Self::settle_fee(&env)?;
+            Self::bump_instance(&env);
+            Ok(fee_bps)
+        }
+
+        /// The scheduled fee change that has not been activated, if any (#426).
+        pub fn pending_fee(env: Env) -> Option<PendingFee> {
+            env.storage().instance().get(&DataKey::PendingFee)
+        }
+
+        /// Fewest ledgers between scheduling a fee change and it taking effect
+        /// (#426).
+        pub fn min_fee_delay(env: Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::MinFeeDelay)
+                .unwrap_or(DEFAULT_MIN_FEE_DELAY)
+        }
+
+        /// Give `operator` the operator role, replacing any current one (#424).
+        ///
+        /// The operator can call `charge_batch` and `set_charge_batch_limit`,
+        /// and nothing reserved for the admin.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        ///
+        /// # Auth
+        /// Requires authorization from `admin`.
+        ///
+        /// # Events
+        /// Emits [`OperatorChanged`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotAdmin`] if `admin` does not hold the role.
+        pub fn set_operator(env: Env, admin: Address, operator: Address) -> Result<(), Error> {
+            Self::require_admin(&env, &admin)?;
+            env.storage().instance().set(&DataKey::Operator, &operator);
+            Self::bump_instance(&env);
+            OperatorChanged {
+                admin,
+                operator: Some(operator),
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Remove the operator (#424). A no-op without an event if none is set.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        ///
+        /// # Auth
+        /// Requires authorization from `admin`.
+        ///
+        /// # Events
+        /// Emits [`OperatorChanged`] with `operator: None`.
+        ///
+        /// # Errors
+        /// Returns [`Error::NotAdmin`] if `admin` does not hold the role.
+        pub fn remove_operator(env: Env, admin: Address) -> Result<(), Error> {
+            Self::require_admin(&env, &admin)?;
+            if Self::operator(env.clone()).is_some() {
+                env.storage().instance().remove(&DataKey::Operator);
+                OperatorChanged {
+                    admin,
+                    operator: None,
+                }
+                .publish(&env);
+            }
+            Self::bump_instance(&env);
+            Ok(())
+        }
+
+        /// The address holding the operator role, if any (#424).
+        pub fn operator(env: Env) -> Option<Address> {
+            env.storage().instance().get(&DataKey::Operator)
+        }
+
+        /// Set how many mandates one `charge_batch` may take (#424).
+        ///
+        /// # Role
+        /// **operator** (#424).
+        ///
+        /// # Auth
+        /// Requires authorization from `operator`.
+        ///
+        /// # Events
+        /// Emits [`ChargeBatchLimitChanged`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotOperator`] if `operator` does not hold the role,
+        /// or [`Error::InvalidBatchSize`] if `limit` is 0 or above
+        /// `MAX_CHARGE_BATCH`.
+        pub fn set_charge_batch_limit(
+            env: Env,
+            operator: Address,
+            limit: u32,
+        ) -> Result<(), Error> {
+            Self::require_operator(&env, &operator)?;
+            if limit == 0 || limit > MAX_CHARGE_BATCH {
+                return Err(Error::InvalidBatchSize);
+            }
+            env.storage()
+                .instance()
+                .set(&DataKey::ChargeBatchLimit, &limit);
+            Self::bump_instance(&env);
+            ChargeBatchLimitChanged { operator, limit }.publish(&env);
+            Ok(())
+        }
+
+        /// Most mandates one `charge_batch` may take (#424).
+        pub fn charge_batch_limit(env: Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::ChargeBatchLimit)
+                .unwrap_or(DEFAULT_CHARGE_BATCH)
+        }
+
+        /// Stop new mandates from being created (#425).
+        ///
+        /// While on, `subscribe`, `subscribe_with_id`, `subscribe_at` and
+        /// `subscribe_with_deposit` fail with [`Error::ProtocolPaused`].
+        /// Existing mandates are unaffected: they can still be charged,
+        /// upgraded and cancelled. To halt charges as well, use
+        /// `set_protocol_paused`; the two switches are independent.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        ///
+        /// # Auth
+        /// Requires authorization from `admin`.
+        ///
+        /// # Events
+        /// Emits [`ProtocolPaused`], unless already paused.
+        ///
+        /// # Errors
+        /// Returns [`Error::NotAdmin`] if `admin` does not hold the role.
+        pub fn pause_protocol(env: Env, admin: Address) -> Result<(), Error> {
+            Self::set_creation_paused(&env, admin, true)
+        }
+
+        /// Allow new mandates again after `pause_protocol` (#425). Does not
+        /// lift `set_protocol_paused`.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        ///
+        /// # Auth
+        /// Requires authorization from `admin`.
+        ///
+        /// # Events
+        /// Emits [`ProtocolUnpaused`], unless already unpaused.
+        ///
+        /// # Errors
+        /// Returns [`Error::NotAdmin`] if `admin` does not hold the role.
+        pub fn unpause_protocol(env: Env, admin: Address) -> Result<(), Error> {
+            Self::set_creation_paused(&env, admin, false)
+        }
+
+        /// Whether `pause_protocol` is in force (#425). `protocol_paused`
+        /// reports the separate full pause.
+        pub fn mandate_creation_paused(env: Env) -> bool {
+            env.storage()
+                .instance()
+                .get(&DataKey::MandateCreationPaused)
+                .unwrap_or(false)
         }
 
         /// Pause or resume the whole protocol during an incident (#285).
@@ -2244,6 +2556,9 @@ mod contract {
         ///
         /// Setting the switch to its current value is a no-op and emits no
         /// event; otherwise [`ProtocolPauseChanged`] is published.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn set_protocol_paused(env: Env, paused: bool) -> Result<(), Error> {
             let admin: Address = Self::cfg_address(&env, DataKey::Admin)?;
             admin.require_auth();
@@ -2959,6 +3274,9 @@ mod contract {
         ///
         /// Records the upgrade in the contract's upgrade history, which can be
         /// queried via `upgrade_history` for transparency.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn upgrade_wasm(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
             let admin: Address = Self::cfg_address(&env, DataKey::Admin)?;
             admin.require_auth();
@@ -3030,8 +3348,14 @@ mod contract {
             Self::is_tombstoned(&env, mandate_id)
         }
 
-        /// Current protocol fee rate in basis points.
+        /// Protocol fee in basis points a mandate opened now would get. Includes
+        /// a scheduled change from its `effective_at` ledger on (#426).
         pub fn fee_bps(env: Env) -> Result<u32, Error> {
+            if let Some(pending) = Self::pending_fee(env.clone()) {
+                if Self::fee_is_effective(&env, &pending) {
+                    return Ok(pending.fee_bps);
+                }
+            }
             load_instance_or_err(&env, &DataKey::FeeBps, Error::NotInitialized)
         }
 
@@ -3048,6 +3372,9 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
             let current: Address = Self::admin(env.clone())?;
             current.require_auth();
@@ -3595,6 +3922,83 @@ mod contract {
             plan.accepted_tokens
                 .iter()
                 .any(|accepted| accepted == *token)
+        }
+
+        /// Gate for every entry point that creates a mandate: closed by the
+        /// global pause (#285) and by `pause_protocol` (#425).
+        fn require_creation_open(env: &Env) -> Result<(), Error> {
+            Self::require_not_protocol_paused(env)?;
+            if Self::mandate_creation_paused(env.clone()) {
+                return Err(Error::ProtocolPaused);
+            }
+            Ok(())
+        }
+
+        /// Authorize `admin` and check that it holds the admin role.
+        fn require_admin(env: &Env, admin: &Address) -> Result<(), Error> {
+            admin.require_auth();
+            if Self::cfg_address(env, DataKey::Admin)? != *admin {
+                return Err(Error::NotAdmin);
+            }
+            Ok(())
+        }
+
+        /// Authorize `operator` and check that it holds the operator role.
+        fn require_operator(env: &Env, operator: &Address) -> Result<(), Error> {
+            operator.require_auth();
+            if Self::operator(env.clone()).as_ref() != Some(operator) {
+                return Err(Error::NotOperator);
+            }
+            Ok(())
+        }
+
+        fn set_creation_paused(env: &Env, admin: Address, paused: bool) -> Result<(), Error> {
+            Self::require_admin(env, &admin)?;
+            if Self::mandate_creation_paused(env.clone()) != paused {
+                env.storage()
+                    .instance()
+                    .set(&DataKey::MandateCreationPaused, &paused);
+                if paused {
+                    ProtocolPaused { admin }.publish(env);
+                } else {
+                    ProtocolUnpaused { admin }.publish(env);
+                }
+            }
+            Self::bump_instance(env);
+            Ok(())
+        }
+
+        fn bump_instance(env: &Env) {
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+        }
+
+        /// Whether a fee scheduled for ledger `effective_at` applies now.
+        fn fee_is_effective(env: &Env, pending: &PendingFee) -> bool {
+            u64::from(env.ledger().sequence()) >= pending.effective_at
+        }
+
+        /// The fee in force now. Writes a pending fee that has reached its
+        /// ledger as the current one and publishes [`FeeActivated`] (#426).
+        fn settle_fee(env: &Env) -> Result<u32, Error> {
+            let current: u32 = load_instance_or_err(env, &DataKey::FeeBps, Error::NotInitialized)?;
+            let Some(pending) = Self::pending_fee(env.clone()) else {
+                return Ok(current);
+            };
+            if !Self::fee_is_effective(env, &pending) {
+                return Ok(current);
+            }
+            let s = env.storage().instance();
+            s.set(&DataKey::FeeBps, &pending.fee_bps);
+            s.remove(&DataKey::PendingFee);
+            FeeActivated {
+                old_fee_bps: current,
+                new_fee_bps: pending.fee_bps,
+                effective_at: pending.effective_at,
+            }
+            .publish(env);
+            Ok(pending.fee_bps)
         }
 
         /// Fails with [`Error::ProtocolPaused`] while the admin's global pause

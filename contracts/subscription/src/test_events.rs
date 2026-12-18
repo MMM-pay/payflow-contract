@@ -236,16 +236,86 @@ fn mandate_completed_layout() {
     );
 }
 #[test]
-fn fee_changed_layout() {
+fn fee_pending_layout() {
     let env = Env::default();
     snapshot(
         &env,
-        "fee_changed",
-        super::FeeChanged::spec_xdr(),
-        &super::FeeChanged {
+        "fee_pending",
+        super::FeePending::spec_xdr(),
+        &super::FeePending {
             admin: address(&env),
             old_fee_bps: 250,
             new_fee_bps: 300,
+            effective_at: 51_840,
+        },
+    );
+}
+
+#[test]
+fn fee_activated_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "fee_activated",
+        super::FeeActivated::spec_xdr(),
+        &super::FeeActivated {
+            old_fee_bps: 250,
+            new_fee_bps: 300,
+            effective_at: 51_840,
+        },
+    );
+}
+
+#[test]
+fn protocol_paused_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "protocol_paused",
+        super::ProtocolPaused::spec_xdr(),
+        &super::ProtocolPaused {
+            admin: address(&env),
+        },
+    );
+}
+
+#[test]
+fn protocol_unpaused_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "protocol_unpaused",
+        super::ProtocolUnpaused::spec_xdr(),
+        &super::ProtocolUnpaused {
+            admin: address(&env),
+        },
+    );
+}
+
+#[test]
+fn operator_changed_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "operator_changed",
+        super::OperatorChanged::spec_xdr(),
+        &super::OperatorChanged {
+            admin: address(&env),
+            operator: Some(address(&env)),
+        },
+    );
+}
+
+#[test]
+fn charge_batch_limit_changed_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "charge_batch_limit_changed",
+        super::ChargeBatchLimitChanged::spec_xdr(),
+        &super::ChargeBatchLimitChanged {
+            operator: address(&env),
+            limit: 10,
         },
     );
 }

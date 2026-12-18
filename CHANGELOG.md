@@ -9,6 +9,16 @@ change the contract interface.
 
 ### Changed
 
+- **#426: fee changes are timelocked.** `subscription:set_fee_bps` is now
+  `(admin, new_bps, effective_at)`, where `effective_at` is a ledger sequence at
+  least `min_fee_delay` ledgers away. `__constructor` takes `min_fee_delay` as a
+  new last argument (`MIN_FEE_DELAY` in `scripts/deploy.sh`, default 51840,
+  about 72 hours); a contract upgraded in place uses that default. `FeeChanged`
+  is replaced by `FeePending` and `FeeActivated`. New: `activate_fee`,
+  `pending_fee`, `min_fee_delay`. Regenerate bindings.
+- **#423: `version()` returns `name@semver`** on all three contracts, for
+  example `payflow-subscription@1.0.0`. It used to return the bare semver, which
+  `health().version` still does.
 - **#430: `vault:__constructor` takes `cooldown_ledgers`** as a third argument
   (`COOLDOWN_LEDGERS` in `scripts/deploy.sh`, default 17280). Within that many
   ledgers of a deposit, `withdraw` of exactly the full balance releases the
@@ -34,6 +44,18 @@ change the contract interface.
 
 ### Added
 
+- **#424: operator role on the subscription contract.** The admin appoints one
+  with `set_operator(admin, operator)` and removes it with
+  `remove_operator(admin)`; `operator()` reads it. The operator can call the new
+  `charge_batch(operator, mandate_ids)` and `set_charge_batch_limit(operator,
+  limit)`, and no admin entry point. A batch takes 3 mandates by default and at
+  most 4, the most that fit in a transaction's event-size limit. `charge` stays
+  permissionless.
+- **#425: `subscription:pause_protocol(admin)` / `unpause_protocol(admin)`**
+  stop new mandates only, with `ProtocolPaused` / `ProtocolUnpaused` events and
+  the view `mandate_creation_paused()`. Existing mandates can still be charged
+  and cancelled. `set_protocol_paused`, which also halts charges, is unchanged
+  and independent.
 - **#427: `subscription:quote_upgrade(mandate_id, new_plan_id)`** previews an
   upgrade as a `ProrationQuote`, using the same checks and math as `upgrade`.
 - **#428: `plan-registry:delete_plan(merchant, plan_id)`** removes a plan and
