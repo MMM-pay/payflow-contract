@@ -24,6 +24,13 @@ change the contract interface.
 
 ### Added
 
+- **#457: WASM size budgets in CI.** `ci/wasm_budgets.json` sets a byte budget
+  per deployable contract, and the `wasm-size-budget` job fails when a build
+  exceeds it. Raising a budget is an explicit, reviewed edit with a reason.
+- **#458: nightly TypeScript bindings.** Every merge to `main` publishes
+  `@mmm-pay/payflow-contracts@0.0.0-nightly.<sha>` under the `nightly`
+  dist-tag, generated from that commit's contracts. Tagged releases are
+  published as before.
 - **#432: `vault:set_min_balance(admin, min)`.** `withdraw` and
   `withdraw_to` return `BelowMinBalance` when they would leave less than the
   admin-configured minimum (default 0, today's behaviour). `withdraw_all`

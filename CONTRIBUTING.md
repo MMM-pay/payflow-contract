@@ -120,6 +120,18 @@ UPDATE_RESOURCE_BUDGETS=1 cargo test --all call_budgets
 Review every changed `contracts/*/test_snapshots/budgets.csv` in the diff before
 committing it.
 
+### WASM size budgets
+
+Each deployable contract has a byte budget in `ci/wasm_budgets.json`. The
+`wasm-size-budget` CI job checks the release WASM from the `build` job against
+it with `scripts/check_wasm_size.py`, writes a size/budget/headroom table to the
+step summary, and fails when a contract is over budget, when a built contract
+has no budget, or when a budgeted contract was not built.
+
+If a change has to make a contract bigger, raise its `max_bytes` in the same PR
+and update its `reason` to say why; reviewers see the increase in the diff.
+Locally, run `stellar contract build` and then `just wasm-size`.
+
 ### Event snapshots
 
 Each contract event has a committed XDR snapshot under

@@ -1,0 +1,17 @@
+{
+  "$comment": "Byte budget per deployable contract WASM, checked in CI by scripts/check_wasm_size.py (#457). A PR that grows a contract past its budget must raise max_bytes here and update reason to justify the increase. Budgets are the measured release size plus ~5%, rounded up to the next KiB; the check suggests tightening once headroom passes 10%.",
+  "contracts": {
+    "payflow_plan_registry": {
+      "max_bytes": 61440,
+      "reason": "Baseline: 57,884 bytes at 6dd7f5f (stellar-cli 30.0.1, Rust 1.96.0) + ~5%."
+    },
+    "payflow_subscription": {
+      "max_bytes": 137216,
+      "reason": "Baseline: 130,664 bytes at 6dd7f5f (stellar-cli 30.0.1, Rust 1.96.0) + ~5%."
+    },
+    "payflow_vault": {
+      "max_bytes": 62464,
+      "reason": "Baseline: ~58,885 bytes with the #433 withdrawal co-signer (measured with 6dd7f5f's missing vault declarations restored, as main did not compile) + ~5%."
+    }
+  }
+}

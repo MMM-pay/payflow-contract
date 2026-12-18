@@ -1,0 +1,90 @@
+name: Nightly TypeScript bindings
+
+# Publishes the TypeScript bindings on every merge to main as a prerelease
+# (#458): @mmm-pay/payflow-contracts@0.0.0-nightly.<sha>, generated from the
+# contracts built at that commit, so they always match its ABI.
+#
+# Published under the `nightly` dist-tag, so `npm install` without a version
+# keeps resolving to the latest tagged release. Tagged releases are still
+# published by bindings.yml, which this workflow does not touch.
+#
+# Merges made by the auto-merge workflow use GITHUB_TOKEN and so trigger no
+# push event; auto-merge dispatches this workflow after merging instead.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bindings-nightly
+  cancel-in-progress: false
+
+env:
+  PACKAGE_NAME: "@mmm-pay/payflow-contracts"
+
+jobs:
+  publish:
+    # Forks have no npm token; only the canonical repository publishes.
+    if: github.repository == 'MMM-pay/payflow-contract' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: stellar/stellar-cli@v30.0.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+
+      - name: Build contracts
+        run: stellar contract build
+
+      - name: Generate bindings from this commit's contracts
+        run: ./scripts/generate-bindings.sh
+
+      - name: Report drift from the committed bindings
+        run: |
+          if ! git diff --quiet -- bindings/src; then
+            echo "::warning::bindings/src on main is out of date with the contract ABI; the nightly publishes the regenerated bindings. Run scripts/generate-bindings.sh and commit the result."
+            git diff --stat -- bindings/src
+          fi
+
+      - name: Build and test bindings
+        run: |
+          npm ci --prefix bindings
+          npm test --prefix bindings
+
+      - name: Set nightly name and version
+        id: version
+        working-directory: bindings
+        run: |
+          version="0.0.0-nightly.${GITHUB_SHA}"
+          npm pkg set name="$PACKAGE_NAME" version="$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Publish
+        working-directory: bindings
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # A re-run of the same commit must not fail on a version npm already has.
+          if npm view "$PACKAGE_NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$PACKAGE_NAME@$VERSION is already published; nothing to do."
+          else
+            npm publish --provenance --access public --tag nightly
+          fi
+          {
+            echo "### Nightly bindings"
+            echo
+            echo "\`npm install $PACKAGE_NAME@$VERSION\` (or \`$PACKAGE_NAME@nightly\`)"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -292,7 +292,11 @@ must authorize and submit with the Stellar SDK.
 
 CI builds and verifies the bindings on contract changes. Publishing a GitHub
 release publishes the matching version to npm; the repository needs an
-`NPM_TOKEN` secret. The manual **TypeScript bindings testnet smoke** workflow
+`NPM_TOKEN` secret. Every merge to `main` also publishes a prerelease,
+generated from that commit's contracts, as
+`@mmm-pay/payflow-contracts@0.0.0-nightly.<commit sha>` under the `nightly`
+dist-tag (`npm install @mmm-pay/payflow-contracts@nightly`), so `latest` stays
+on tagged releases. The manual **TypeScript bindings testnet smoke** workflow
 checks the live registry's `next_plan_id` read without a signing key.
 
 To regenerate and check the package locally after changing a contract:
