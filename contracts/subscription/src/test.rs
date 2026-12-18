@@ -1356,9 +1356,11 @@ fn extra_charge_split_overflow_does_not_consume_authorization() {
         .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
     w.sub.set_extra_charge_cap(&user, &id, &i128::MAX);
 
+    // #441: the split of i128::MAX is exact now, so the charge fails at the
+    // vault (the subscriber cannot cover it) instead of in the fee math.
     assert_eq!(
         w.sub.try_charge_extra(&w.keeper, &id, &i128::MAX),
-        Err(Ok(Error::AmountOverflow))
+        Err(Ok(Error::VaultCallFailed))
     );
     assert_eq!(w.sub.get_mandate(&id).extra_charge_cap, i128::MAX);
     assert!(!w.sub.get_mandate(&id).extra_charge_used);
@@ -2678,7 +2680,7 @@ fn simulate_charge_reports_plan_pause_and_cap_without_moving_funds() {
 }
 
 #[test]
-fn simulate_charge_reports_amount_overflow() {
+fn simulate_charge_handles_the_max_amount() {
     let w = world();
     let plan_id = w.plan_priced(i128::MAX);
     let user = Address::generate(&w.env);
@@ -2688,16 +2690,14 @@ fn simulate_charge_reports_amount_overflow() {
         .sub
         .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
 
-    assert_eq!(
-        w.sub.try_simulate_charge(&w.keeper, &id),
-        Err(Ok(Error::AmountOverflow))
-    );
+    // #441: exact split, no AmountOverflow for the largest amount.
+    assert_eq!(w.sub.simulate_charge(&w.keeper, &id).amount, i128::MAX);
 }
 
 /// A price large enough to overflow the fee multiplication is reported as
 /// `AmountOverflow` by both quote and charge instead of panicking.
 #[test]
-fn quote_and_charge_report_fee_overflow() {
+fn quote_and_simulate_split_the_max_amount_exactly() {
     let w = world();
     let plan_id = w.plan_priced(i128::MAX);
     let user = Address::generate(&w.env);
@@ -2707,13 +2707,15 @@ fn quote_and_charge_report_fee_overflow() {
         .sub
         .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
 
-    assert_eq!(w.sub.try_quote_charge(&id), Err(Ok(Error::AmountOverflow)));
+    // #441: the split never forms `amount * bps`, so even i128::MAX is
+    // quoted exactly instead of failing with AmountOverflow.
+    let quote = w.sub.quote_charge(&id);
+    assert_eq!(quote.amount, i128::MAX);
     assert_eq!(
-        w.sub.try_charge(&w.keeper, &id),
-        Err(Ok(Error::AmountOverflow))
+        quote.fee,
+        payflow_common::bps_of(i128::MAX, FEE_BPS).unwrap()
     );
-    // The failed charge left the mandate untouched.
-    assert_eq!(w.sub.get_mandate(&id).charges_made, 0);
+    assert_eq!(quote.fee + quote.merchant_amount, i128::MAX);
 }
 
 /// Quote matches charge when keeper tip and referral are both present.
@@ -6876,6 +6878,9 @@ fn admin_can_upgrade_and_state_written_before_survives() {
         .subscribe(&user, &plan_id, &w.token, &2, &0, &None::<Address>);
     w.sub.charge(&w.keeper, &id);
 
+    // The release wasm outgrew the default test budget; the upgrade path,
+    // not its cost, is under test here.
+    w.env.cost_estimate().budget().reset_unlimited();
     let wasm_hash = w.env.deployer().upload_contract_wasm(UPGRADE_WASM);
     w.sub.upgrade_wasm(&wasm_hash);
 
@@ -6970,6 +6975,9 @@ fn upgrade_preserves_every_stored_value() {
     let mandate_before = w.sub.get_mandate(&id);
     let paused_before = w.sub.get_mandate(&paused);
 
+    // The release wasm outgrew the default test budget; the upgrade path,
+    // not its cost, is under test here.
+    w.env.cost_estimate().budget().reset_unlimited();
     let wasm_hash = w.env.deployer().upload_contract_wasm(UPGRADE_WASM);
     w.sub.upgrade_wasm(&wasm_hash);
 
@@ -7068,6 +7076,9 @@ fn rejected_upgrade_leaves_stored_values_intact() {
     w.sub.charge(&w.keeper, &id);
     let before = w.sub.get_mandate(&id);
 
+    // The release wasm outgrew the default test budget; the upgrade path,
+    // not its cost, is under test here.
+    w.env.cost_estimate().budget().reset_unlimited();
     let wasm_hash = w.env.deployer().upload_contract_wasm(UPGRADE_WASM);
     let attacker = Address::generate(&w.env);
     w.env.mock_auths(&[MockAuth {
@@ -7091,6 +7102,9 @@ fn rejected_upgrade_leaves_stored_values_intact() {
 #[test]
 fn upgrade_wasm_wrong_signer_rejected() {
     let w = world();
+    // The release wasm outgrew the default test budget; the upgrade path,
+    // not its cost, is under test here.
+    w.env.cost_estimate().budget().reset_unlimited();
     let wasm_hash = w.env.deployer().upload_contract_wasm(UPGRADE_WASM);
     let attacker = Address::generate(&w.env);
 
@@ -7139,6 +7153,9 @@ fn upgrade_history_records_upgrades() {
     // Cross-upgrade persistence is tested by the upgrade_wasm test which
     // verifies state survives upgrade; the history storage uses the same
     // instance storage mechanism.
+    // The release wasm outgrew the default test budget; the upgrade path,
+    // not its cost, is under test here.
+    w.env.cost_estimate().budget().reset_unlimited();
     let wasm_hash = w.env.deployer().upload_contract_wasm(UPGRADE_WASM);
     w.sub.upgrade_wasm(&wasm_hash);
 
@@ -7162,6 +7179,9 @@ fn upgrade_history_records_upgrades() {
 #[test]
 fn upgrade_history_requires_admin_auth() {
     let w = world();
+    // The release wasm outgrew the default test budget; the upgrade path,
+    // not its cost, is under test here.
+    w.env.cost_estimate().budget().reset_unlimited();
     let wasm_hash = w.env.deployer().upload_contract_wasm(UPGRADE_WASM);
     let attacker = Address::generate(&w.env);
 
@@ -7183,6 +7203,9 @@ fn upgrade_history_requires_admin_auth() {
 #[test]
 fn upgrade_history_emits_contract_upgraded_event() {
     let w = world();
+    // The release wasm outgrew the default test budget; the upgrade path,
+    // not its cost, is under test here.
+    w.env.cost_estimate().budget().reset_unlimited();
     let wasm_hash = w.env.deployer().upload_contract_wasm(UPGRADE_WASM);
 
     w.sub.upgrade_wasm(&wasm_hash);

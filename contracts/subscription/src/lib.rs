@@ -4152,6 +4152,14 @@ mod contract {
             // is now billed at the fallback price.
             Self::plan_open_dec(env, old_plan_id);
             Self::plan_open_inc(env, fallback_id);
+            // Listed on the fallback plan so `delete_plan` and committed
+            // revenue find it there (#428).
+            Self::index_push(
+                env,
+                DataKey::PlanMovedCount(fallback_id),
+                |i| DataKey::PlanMoved(fallback_id, i),
+                mandate_id,
+            );
             mandate.plan_id = fallback_id;
             mandate.amount = fallback.amount;
             mandate.period = fallback.period;
@@ -4313,18 +4321,28 @@ mod contract {
             token: &Address,
             period: u64,
         ) {
-            let len = Self::index_len(env, DataKey::PlanMandateCount(plan_id));
+            // Sign-ups first, then mandates moved onto the plan by `upgrade` or
+            // an automatic downgrade (#428, #436). A mandate that moved away
+            // stays in its old plan's index, so the plan id is checked too.
+            let signed_up = Self::index_len(env, DataKey::PlanMandateCount(plan_id));
+            let moved = Self::index_len(env, DataKey::PlanMovedCount(plan_id));
+            let len = signed_up.saturating_add(moved);
             let now = env.ledger().timestamp();
             let mut total: i128 = 0;
             for i in 0..len.min(MAX_PAGE) {
-                let slot_key = DataKey::PlanMandate(plan_id, i);
+                let slot_key = if i < signed_up {
+                    DataKey::PlanMandate(plan_id, i)
+                } else {
+                    DataKey::PlanMoved(plan_id, i - signed_up)
+                };
                 let Some(mandate_id) = env.storage().persistent().get::<_, u64>(&slot_key) else {
                     continue;
                 };
                 let Some(mandate) = Self::read_mandate_opt(env, mandate_id) else {
                     continue;
                 };
-                if mandate.token != *token
+                if mandate.plan_id != plan_id
+                    || mandate.token != *token
                     || !super::lifecycle::active_at(&mandate, now)
                     || mandate.period == 0
                 {
