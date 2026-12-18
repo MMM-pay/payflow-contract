@@ -9,6 +9,16 @@ change the contract interface.
 
 ### Changed
 
+- **#446: the vault reads each hot key once per debit.** `spend` used to read
+  `Balance`, `Reserved` and `ReservedTotal` for the affordability check and
+  then read all three again to write them; it now reads each once and reuses
+  the value, which also halves the TTL bumps those keys take on every charge.
+  No interface, no behaviour and no event changes — `debit_multi_mandate`
+  measures 747 969 CPU instructions against 764 960 before (-2.2%). The issue
+  proposed caching the vault's admin config in temporary storage instead;
+  measured on soroban-sdk 30 that is a pessimisation, and the PR records the
+  numbers.
+
 - **#430: `vault:__constructor` takes `cooldown_ledgers`** as a third argument
   (`COOLDOWN_LEDGERS` in `scripts/deploy.sh`, default 17280). Within that many
   ledgers of a deposit, `withdraw` of exactly the full balance releases the
@@ -34,6 +44,14 @@ change the contract interface.
 
 ### Added
 
+- **#448: `subscription:charge_many(keeper, mandate_ids)`** settles several due
+  mandates in one transaction, all or nothing: the first id that cannot be
+  settled fails the whole call, so a keeper never half-bills a run. Each id is
+  settled exactly as `charge` settles it and the results come back in batch
+  order. Capped at `MAX_CHARGE_BATCH` (20) ids; over that it returns the new
+  `ChargeBatchTooLarge` (2066). `charge`'s body moved to an internal
+  `settle_charge` so the keeper is authorized once per call rather than once
+  per id — `charge` itself is unchanged. Regenerate bindings.
 - **#427: `subscription:quote_upgrade(mandate_id, new_plan_id)`** previews an
   upgrade as a `ProrationQuote`, using the same checks and math as `upgrade`.
 - **#428: `plan-registry:delete_plan(merchant, plan_id)`** removes a plan and
