@@ -72,6 +72,12 @@ fn every_error_code_is_in_the_subscription_range() {
         (Error::ChargeAlreadyDue, 63),
         (Error::ChargeNoticeAlreadySent, 64),
         (Error::PlanNotDeleted, 65),
+        (Error::NotAdmin, 66),
+        (Error::NotOperator, 67),
+        (Error::InvalidBatchSize, 68),
+        (Error::FeeDelayTooShort, 69),
+        (Error::NoPendingFee, 70),
+        (Error::FeeNotEffective, 71),
     ];
 
     let mut seen = std::vec::Vec::new();

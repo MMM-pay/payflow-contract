@@ -171,9 +171,14 @@ mod contract {
     #[contractimpl]
     #[allow(clippy::too_many_arguments)]
     impl PlanRegistry {
-        /// The version of this contract's crate.
+        /// This contract's name and version, as `name@semver`, for example
+        /// `payflow-plan-registry@1.0.0`. Both parts come from Cargo at compile
+        /// time (#423). [`ContractHealth::version`] stays the bare semver.
         pub fn version(env: Env) -> String {
-            String::from_str(&env, env!("CARGO_PKG_VERSION"))
+            String::from_str(
+                &env,
+                concat!(env!("CARGO_PKG_NAME"), "@", env!("CARGO_PKG_VERSION")),
+            )
         }
 
         /// Read-only deployment identity and wiring information.
@@ -210,6 +215,9 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::NotInitialized`] if the registry has no admin.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn set_subscription_contract(env: Env, subscription: Address) -> Result<(), Error> {
             let admin: Address = env
                 .storage()
@@ -1390,6 +1398,9 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
             let current: Address = Self::admin(env.clone())?;
             current.require_auth();
@@ -1447,6 +1458,9 @@ mod contract {
         ///
         /// Records the upgrade in the contract's upgrade history, which can be
         /// queried via `upgrade_history` for transparency.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn upgrade_wasm(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
             let admin: Address = Self::admin(env.clone())?;
             admin.require_auth();

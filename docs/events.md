@@ -200,6 +200,15 @@ Emitted when a subscriber cancels a mandate.
 | `charges_made` | `u32` |  | Total number of charges completed before cancellation. |
 | `reason` | `u32` |  | Why the subscriber left, as one of the documented `CANCEL_REASON_*` codes. `0` means no reason given, which is what `cancel` and `cancel_page` emit. Carried on the wire so a merchant can compute churn without a contract read per cancellation. |
 
+### `ChargeBatchLimitChanged` (`charge_batch_limit_changed`)
+
+Emitted when the operator changes the `charge_batch` limit (#424).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `operator` | `Address` | yes | Operator that changed the limit. |
+| `limit` | `u32` |  | Most mandates one `charge_batch` may now take. |
+
 ### `ChargeFailed` (`charge_failed`)
 
 Merchant notification hook (#296): emitted the first time a due mandate's charge fails, so off-chain dunning can react promptly. A failed `charge` is rolled back together with any event it would emit, so the failure is recorded by `flag_failed_charge`, which proves on chain that the charge would fail right now. The event fires once per run of failures: further flags are no-ops until a successful `charge` clears the run, after which the next failure notifies again. `merchant` is a topic so a merchant's dunning service can subscribe to its own failures with a single topic filter.
@@ -310,15 +319,26 @@ Emitted when a mandate's one-time additional charge settles successfully.
 | `referral` | `i128` |  | Referral share paid out of the merchant's share. |
 | `referrer` | `Option<Address>` |  | Account paid the referral share, if any. |
 
-### `FeeChanged` (`fee_changed`)
+### `FeeActivated` (`fee_activated`)
 
-Emitted when the admin changes the protocol fee. Applies to mandates opened after this point only; existing mandates keep the fee they were opened with.
+Emitted when a scheduled protocol fee is written as the current fee (#426), by the first new mandate, `activate_fee` or `set_fee_bps` call at or after `effective_at`. Existing mandates keep the fee they were opened with.
 
 | Field | Type | Topic | Description |
 | --- | --- | --- | --- |
-| `admin` | `Address` | yes | Admin account that changed the fee. |
 | `old_fee_bps` | `u32` |  | Previous protocol fee in basis points. |
 | `new_fee_bps` | `u32` |  | New protocol fee in basis points. |
+| `effective_at` | `u64` |  | Ledger sequence from which the new fee applies. |
+
+### `FeePending` (`fee_pending`)
+
+Emitted when the admin schedules a protocol fee change (#426). A later `FeePending` replaces an earlier one that has not taken effect.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin account that scheduled the change. |
+| `old_fee_bps` | `u32` |  | Protocol fee in basis points in force until `effective_at`. |
+| `new_fee_bps` | `u32` |  | Protocol fee in basis points from `effective_at` on. |
+| `effective_at` | `u64` |  | First ledger sequence at which the new fee applies. |
 
 ### `MandateCancelled` (`mandate_cancelled`)
 
@@ -401,6 +421,15 @@ Emitted when a subscriber changes the charge cap of their own open mandate. The 
 | `subscriber` | `Address` | yes |  |
 | `max_charges` | `u32` |  | New cap. 0 means the mandate is now open-ended. |
 
+### `OperatorChanged` (`operator_changed`)
+
+Emitted when the admin sets, replaces or removes the operator (#424).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin account that made the change. |
+| `operator` | `Option<Address>` |  | New operator, or `None` when the role was removed. |
+
 ### `PartialCharge` (`partial_charge`)
 
 Emitted with `Charged` when a charge settles for less than the full price because the vault could not cover it and the plan allows that (#429).
@@ -453,6 +482,22 @@ Emitted when the admin pauses or resumes the protocol (#285). Only emitted when 
 | --- | --- | --- | --- |
 | `admin` | `Address` | yes | Admin account that flipped the switch. |
 | `paused` | `bool` |  | `true` when the protocol is now paused, `false` when it resumed. |
+
+### `ProtocolPaused` (`protocol_paused`)
+
+Emitted when the admin stops new mandates from being created (#425). Existing mandates are unaffected.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin account that paused mandate creation. |
+
+### `ProtocolUnpaused` (`protocol_unpaused`)
+
+Emitted when the admin allows new mandates again (#425).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin account that resumed mandate creation. |
 
 ### `ReferralPaid` (`referral_paid`)
 

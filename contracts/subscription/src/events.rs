@@ -346,18 +346,75 @@ pub struct ExtraCharged {
     pub referrer: Option<Address>,
 }
 
-/// Emitted when the admin changes the protocol fee. Applies to mandates opened
-/// after this point only; existing mandates keep the fee they were opened with.
+/// Emitted when the admin schedules a protocol fee change (#426). A later
+/// `FeePending` replaces an earlier one that has not taken effect.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FeeChanged {
-    /// Admin account that changed the fee.
+pub struct FeePending {
+    /// Admin account that scheduled the change.
     #[topic]
     pub admin: Address,
+    /// Protocol fee in basis points in force until `effective_at`.
+    pub old_fee_bps: u32,
+    /// Protocol fee in basis points from `effective_at` on.
+    pub new_fee_bps: u32,
+    /// First ledger sequence at which the new fee applies.
+    pub effective_at: u64,
+}
+
+/// Emitted when a scheduled protocol fee is written as the current fee (#426),
+/// by the first new mandate, `activate_fee` or `set_fee_bps` call at or after
+/// `effective_at`. Existing mandates keep the fee they were opened with.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FeeActivated {
     /// Previous protocol fee in basis points.
     pub old_fee_bps: u32,
     /// New protocol fee in basis points.
     pub new_fee_bps: u32,
+    /// Ledger sequence from which the new fee applies.
+    pub effective_at: u64,
+}
+
+/// Emitted when the admin stops new mandates from being created (#425).
+/// Existing mandates are unaffected.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtocolPaused {
+    /// Admin account that paused mandate creation.
+    #[topic]
+    pub admin: Address,
+}
+
+/// Emitted when the admin allows new mandates again (#425).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtocolUnpaused {
+    /// Admin account that resumed mandate creation.
+    #[topic]
+    pub admin: Address,
+}
+
+/// Emitted when the admin sets, replaces or removes the operator (#424).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OperatorChanged {
+    /// Admin account that made the change.
+    #[topic]
+    pub admin: Address,
+    /// New operator, or `None` when the role was removed.
+    pub operator: Option<Address>,
+}
+
+/// Emitted when the operator changes the `charge_batch` limit (#424).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChargeBatchLimitChanged {
+    /// Operator that changed the limit.
+    #[topic]
+    pub operator: Address,
+    /// Most mandates one `charge_batch` may now take.
+    pub limit: u32,
 }
 
 /// Mandate moved to its plan's fallback after failed charges (#436).
