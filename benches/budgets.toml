@@ -1,0 +1,51 @@
+# Resource budgets per public contract entry point.
+# CI compares actual instruction counts against these budgets.
+# PR authors must justify any increase by updating this file.
+
+[subscription]
+# subscribe: opens a new mandate against a plan
+subscribe = { cpu_instructions = 1_283_526, memory_bytes = 455_468, write_entries = 11, write_bytes = 3_020 }
+
+# charge_success: executes a due charge
+charge_success = { cpu_instructions = 1_454_706, memory_bytes = 505_128, write_entries = 8, write_bytes = 2_292 }
+
+# charge_missing_auth: charge fails due to missing authorization
+charge_missing_auth = { cpu_instructions = 32_531, memory_bytes = 25_637, write_entries = 0, write_bytes = 0 }
+
+# charge_vault_failure: charge fails due to vault balance issue
+charge_vault_failure = { cpu_instructions = 435_809, memory_bytes = 224_471, write_entries = 1, write_bytes = 0 }
+
+# simulate_charge: simulates what charge would do
+simulate_charge = { cpu_instructions = 293_487, memory_bytes = 163_969, write_entries = 0, write_bytes = 0 }
+
+[plan-registry]
+# create_plan: publishes a new plan
+create_plan = { cpu_instructions = 361_812, memory_bytes = 143_779, write_entries = 8, write_bytes = 1_796 }
+
+# create_plans_batch_10: publishes 10 plans in a batch
+create_plans_batch_10 = { cpu_instructions = 4_527_900, memory_bytes = 1_256_201, write_entries = 44, write_bytes = 12_016 }
+
+# get_plan: reads a plan by ID
+get_plan = { cpu_instructions = 104_428, memory_bytes = 59_375, write_entries = 0, write_bytes = 0 }
+
+# merchant_plans_page_10: lists 10 plans for a merchant
+merchant_plans_page_10 = { cpu_instructions = 338_128, memory_bytes = 136_210, write_entries = 0, write_bytes = 0 }
+
+# set_plan_active: toggles plan active status
+set_plan_active = { cpu_instructions = 213_620, memory_bytes = 87_010, write_entries = 2, write_bytes = 808 }
+
+[vault]
+# deposit: funds the vault balance
+deposit = { cpu_instructions = 457_379, memory_bytes = 163_460, write_entries = 5, write_bytes = 944 }
+
+# withdraw: pulls funds back out
+withdraw = { cpu_instructions = 493_236, memory_bytes = 159_031, write_entries = 5, write_bytes = 944 }
+
+# debit_multi_mandate: debits across multiple mandates
+debit_multi_mandate = { cpu_instructions = 759_380, memory_bytes = 220_744, write_entries = 5, write_bytes = 928 }
+
+# set_spend_limit: sets per-token spend limit
+set_spend_limit = { cpu_instructions = 105_855, memory_bytes = 53_606, write_entries = 3, write_bytes = 320 }
+
+# withdraw_all: exits the vault without racing the keeper
+withdraw_all = { cpu_instructions = 507_796, memory_bytes = 163_056, write_entries = 5, write_bytes = 944 }
