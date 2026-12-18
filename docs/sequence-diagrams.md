@@ -20,6 +20,9 @@ The three contracts:
   only contract that moves tokens on a charge. See
   [ADR 0001](adr/0001-vault-separate-from-billing.md).
 
+For the whole lifecycle in one diagram, from plan to settlement, see
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
 GitHub renders the `mermaid` blocks below. Elsewhere, paste a block into
 <https://mermaid.live>.
 

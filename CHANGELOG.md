@@ -31,6 +31,10 @@ change the contract interface.
   `@mmm-pay/payflow-contracts@0.0.0-nightly.<sha>` under the `nightly`
   dist-tag, generated from that commit's contracts. Tagged releases are
   published as before.
+- **#453: `docs/ARCHITECTURE.md`.** Contract overview and one sequence diagram
+  of the full subscribe, charge and settle flow.
+- **#454: `docs/INTEGRATION_FEE_COLLECTOR.md`.** How an external protocol
+  receives a share of fees, with Rust and TypeScript examples.
 - **#432: `vault:set_min_balance(admin, min)`.** `withdraw` and
   `withdraw_to` return `BelowMinBalance` when they would leave less than the
   admin-configured minimum (default 0, today's behaviour). `withdraw_all`

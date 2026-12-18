@@ -165,6 +165,8 @@ The complete numeric error reference is in [`docs/ERRORS.md`](docs/ERRORS.md), i
 
 Detailed lifecycle guides:
 
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — the three contracts and the full subscribe → charge → settle sequence
+- [`docs/INTEGRATION_FEE_COLLECTOR.md`](docs/INTEGRATION_FEE_COLLECTOR.md) — how an external protocol receives, splits and claims a share of fees
 - [`docs/plan-changes.md`](docs/plan-changes.md) — plan upgrade proration, downgrade behaviour, and state transitions for `Subscription::upgrade`
 - [`docs/vault-reserves.md`](docs/vault-reserves.md) — per-mandate vault reserve lifecycle, reserve delta table, and expired vs. cancelled mandate behaviour
 - [`docs/storage-ttl.md`](docs/storage-ttl.md) — storage TTLs, archival, which entries can expire, and how callers keep a mandate alive
