@@ -287,3 +287,33 @@ fn plan_pre_charge_notice_set_layout() {
         },
     );
 }
+
+#[test]
+fn plan_partial_charge_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_partial_charge_set",
+        super::PlanPartialChargeSet::spec_xdr(),
+        &super::PlanPartialChargeSet {
+            merchant: address(&env),
+            plan_id: 7,
+            allow_partial_charge: true,
+        },
+    );
+}
+
+#[test]
+fn plan_deleted_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_deleted",
+        super::PlanDeleted::spec_xdr(),
+        &super::PlanDeleted {
+            merchant: address(&env),
+            plan_id: 7,
+            remaining: 3,
+        },
+    );
+}

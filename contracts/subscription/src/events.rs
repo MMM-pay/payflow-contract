@@ -1,6 +1,6 @@
 //! Events emitted by the subscription contract.
 
-use soroban_sdk::{contractevent, Address, BytesN};
+use soroban_sdk::{contractevent, Address, BytesN, Symbol};
 
 /// Emitted when a subscriber opens a new mandate against a plan.
 #[contractevent]
@@ -561,4 +561,44 @@ pub struct ReferralPaid {
     pub token: Address,
     /// Amount paid to the referrer out of the merchant share.
     pub amount: i128,
+}
+
+/// Emitted with `Charged` when a charge settles for less than the full price
+/// because the vault could not cover it and the plan allows that (#429).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PartialCharge {
+    /// ID of the charged mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Account that was billed.
+    #[topic]
+    pub subscriber: Address,
+    /// Merchant of the mandate.
+    #[topic]
+    pub merchant: Address,
+    /// Token the charge was settled in.
+    pub token: Address,
+    /// Full amount that was due for the cycle.
+    pub amount_due: i128,
+    /// Amount actually debited from the subscriber, fee and tips included.
+    pub amount_billed: i128,
+}
+
+/// Emitted for each mandate cancelled without its subscriber asking, because
+/// its plan is gone (#428).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateCancelled {
+    /// ID of the cancelled mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber of the mandate.
+    #[topic]
+    pub subscriber: Address,
+    /// Plan the mandate was on.
+    #[topic]
+    pub plan_id: u64,
+    /// Why it was cancelled. Always `plan_deleted` today.
+    pub reason: Symbol,
 }

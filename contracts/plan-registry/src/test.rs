@@ -3,6 +3,7 @@ extern crate std;
 
 use super::*;
 use soroban_sdk::xdr::{ContractEventBody, ScMap, ScSymbol, ScVal};
+use soroban_sdk::Event as _;
 use soroban_sdk::{
     testutils::{
         storage::Persistent as _, Address as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke,
@@ -88,6 +89,7 @@ fn batch_plan(env: &Env, token: &Address, amount: i128, name: &str) -> PlanParam
         payout: None,
         max_subscribers: 0,
         retry_window_ledgers: None,
+        allow_partial_charge: false,
     }
 }
 
@@ -753,6 +755,7 @@ fn plan_charge_terms_agree_with_get_plan_and_charges_paused() {
                 token: plan.accepted_tokens.get_unchecked(0),
                 period: plan.period,
                 charges_paused: client.plan_charges_paused(&id),
+                allow_partial_charge: false,
             }
         );
     };
@@ -6241,4 +6244,138 @@ fn set_plan_pre_charge_notice_requires_merchant_auth() {
         .is_err());
     env.mock_all_auths();
     assert_eq!(client.pre_charge_notice_ledgers(&id), 0);
+}
+
+// ── #429 / #428: partial charges and plan deletion ───────────────────────
+
+/// Stands in for the subscription contract: `delete_plan` is covered end to
+/// end in that crate, here only the registry's side matters.
+#[soroban_sdk::contract]
+struct SubscriptionStub;
+
+#[soroban_sdk::contractimpl]
+impl SubscriptionStub {
+    pub fn cancel_plan_mandates(
+        env: Env,
+        plan_id: u64,
+        merchant: Address,
+        tokens: Vec<Address>,
+        period: u64,
+    ) -> u32 {
+        let _ = (env, plan_id, merchant, tokens, period);
+        7
+    }
+}
+
+fn publish(env: &Env, client: &PlanRegistryClient, merchant: &Address, allow: bool) -> u64 {
+    let mut params = batch_plan(env, &Address::generate(env), 1_000, "Plan");
+    params.allow_partial_charge = allow;
+    client
+        .create_plans(merchant, &soroban_sdk::vec![env, params])
+        .get_unchecked(0)
+}
+
+#[test]
+fn partial_charge_setting_is_published_and_changeable() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let off = publish(&env, &client, &merchant, false);
+    let on = publish(&env, &client, &merchant, true);
+    assert!(!client.plan_charge_terms(&off).allow_partial_charge);
+    assert!(client.plan_charge_terms(&on).allow_partial_charge);
+
+    client.set_plan_partial_charge(&merchant, &off, &true);
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanPartialChargeSet {
+            merchant: merchant.clone(),
+            plan_id: off,
+            allow_partial_charge: true,
+        }
+        .to_xdr(&env, &client.address)]
+    );
+    assert!(client.get_plan(&off).allow_partial_charge);
+
+    assert_eq!(
+        client.try_set_plan_partial_charge(&Address::generate(&env), &off, &false),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_partial_charge(&merchant, &99, &false),
+        Err(Ok(Error::PlanNotFound))
+    );
+}
+
+#[test]
+fn set_plan_partial_charge_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_partial_charge(&merchant, &id, &true)
+        .is_err());
+    assert!(!client.get_plan(&id).allow_partial_charge);
+}
+
+#[test]
+fn delete_plan_removes_the_plan_and_reports_what_is_left() {
+    let (env, client, _) = setup();
+    client.set_subscription_contract(&env.register(SubscriptionStub, ()));
+    let merchant = Address::generate(&env);
+    let first = publish(&env, &client, &merchant, false);
+    let second = publish(&env, &client, &merchant, false);
+
+    assert_eq!(client.delete_plan(&merchant, &first), 7);
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanDeleted {
+            merchant: merchant.clone(),
+            plan_id: first,
+            remaining: 7,
+        }
+        .to_xdr(&env, &client.address)]
+    );
+
+    assert_eq!(client.try_get_plan(&first), Err(Ok(Error::PlanNotFound)));
+    assert_eq!(
+        client.merchant_plans(&merchant, &0, &10),
+        soroban_sdk::vec![&env, second]
+    );
+    assert_eq!(client.deactivate_page(&merchant, &0, &10), 1);
+    assert_eq!(
+        client.try_delete_plan(&merchant, &first),
+        Err(Ok(Error::PlanNotFound))
+    );
+    // The ID is not handed out again.
+    assert_eq!(publish(&env, &client, &merchant, false), second + 1);
+}
+
+#[test]
+fn delete_plan_rejects_other_merchants_and_survives_a_failed_call() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    assert_eq!(
+        client.try_delete_plan(&Address::generate(&env), &id),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    // `setup` wires an address with no contract behind it.
+    assert_eq!(
+        client.try_delete_plan(&merchant, &id),
+        Err(Ok(Error::SubscriptionCallFailed))
+    );
+    assert_eq!(client.get_plan(&id).merchant, merchant);
+    assert_eq!(client.merchant_plan_count(&merchant), 1);
+}
+
+#[test]
+fn delete_plan_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    client.set_subscription_contract(&env.register(SubscriptionStub, ()));
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    env.set_auths(&[]);
+    assert!(client.try_delete_plan(&merchant, &id).is_err());
+    assert_eq!(client.get_plan(&id).id, id);
 }

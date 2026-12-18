@@ -1,17 +1,18 @@
 {
-  "$comment": "Byte budget per deployable contract WASM, checked in CI by scripts/check_wasm_size.py (#457). A PR that grows a contract past its budget must raise max_bytes here and update reason to justify the increase. Budgets are the measured release size plus ~5%, rounded up to the next KiB; the check suggests tightening once headroom passes 10%.",
+  "$comment": "Byte budget per deployable contract WASM, checked in CI by scripts/check_wasm_size.py (#457). A PR that grows a contract past its budget must raise max_bytes here and update reason to justify the increase. Budgets are normally the measured release size plus ~5%, rounded up to the next KiB. network_limit_bytes is Stellar's contract_max_size_bytes setting (`stellar network settings`): a larger contract cannot be deployed, so the check warns about it.",
+  "network_limit_bytes": 131072,
   "contracts": {
     "payflow_plan_registry": {
-      "max_bytes": 61440,
-      "reason": "Baseline: 57,884 bytes at 6dd7f5f (stellar-cli 30.0.1, Rust 1.96.0) + ~5%."
+      "max_bytes": 66560,
+      "reason": "Baseline: 62,643 bytes at 2576069 (stellar-cli 30.0.1, Rust 1.96.0) + ~5%."
     },
     "payflow_subscription": {
-      "max_bytes": 137216,
-      "reason": "Baseline: 130,664 bytes at 6dd7f5f (stellar-cli 30.0.1, Rust 1.96.0) + ~5%."
+      "max_bytes": 139264,
+      "reason": "Baseline: 138,540 bytes at 2576069 (stellar-cli 30.0.1, Rust 1.96.0), rounded up to the next KiB with no growth allowance: it is already over the 131,072-byte network limit and cannot be deployed until it shrinks. Lower this to 131072 or less once it does."
     },
     "payflow_vault": {
-      "max_bytes": 62464,
-      "reason": "Baseline: ~58,885 bytes with the #433 withdrawal co-signer (measured with 6dd7f5f's missing vault declarations restored, as main did not compile) + ~5%."
+      "max_bytes": 65536,
+      "reason": "Baseline: 62,000 bytes at 2576069 (stellar-cli 30.0.1, Rust 1.96.0) + ~5%."
     }
   }
 }

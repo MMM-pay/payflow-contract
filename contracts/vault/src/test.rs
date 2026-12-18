@@ -3,6 +3,7 @@ extern crate std;
 
 use super::*;
 use payflow_test_token::{TestToken, TestTokenClient};
+use soroban_sdk::Event as _;
 use soroban_sdk::{testutils::AuthorizedFunction, Symbol};
 use soroban_sdk::{
     testutils::{
@@ -39,6 +40,11 @@ fn setup() -> Harness<'static> {
 }
 
 fn setup_with_reserve_cap(reserve_cap_bps: u32) -> Harness<'static> {
+    // The cooldown (#430) is off for the same reason; its tests turn it on.
+    setup_with(reserve_cap_bps, 0)
+}
+
+fn setup_with(reserve_cap_bps: u32, cooldown_ledgers: u32) -> Harness<'static> {
     let env = Env::default();
     env.mock_all_auths();
 
@@ -49,7 +55,7 @@ fn setup_with_reserve_cap(reserve_cap_bps: u32) -> Harness<'static> {
     let sac = env.register_stellar_asset_contract_v2(issuer);
     let token = sac.address();
 
-    let vault_id = env.register(Vault, (admin.clone(), reserve_cap_bps));
+    let vault_id = env.register(Vault, (admin.clone(), reserve_cap_bps, cooldown_ledgers));
     let vault = VaultClient::new(&env, &vault_id);
     vault.set_subscription(&subscription);
 
@@ -1144,7 +1150,7 @@ fn setup_failing_token() -> FailingTokenHarness<'static> {
     let token = env.register(TestToken, (token_admin.clone(),));
     let test_token = TestTokenClient::new(&env, &token);
 
-    let vault_id = env.register(Vault, (admin, BPS_DENOMINATOR));
+    let vault_id = env.register(Vault, (admin, BPS_DENOMINATOR, 0u32));
     let vault = VaultClient::new(&env, &vault_id);
     vault.set_subscription(&subscription);
 
@@ -3648,7 +3654,7 @@ fn failing_vault_views_are_side_effect_free_too() {
 
     // An unconfigured vault reports a typed error, still without writing.
     let admin = Address::generate(env);
-    let bare = VaultClient::new(env, &env.register(Vault, (admin, BPS_DENOMINATOR)));
+    let bare = VaultClient::new(env, &env.register(Vault, (admin, BPS_DENOMINATOR, 0u32)));
     assert_eq!(
         assert_read_only(env, "subscription (unset)", || bare.try_subscription()),
         Err(Ok(Error::SubscriptionNotSet))
@@ -4826,4 +4832,181 @@ fn concurrent_deposit_results_do_not_depend_on_ordering_within_the_ledger() {
             "order {order:?}"
         );
     }
+}
+
+// ── #430: fee-free full withdrawal within the cooldown ───────────────────
+
+const COOLDOWN: u32 = 100;
+
+#[test]
+fn cooldown_returns_the_full_balance_and_releases_reserves() {
+    let h = setup_with(BPS_DENOMINATOR, COOLDOWN);
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &10_000);
+    h.vault.set_reserve(&user, &h.token, &1, &4_000);
+    h.vault.set_min_balance(&h.vault.admin(), &500);
+    let ends_at = h.vault.cooldown_ends_at(&user, &h.token);
+    assert_eq!(ends_at, h.env.ledger().sequence() + COOLDOWN);
+
+    h.vault.withdraw(&user, &h.token, &10_000);
+    assert_eq!(
+        h.env.events().all().filter_by_contract(&h.vault_id),
+        std::vec![
+            CooldownWithdrawal {
+                user: user.clone(),
+                token: h.token.clone(),
+                amount: 10_000,
+                released_reserves: 4_000,
+                cooldown_ends_at: ends_at,
+            }
+            .to_xdr(&h.env, &h.vault_id),
+            Withdraw {
+                user: user.clone(),
+                token: h.token.clone(),
+                amount: 10_000,
+                balance: 0,
+            }
+            .to_xdr(&h.env, &h.vault_id),
+        ]
+    );
+
+    assert_eq!(h.token_client.balance(&user), 10_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+    assert_eq!(h.vault.reserved(&user, &h.token, &1), 0);
+    assert_eq!(h.vault.reserved_total(&user, &h.token), 0);
+}
+
+#[test]
+fn cooldown_ends_after_the_configured_ledgers() {
+    let h = setup_with(BPS_DENOMINATOR, COOLDOWN);
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &10_000);
+    h.vault.set_reserve(&user, &h.token, &1, &4_000);
+
+    h.env
+        .ledger()
+        .set_sequence_number(h.env.ledger().sequence() + COOLDOWN);
+
+    assert_eq!(h.vault.cooldown_ends_at(&user, &h.token), 0);
+    assert_eq!(
+        h.vault.try_withdraw(&user, &h.token, &10_000),
+        Err(Ok(Error::InsufficientBalance))
+    );
+    assert_eq!(h.vault.reserved(&user, &h.token, &1), 4_000);
+}
+
+#[test]
+fn cooldown_restarts_on_each_deposit() {
+    let h = setup_with(BPS_DENOMINATOR, COOLDOWN);
+    let user = funded_user(&h, 10_000);
+    let start = h.env.ledger().sequence();
+    h.vault.deposit(&user, &h.token, &6_000);
+    h.vault.set_reserve(&user, &h.token, &1, &3_000);
+
+    h.env.ledger().set_sequence_number(start + COOLDOWN - 1);
+    h.vault.deposit(&user, &h.token, &4_000);
+
+    // Past the first window, inside the second, on the whole balance.
+    h.env.ledger().set_sequence_number(start + COOLDOWN + 1);
+    assert_eq!(
+        h.vault.cooldown_ends_at(&user, &h.token),
+        start + 2 * COOLDOWN - 1
+    );
+    h.vault.withdraw(&user, &h.token, &10_000);
+    assert_eq!(h.token_client.balance(&user), 10_000);
+}
+
+#[test]
+fn cooldown_starts_on_a_delegated_deposit() {
+    let h = setup_with(BPS_DENOMINATOR, COOLDOWN);
+    let user = Address::generate(&h.env);
+    let operator = funded_user(&h, 5_000);
+    h.vault.set_operator(&user, &Some(operator.clone()));
+    h.vault.deposit_for(&operator, &user, &h.token, &5_000);
+    assert_eq!(
+        h.vault.cooldown_ends_at(&user, &h.token),
+        h.env.ledger().sequence() + COOLDOWN
+    );
+}
+
+#[test]
+fn partial_withdrawal_in_cooldown_still_respects_reserves() {
+    let h = setup_with(BPS_DENOMINATOR, COOLDOWN);
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &10_000);
+    h.vault.set_reserve(&user, &h.token, &1, &4_000);
+
+    assert_eq!(
+        h.vault.try_withdraw(&user, &h.token, &9_999),
+        Err(Ok(Error::InsufficientBalance))
+    );
+    h.vault.withdraw(&user, &h.token, &6_000);
+    assert_eq!(h.vault.reserved(&user, &h.token, &1), 4_000);
+}
+
+#[test]
+fn cooldown_withdrawal_still_needs_the_cosigner() {
+    let h = setup_with(BPS_DENOMINATOR, COOLDOWN);
+    let user = funded_user(&h, 10_000);
+    let cosigner = Address::generate(&h.env);
+    h.vault.deposit(&user, &h.token, &10_000);
+    h.vault
+        .set_large_withdrawal_threshold(&h.vault.admin(), &1_000);
+    h.vault.set_withdrawal_cosigner(&user, &cosigner);
+
+    let args = (user.clone(), h.token.clone(), 10_000i128).into_val(&h.env);
+    let result = h
+        .vault
+        .mock_auths(&[MockAuth {
+            address: &user,
+            invoke: &MockAuthInvoke {
+                contract: &h.vault_id,
+                fn_name: "withdraw",
+                args,
+                sub_invokes: &[],
+            },
+        }])
+        .try_withdraw(&user, &h.token, &10_000);
+    assert!(result.is_err());
+    assert_eq!(h.vault.balance(&user, &h.token), 10_000);
+}
+
+#[test]
+fn cooldown_of_zero_is_off() {
+    let h = setup_with(BPS_DENOMINATOR, 0);
+    let user = funded_user(&h, 1_000);
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert_eq!(h.vault.cooldown_ledgers(), 0);
+    assert_eq!(h.vault.cooldown_ends_at(&user, &h.token), 0);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3031)")]
+fn constructor_rejects_a_cooldown_above_the_maximum() {
+    let _ = setup_with(BPS_DENOMINATOR, MAX_COOLDOWN_LEDGERS + 1);
+}
+
+#[test]
+fn longest_cooldown_can_be_deployed_and_used() {
+    let h = setup_with(BPS_DENOMINATOR, MAX_COOLDOWN_LEDGERS);
+    let user = funded_user(&h, 1_000);
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert_eq!(h.vault.cooldown_ledgers(), MAX_COOLDOWN_LEDGERS);
+    assert!(h.vault.cooldown_ends_at(&user, &h.token) > 0);
+}
+
+#[test]
+fn debitable_follows_reserves_and_the_spend_limit() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &10_000);
+    h.vault.set_reserve(&user, &h.token, &1, &4_000);
+    assert_eq!(h.vault.debitable(&user, &h.token, &1), 10_000);
+    assert_eq!(h.vault.debitable(&user, &h.token, &2), 6_000);
+
+    h.vault
+        .set_spend_limit(&user, &h.token, &3_000, &THIRTY_DAYS);
+    h.vault
+        .debit(&user, &h.token, &Address::generate(&h.env), &1_000);
+    assert_eq!(h.vault.debitable(&user, &h.token, &1), 2_000);
 }

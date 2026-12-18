@@ -89,6 +89,10 @@ merchant. For a charge of 10,000 units at `fee_bps` 100, `keeper_bps` 200 and
 
 - **Rates are frozen at sign-up.** `set_fee_bps` emits `FeeChanged` and affects
   only mandates opened afterwards.
+- **Partial charges pay partial shares.** If the merchant allows them
+  (`set_plan_partial_charge`) and the vault is short, `amount` is what was
+  actually billed. `simulate_charge` always previews the full price, so rely on
+  events, not previews, for accounting.
 - **Very small charges can round a share to zero**, in which case no transfer is
   made for it.
 - **What each kind of payment pays out:**
@@ -278,7 +282,7 @@ mod test {
 
         // 2. Register it as `fee_to` (1%) when deploying Subscription.
         let registry_id = env.register(PlanRegistry, (admin.clone(),));
-        let vault_id = env.register(Vault, (admin.clone(), 10_000u32));
+        let vault_id = env.register(Vault, (admin.clone(), 10_000u32, 17_280u32));
         let subscription_id = env.register(
             Subscription,
             (

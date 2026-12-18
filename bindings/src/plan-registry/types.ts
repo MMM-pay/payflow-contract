@@ -142,7 +142,12 @@ export const Error = {
    * `set_plan_pre_charge_notice` was given more than
    * `MAX_PRE_CHARGE_NOTICE_LEDGERS` (#437).
    */
-  1032 : { message: "PreChargeNoticeTooLong" }
+  1032 : { message: "PreChargeNoticeTooLong" },
+  /**
+   * `delete_plan` could not cancel the plan's mandates because the call to
+   * the configured subscription contract failed (#428). Nothing is deleted.
+   */
+  1033 : { message: "SubscriptionCallFailed" }
 }
 
 /**
@@ -176,6 +181,11 @@ export interface PlanParams {
    * SEP-41 token contract addresses this plan accepts.
    */
   accepted_tokens: Array<string>;
+  /**
+   * Whether a charge may bill what the vault holds when it cannot cover
+   * the full price (#429).
+   */
+  allow_partial_charge: boolean;
   /**
    * Amount charged per billing period, in the token's smallest unit.
    */
@@ -371,6 +381,29 @@ export interface PlanCreatedEvent {
 }
 
 /**
+ * Emitted when a merchant permanently deletes a plan (#428). The subscription
+ * contract emits one `MandateCancelled` per mandate this cancels.
+ */
+export interface PlanDeletedEvent {
+  name: "PlanDeleted";
+  data: {
+    /**
+     * Merchant that owned the plan.
+     */
+    merchant: string;
+    /**
+     * Plan that was deleted. The ID is never reused.
+     */
+    plan_id: bigint;
+    /**
+     * Mandate index positions not yet scanned for cancellation; 0 means every
+     * mandate on the plan is cancelled.
+     */
+    remaining?: number;
+  };
+}
+
+/**
  * Emitted when a merchant renames a plan.
  */
 export interface PlanRenamedEvent {
@@ -536,6 +569,27 @@ export interface PlanGracePeriodSetEvent {
 }
 
 /**
+ * Emitted when a merchant allows or forbids partial charges on a plan (#429).
+ */
+export interface PlanPartialChargeSetEvent {
+  name: "PlanPartialChargeSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose setting changed.
+     */
+    plan_id: bigint;
+    /**
+     * Whether a charge may settle for less than the full price.
+     */
+    allow_partial_charge?: boolean;
+  };
+}
+
+/**
  * Emitted when a plan's current owner proposes transferring it to a new owner.
  * The transfer takes effect only once the new owner accepts.
  */
@@ -620,6 +674,13 @@ export interface Plan {
    * Whether the plan accepts new subscriptions. Inactive plans cannot be subscribed to.
    */
   active: boolean;
+  /**
+   * Whether `charge` may bill whatever the subscriber's vault can cover
+   * when it holds less than the full price (#429). `false`, the
+   * default, skips such a charge entirely. The shortfall is not carried
+   * over, and the next cycle is billed at the full price again.
+   */
+  allow_partial_charge: boolean;
   /**
    * Amount charged per period, in the token's smallest unit. This is what
    * the subscriber pays in total; the protocol fee and the keeper tip are
@@ -728,6 +789,11 @@ export interface Plan {
  */
 export interface PlanChargeTerms {
   /**
+   * Whether a charge may settle for less than the full price when the
+   * vault falls short (#429).
+   */
+  allow_partial_charge: boolean;
+  /**
    * Whether the merchant has paused charging for the plan (#315).
    */
   charges_paused: boolean;
@@ -770,5 +836,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanRenamedEvent | PlansCreatedEvent | ProfileUpdatedEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
+    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanRenamedEvent | PlansCreatedEvent | ProfileUpdatedEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanPartialChargeSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
     

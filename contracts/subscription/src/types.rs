@@ -242,6 +242,19 @@ pub struct ChargeQuote {
     pub retry_at: u64,
 }
 
+/// Read-only preview of an `upgrade` (#427).
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProrationQuote {
+    /// What the subscriber is debited on upgrading now: the price difference
+    /// for the rest of the current period. 0 for a downgrade.
+    pub debit_now: i128,
+    /// The new plan's price per period, before any active discount.
+    pub new_period_amount: i128,
+    /// Unix seconds of the next charge, the first at `new_period_amount`.
+    pub effective_at: u64,
+}
+
 /// Exact settlement recipients and amounts for a prospective charge.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]

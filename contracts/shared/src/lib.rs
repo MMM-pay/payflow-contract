@@ -241,6 +241,11 @@ mod plan {
         /// Frozen into each mandate at sign-up. `None` keeps the historical
         /// behaviour: a failure can be flagged as soon as the charge is due.
         pub retry_window_ledgers: Option<u32>,
+        /// Whether `charge` may bill whatever the subscriber's vault can cover
+        /// when it holds less than the full price (#429). `false`, the
+        /// default, skips such a charge entirely. The shortfall is not carried
+        /// over, and the next cycle is billed at the full price again.
+        pub allow_partial_charge: bool,
     }
 
     /// The slice of a plan that settling a charge needs, returned by the
@@ -260,6 +265,9 @@ mod plan {
         pub period: u64,
         /// Whether the merchant has paused charging for the plan (#315).
         pub charges_paused: bool,
+        /// Whether a charge may settle for less than the full price when the
+        /// vault falls short (#429).
+        pub allow_partial_charge: bool,
     }
 }
 pub use plan::{Plan, PlanChargeTerms};

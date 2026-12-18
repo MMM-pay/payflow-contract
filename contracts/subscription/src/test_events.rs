@@ -421,3 +421,38 @@ fn charge_upcoming_layout() {
         },
     );
 }
+
+#[test]
+fn partial_charge_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "partial_charge",
+        super::PartialCharge::spec_xdr(),
+        &super::PartialCharge {
+            mandate_id: 11,
+            subscriber: a.clone(),
+            merchant: a.clone(),
+            token: a,
+            amount_due: 10_000,
+            amount_billed: 4_000,
+        },
+    );
+}
+
+#[test]
+fn mandate_cancelled_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "mandate_cancelled",
+        super::MandateCancelled::spec_xdr(),
+        &super::MandateCancelled {
+            mandate_id: 11,
+            subscriber: address(&env),
+            plan_id: 3,
+            reason: soroban_sdk::Symbol::new(&env, super::CANCELLED_PLAN_DELETED),
+        },
+    );
+}

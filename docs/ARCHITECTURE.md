@@ -69,7 +69,11 @@ sequenceDiagram
     K->>Sub: charge(keeper, mandate_id)
     Note over Sub: keeper.require_auth()<br/>mandate active, now ≥ next_charge, under max_charges and max_total<br/>(MandateNotActive, NotDue, MaxChargesReached)
     Sub->>Reg: plan_charge_terms(plan_id)
-    Reg-->>Sub: PlanChargeTerms {charges_paused} (PlanChargesPaused)
+    Reg-->>Sub: PlanChargeTerms {charges_paused,<br/>allow_partial_charge} (PlanChargesPaused)
+    opt allow_partial_charge
+        Sub->>V: debitable(subscriber, token, mandate_id)
+        V-->>Sub: available: bill min(amount, available)
+    end
     Note over Sub: split_amount(mandate, amount)<br/>fee = amount × fee_bps / 10 000<br/>tip = (amount − fee) × keeper_bps / 10 000<br/>referral = (amount − fee) × referral_bps / 10 000<br/>merchant_amount = amount − fee − tip − referral
     Sub->>V: debit_multi_mandate(subscriber, token, mandate_id, legs)<br/>legs = [(payout, merchant_amount), (fee_to, fee),<br/>(keeper, tip), (referrer, referral)]
     Note over V: require_subscription(): caller must be the Subscription contract<br/>total ≤ unreserved balance + this mandate's reserve, within spend limit<br/>(InsufficientBalance → charge fails with VaultCallFailed, nothing changes)
@@ -80,7 +84,7 @@ sequenceDiagram
     Note over V: token.transfer(vault → fee_to, fee), if fee > 0<br/>token.transfer(vault → referrer, referral), if referral > 0<br/>one Debit event per paid leg
     V-->>Sub: ok
     Note over Sub: charges_made += 1, total_spent += amount<br/>next_charge = now + period<br/>status Completed at max_charges or max_total
-    Sub-->>K: ChargeResult (events Charged, MandateUpdated,<br/>ReferralPaid if referral > 0, MandateCompleted on the last charge)
+    Sub-->>K: ChargeResult (events Charged, MandateUpdated,<br/>PartialCharge, ReferralPaid and MandateCompleted when they apply)
 ```
 
 Notes on the flow:
@@ -94,6 +98,9 @@ Notes on the flow:
   reverts with `VaultCallFailed` and the mandate stays due. There is nothing to claim later. Every recipient,
   including the protocol's `fee_to`, is paid directly. See
   [INTEGRATION_FEE_COLLECTOR.md](INTEGRATION_FEE_COLLECTOR.md).
+- **Partial charges are opt-in per plan.** With `set_plan_partial_charge`, a
+  vault that cannot cover the full price pays what it can, and the split above
+  applies to that smaller amount. The shortfall is not carried over.
 - **Keepers** usually find due mandates with `due_mandates(merchant, start,
   limit)` or `is_due(mandate_id)`, and preview the payout with
   `simulate_charge` before paying fees to submit `charge`.

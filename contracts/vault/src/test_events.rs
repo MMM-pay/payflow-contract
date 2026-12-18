@@ -209,3 +209,21 @@ fn min_balance_set_layout() {
         },
     );
 }
+
+#[test]
+fn cooldown_withdrawal_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "cooldown_withdrawal",
+        super::CooldownWithdrawal::spec_xdr(),
+        &super::CooldownWithdrawal {
+            user: a.clone(),
+            token: a,
+            amount: 10_000,
+            released_reserves: 4_000,
+            cooldown_ends_at: 17_290,
+        },
+    );
+}

@@ -39,6 +39,7 @@ fn every_error_code_is_in_the_plan_registry_range() {
         (Error::TooManyCategories, 30),
         (Error::InvalidCategory, 31),
         (Error::PreChargeNoticeTooLong, 32),
+        (Error::SubscriptionCallFailed, 33),
     ];
 
     let mut seen = std::vec::Vec::new();

@@ -204,3 +204,22 @@ pub struct LargeWithdrawalThresholdSet {
     /// The new threshold in each token's smallest unit; 0 disables it.
     pub threshold: i128,
 }
+
+/// Emitted alongside `Withdraw` when a subscriber takes their full balance
+/// back within the cooldown that follows a deposit (#430).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CooldownWithdrawal {
+    /// Account that withdrew the funds.
+    #[topic]
+    pub user: Address,
+    /// Token contract address of the withdrawn asset.
+    #[topic]
+    pub token: Address,
+    /// Amount returned: the full balance, with no fee taken.
+    pub amount: i128,
+    /// Part of `amount` that was reserved for mandates and got released.
+    pub released_reserves: i128,
+    /// Ledger sequence at which the cooldown would have ended.
+    pub cooldown_ends_at: u32,
+}

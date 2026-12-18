@@ -130,6 +130,8 @@ has no budget, or when a budgeted contract was not built.
 
 If a change has to make a contract bigger, raise its `max_bytes` in the same PR
 and update its `reason` to say why; reviewers see the increase in the diff.
+The job also warns when a contract is over Stellar's deployable size limit
+(`network_limit_bytes`); such a contract cannot be deployed at all.
 Locally, run `stellar contract build` and then `just wasm-size`.
 
 ### Event snapshots

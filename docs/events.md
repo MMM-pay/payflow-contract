@@ -66,6 +66,16 @@ Emitted when a merchant publishes a new plan.
 | `max_subscribers` | `u32` |  | Seat cap frozen into the plan; 0 means unlimited. Carried in the event so indexers need no follow-up contract read. |
 | `retry_window_ledgers` | `Option<u32>` |  | Ledgers after a charge falls due during which a failure may be retried before it is flagged (#343). `None` means the plan has no retry window. |
 
+### `PlanDeleted` (`plan_deleted`)
+
+Emitted when a merchant permanently deletes a plan (#428). The subscription contract emits one `MandateCancelled` per mandate this cancels.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owned the plan. |
+| `plan_id` | `u64` | yes | Plan that was deleted. The ID is never reused. |
+| `remaining` | `u32` |  | Mandate index positions not yet scanned for cancellation; 0 means every mandate on the plan is cancelled. |
+
 ### `PlanGracePeriodSet` (`plan_grace_period_set`)
 
 Emitted when a merchant changes a plan's grace window (#312). Only new mandates opened after the change carry the new window.
@@ -95,6 +105,16 @@ Emitted when a plan's current owner proposes transferring it to a new owner. The
 | `merchant` | `Address` | yes |  |
 | `plan_id` | `u64` | yes |  |
 | `new_owner` | `Address` |  |  |
+
+### `PlanPartialChargeSet` (`plan_partial_charge_set`)
+
+Emitted when a merchant allows or forbids partial charges on a plan (#429).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose setting changed. |
+| `allow_partial_charge` | `bool` |  | Whether a charge may settle for less than the full price. |
 
 ### `PlanPreChargeNoticeSet` (`plan_pre_charge_notice_set`)
 
@@ -300,6 +320,17 @@ Emitted when the admin changes the protocol fee. Applies to mandates opened afte
 | `old_fee_bps` | `u32` |  | Previous protocol fee in basis points. |
 | `new_fee_bps` | `u32` |  | New protocol fee in basis points. |
 
+### `MandateCancelled` (`mandate_cancelled`)
+
+Emitted for each mandate cancelled without its subscriber asking, because its plan is gone (#428).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the cancelled mandate. |
+| `subscriber` | `Address` | yes | Subscriber of the mandate. |
+| `plan_id` | `u64` | yes | Plan the mandate was on. |
+| `reason` | `Symbol` |  | Why it was cancelled. Always `plan_deleted` today. |
+
 ### `MandateCompleted` (`mandate_completed`)
 
 Emitted when a mandate reaches its maximum allowed charges and completes.
@@ -369,6 +400,19 @@ Emitted when a subscriber changes the charge cap of their own open mandate. The 
 | `mandate_id` | `u64` | yes |  |
 | `subscriber` | `Address` | yes |  |
 | `max_charges` | `u32` |  | New cap. 0 means the mandate is now open-ended. |
+
+### `PartialCharge` (`partial_charge`)
+
+Emitted with `Charged` when a charge settles for less than the full price because the vault could not cover it and the plan allows that (#429).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the charged mandate. |
+| `subscriber` | `Address` | yes | Account that was billed. |
+| `merchant` | `Address` | yes | Merchant of the mandate. |
+| `token` | `Address` |  | Token the charge was settled in. |
+| `amount_due` | `i128` |  | Full amount that was due for the cycle. |
+| `amount_billed` | `i128` |  | Amount actually debited from the subscriber, fee and tips included. |
 
 ### `PastDueExpired` (`past_due_expired`)
 
@@ -515,6 +559,18 @@ Emitted when the admin replaces this contract's wasm. Persistent state is untouc
 | `admin` | `Address` | yes |  |
 | `new_wasm_hash` | `BytesN<32>` |  |  |
 
+### `CooldownWithdrawal` (`cooldown_withdrawal`)
+
+Emitted alongside `Withdraw` when a subscriber takes their full balance back within the cooldown that follows a deposit (#430).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `user` | `Address` | yes | Account that withdrew the funds. |
+| `token` | `Address` | yes | Token contract address of the withdrawn asset. |
+| `amount` | `i128` |  | Amount returned: the full balance, with no fee taken. |
+| `released_reserves` | `i128` |  | Part of `amount` that was reserved for mandates and got released. |
+| `cooldown_ends_at` | `u32` |  | Ledger sequence at which the cooldown would have ended. |
+
 ### `Debit` (`debit`)
 
 Emitted when the subscription contract debits a subscriber to pay a merchant.
@@ -569,6 +625,15 @@ Emitted when the vault admin releases all per-mandate reserves for a subscriber 
 | `subscriber` | `Address` | yes | Subscriber whose per-mandate reserves were released. |
 | `amount` | `i128` |  | Sum of released reserves across all mandates for the token. |
 
+### `LargeWithdrawalThresholdSet` (`large_withdrawal_threshold_set`)
+
+Emitted when the admin changes the amount above which a withdrawal needs the subscriber's co-signer (#433).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin that changed the threshold. |
+| `threshold` | `i128` |  | The new threshold in each token's smallest unit; 0 disables it. |
+
 ### `MinBalanceSet` (`min_balance_set`)
 
 Emitted when the admin changes the minimum balance a `withdraw` or `withdraw_to` must leave behind (#432).
@@ -621,3 +686,12 @@ Emitted when a subscriber pulls funds out to a destination other than themselves
 | `token` | `Address` | yes | Token contract address of the withdrawn asset. |
 | `amount` | `i128` |  | Amount of tokens withdrawn. |
 | `balance` | `i128` |  | Remaining spendable balance of the subscriber for this token. |
+
+### `WithdrawalCosignerSet` (`withdrawal_cosigner_set`)
+
+Emitted when a subscriber designates, replaces or removes the co-signer whose signature their large withdrawals need (#433).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `subscriber` | `Address` | yes | Subscriber whose withdrawals the co-signer guards. |
+| `cosigner` | `Option<Address>` |  | The new co-signer; `None` means the co-signer was removed. |

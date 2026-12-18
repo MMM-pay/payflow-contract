@@ -13,6 +13,9 @@ Every deployable contract has a byte budget. The check fails when:
 - a built contract has no budget, so a new contract cannot skip the check;
 - a budgeted contract was not built, so a rename cannot either.
 
+It also warns, without failing, when a contract is larger than the budget
+file's optional "network_limit_bytes": the network refuses to deploy it.
+
 A table of size, budget, change against the budget and headroom is printed,
 and appended to the GitHub job summary when one is available.
 """
@@ -32,7 +35,7 @@ DEFAULT_BUDGETS = ROOT / "ci" / "wasm_budgets.json"
 LOOSE_HEADROOM = 0.10
 
 
-def load_budgets(path: Path) -> dict[str, dict]:
+def load_budgets(path: Path) -> tuple[dict[str, dict], int | None]:
     data = json.loads(path.read_text())
     budgets = data.get("contracts")
     if not isinstance(budgets, dict) or not budgets:
@@ -48,7 +51,10 @@ def load_budgets(path: Path) -> dict[str, dict]:
             raise ValueError(
                 f"{path}: {name}.reason must say why the budget is what it is"
             )
-    return budgets
+    limit = data.get("network_limit_bytes")
+    if limit is not None and (type(limit) is not int or limit <= 0):
+        raise ValueError(f"{path}: network_limit_bytes must be a positive integer")
+    return budgets, limit
 
 
 def display(path: Path) -> str:
@@ -66,7 +72,7 @@ def main(argv: list[str]) -> int:
     budget_file = Path(argv[2]) if len(argv) > 2 else DEFAULT_BUDGETS
 
     try:
-        budgets = load_budgets(budget_file)
+        budgets, network_limit = load_budgets(budget_file)
     except (OSError, ValueError) as err:
         print(f"::error::{err}", file=sys.stderr)
         return 1
@@ -81,6 +87,14 @@ def main(argv: list[str]) -> int:
 
     errors: list[str] = []
     notes: list[str] = []
+    warnings: list[str] = []
+    for name, size in built.items():
+        if network_limit is not None and size > network_limit:
+            warnings.append(
+                f"{name}.wasm is {size:,} bytes, {size - network_limit:,} over the "
+                f"{network_limit:,}-byte network limit: it cannot be deployed."
+            )
+
     rows = ["| Contract | Size (bytes) | Budget (bytes) | vs budget | Headroom |",
             "| --- | ---: | ---: | ---: | ---: |"]
 
@@ -127,9 +141,13 @@ def main(argv: list[str]) -> int:
             fh.write(table + "\n\n")
             for line in errors:
                 fh.write(f"- ❌ {line}\n")
+            for line in warnings:
+                fh.write(f"- ⚠️ {line}\n")
             for line in notes:
                 fh.write(f"- ℹ️ {line}\n")
 
+    for line in warnings:
+        print(f"::warning::{line}")
     for line in notes:
         print(f"::notice::{line}")
     for line in errors:

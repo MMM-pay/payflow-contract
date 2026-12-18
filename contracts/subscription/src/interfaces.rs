@@ -94,6 +94,10 @@ pub trait VaultInterface {
     /// to prove a due charge would fail before flagging it.
     fn can_debit(env: Env, user: Address, token: Address, mandate_id: u64, amount: i128) -> bool;
 
+    /// The most `debit_mandate` could take for this mandate right now, used to
+    /// size a partial charge (#429).
+    fn debitable(env: Env, user: Address, token: Address, mandate_id: u64) -> i128;
+
     /// Credit side of `payflow-vault`, used by `subscribe_with_deposit` so a
     /// subscriber can fund and subscribe in one transaction. The nested call
     /// requires the subscriber's auth, which is covered by the outer

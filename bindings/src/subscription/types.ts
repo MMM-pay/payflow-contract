@@ -304,7 +304,12 @@ export const Error = {
    * A `ChargeUpcoming` notice was already emitted for this billing cycle
    * (#437).
    */
-  2064 : { message: "ChargeNoticeAlreadySent" }
+  2064 : { message: "ChargeNoticeAlreadySent" },
+  /**
+   * `cancel_deleted_plan_page` was called for a plan its merchant has not
+   * deleted (#428).
+   */
+  2065 : { message: "PlanNotDeleted" }
 }
 
 /**
@@ -724,6 +729,25 @@ export interface MandateSummary {
    * Token contract address in which payments are denominated.
    */
   token: string;
+}
+
+/**
+ * Read-only preview of an `upgrade` (#427).
+ */
+export interface ProrationQuote {
+  /**
+   * What the subscriber is debited on upgrading now: the price difference
+   * for the rest of the current period. 0 for a downgrade.
+   */
+  debit_now: bigint;
+  /**
+   * Unix seconds of the next charge, the first at `new_period_amount`.
+   */
+  effective_at: bigint;
+  /**
+   * The new plan's price per period, before any active discount.
+   */
+  new_period_amount: bigint;
 }
 
 /**
@@ -1285,6 +1309,40 @@ export interface MarkedPastDueEvent {
 }
 
 /**
+ * Emitted with `Charged` when a charge settles for less than the full price
+ * because the vault could not cover it and the plan allows that (#429).
+ */
+export interface PartialChargeEvent {
+  name: "PartialCharge";
+  data: {
+    /**
+     * ID of the charged mandate.
+     */
+    mandate_id: bigint;
+    /**
+     * Account that was billed.
+     */
+    subscriber: string;
+    /**
+     * Merchant of the mandate.
+     */
+    merchant: string;
+    /**
+     * Token the charge was settled in.
+     */
+    token?: string;
+    /**
+     * Full amount that was due for the cycle.
+     */
+    amount_due?: bigint;
+    /**
+     * Amount actually debited from the subscriber, fee and tips included.
+     */
+    amount_billed?: bigint;
+  };
+}
+
+/**
  * Emitted when a merchant reports metered usage for a mandate (#35).
  */
 export interface UsageReportedEvent {
@@ -1454,6 +1512,32 @@ export interface DiscountAttachedEvent {
 }
 
 /**
+ * Emitted for each mandate cancelled without its subscriber asking, because
+ * its plan is gone (#428).
+ */
+export interface MandateCancelledEvent {
+  name: "MandateCancelled";
+  data: {
+    /**
+     * ID of the cancelled mandate.
+     */
+    mandate_id: bigint;
+    /**
+     * Subscriber of the mandate.
+     */
+    subscriber: string;
+    /**
+     * Plan the mandate was on.
+     */
+    plan_id: bigint;
+    /**
+     * Why it was cancelled. Always `plan_deleted` today.
+     */
+    reason?: string;
+  };
+}
+
+/**
  * Emitted when a mandate reaches its maximum allowed charges and completes.
  */
 export interface MandateCompletedEvent {
@@ -1609,5 +1693,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeeChangedEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | MarkedPastDueEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCompletedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | CommittedRevenueChangedEvent;
+    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeeChangedEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCancelledEvent | MandateCompletedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | CommittedRevenueChangedEvent;
     
