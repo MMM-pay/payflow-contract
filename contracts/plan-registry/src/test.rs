@@ -6379,3 +6379,262 @@ fn delete_plan_requires_merchant_auth() {
     assert!(client.try_delete_plan(&merchant, &id).is_err());
     assert_eq!(client.get_plan(&id).id, id);
 }
+
+// ---------------------------------------------------------------------------
+// Unauthenticated-call sweep (#449)
+// ---------------------------------------------------------------------------
+
+/// Reads: no signature, nothing to sweep.
+const REGISTRY_PERMISSIONLESS: &[&str] = &[
+    "__constructor",
+    "admin",
+    "get_plan",
+    "health",
+    "list_plans",
+    "list_plans_by_token",
+    "merchant_plan_count",
+    "merchant_plan_listings",
+    "merchant_plans",
+    "next_plan_id",
+    "plan_charge_terms",
+    "plan_charges_paused",
+    "plan_grace_period",
+    "plan_minimum_commitment",
+    "plan_paused",
+    "pre_charge_notice_ledgers",
+    "profile",
+    "token_plan_count",
+    "token_plan_listings",
+    "token_plans",
+    "upgrade_history",
+    "version",
+];
+
+/// Every `pub fn` inside the `#[contractimpl]` block, minus the
+/// permissionless ones. Parsed from the contract's own source so an entry
+/// point added to `lib.rs` is picked up with no test change (#449).
+fn mutating_entry_points(
+    source: &str,
+    permissionless: &[&str],
+) -> std::vec::Vec<std::string::String> {
+    let mut names = std::vec::Vec::new();
+    let mut in_impl = false;
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed == "#[contractimpl]" {
+            in_impl = true;
+            continue;
+        }
+        if !in_impl {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("pub fn ") {
+            if let Some(name) = rest.split('(').next() {
+                let name = name.trim();
+                if !name.is_empty()
+                    && !permissionless.contains(&name)
+                    && !names.iter().any(|seen: &std::string::String| seen == name)
+                {
+                    names.push(std::string::String::from(name));
+                }
+            }
+        }
+    }
+    names
+}
+
+/// Assert the sweep's case list matches the contract source exactly.
+fn assert_sweep_matches_source(
+    contract: &str,
+    source: &str,
+    permissionless: &[&str],
+    covered: &[&str],
+) {
+    for name in mutating_entry_points(source, permissionless) {
+        assert!(
+            covered.contains(&name.as_str()),
+            "{contract}: `{name}` is a mutating entry point with no unauthenticated-call case. \
+             Add it to the sweep, or to the permissionless allowlist if it needs no auth."
+        );
+    }
+    for name in covered {
+        assert!(
+            source.contains(&std::format!("pub fn {name}(")),
+            "{contract}: the sweep covers `{name}`, which no longer exists in lib.rs"
+        );
+    }
+}
+
+/// Every mutating entry point must be rejected by the host when no
+/// authorization is supplied, rather than evaluated and turned down by
+/// contract logic (#449).
+#[test]
+fn every_mutating_entry_point_rejects_an_unauthenticated_call() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let stranger = Address::generate(&env);
+    let wasm_hash = soroban_sdk::BytesN::from_array(&env, &[0u8; 32]);
+
+    let plan_id = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &1_000,
+        &2_592_000,
+        &String::from_str(&env, "Pro Monthly"),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    let successor_id = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &2_000,
+        &2_592_000,
+        &String::from_str(&env, "Pro Annual"),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+
+    let mut covered: std::vec::Vec<&'static str> = std::vec::Vec::new();
+    macro_rules! rejected {
+        ($name:literal, $call:expr) => {{
+            assert!(
+                matches!($call, Err(Err(_))),
+                concat!(
+                    $name,
+                    ": an unauthenticated call was not rejected by the host"
+                )
+            );
+            covered.push($name);
+        }};
+    }
+
+    env.mock_auths(&[]);
+
+    rejected!(
+        "create_plan",
+        client.try_create_plan(
+            &merchant,
+            &soroban_sdk::vec![&env, token.clone()],
+            &1_000,
+            &2_592_000,
+            &String::from_str(&env, "Another"),
+            &String::from_str(&env, ""),
+            &0,
+            &Symbol::new(&env, ""),
+            &String::from_str(&env, ""),
+            &0u64,
+            &0u32,
+            &None::<Address>,
+            &0u32,
+            &None::<u32>,
+        )
+    );
+    rejected!(
+        "create_plans",
+        client.try_create_plans(
+            &merchant,
+            &soroban_sdk::vec![&env, batch_plan(&env, &token, 1_000, "Batched")]
+        )
+    );
+    rejected!(
+        "set_plan_name",
+        client.try_set_plan_name(&merchant, &plan_id, &String::from_str(&env, "Renamed"))
+    );
+    rejected!(
+        "set_plan_active",
+        client.try_set_plan_active(&merchant, &plan_id, &false)
+    );
+    rejected!(
+        "set_plan_paused",
+        client.try_set_plan_paused(&merchant, &plan_id, &true)
+    );
+    rejected!(
+        "set_plan_charges_paused",
+        client.try_set_plan_charges_paused(&merchant, &plan_id, &true)
+    );
+    rejected!(
+        "set_plan_grace_period",
+        client.try_set_plan_grace_period(&merchant, &plan_id, &86_400)
+    );
+    rejected!(
+        "set_plan_minimum_commitment",
+        client.try_set_plan_minimum_commitment(&merchant, &plan_id, &3)
+    );
+    rejected!(
+        "set_plan_partial_charge",
+        client.try_set_plan_partial_charge(&merchant, &plan_id, &true)
+    );
+    rejected!(
+        "set_plan_pre_charge_notice",
+        client.try_set_plan_pre_charge_notice(&merchant, &plan_id, &17_280)
+    );
+    rejected!(
+        "set_plan_categories",
+        client.try_set_plan_categories(
+            &merchant,
+            &plan_id,
+            &soroban_sdk::vec![&env, String::from_str(&env, "saas")]
+        )
+    );
+    rejected!(
+        "set_successor",
+        client.try_set_successor(&merchant, &plan_id, &successor_id)
+    );
+    rejected!(
+        "set_profile",
+        client.try_set_profile(
+            &merchant,
+            &String::from_str(&env, "Acme"),
+            &String::from_str(&env, "https://acme.test")
+        )
+    );
+    rejected!("delete_plan", client.try_delete_plan(&merchant, &plan_id));
+    rejected!(
+        "deactivate_page",
+        client.try_deactivate_page(&merchant, &0, &10)
+    );
+    rejected!(
+        "propose_plan_owner",
+        client.try_propose_plan_owner(&merchant, &plan_id, &stranger)
+    );
+    rejected!(
+        "accept_plan_owner",
+        client.try_accept_plan_owner(&stranger, &plan_id)
+    );
+    rejected!(
+        "set_subscription_contract",
+        client.try_set_subscription_contract(&stranger)
+    );
+    rejected!("propose_admin", client.try_propose_admin(&stranger));
+    rejected!("accept_admin", client.try_accept_admin(&stranger));
+    rejected!("upgrade_wasm", client.try_upgrade_wasm(&wasm_hash));
+
+    assert_sweep_matches_source(
+        "plan-registry",
+        include_str!("lib.rs"),
+        REGISTRY_PERMISSIONLESS,
+        &covered,
+    );
+
+    // Sanity: the sweep really did change nothing.
+    env.mock_all_auths();
+    assert_eq!(
+        client.get_plan(&plan_id).name,
+        String::from_str(&env, "Pro Monthly")
+    );
+}

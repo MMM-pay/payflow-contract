@@ -5010,3 +5010,240 @@ fn debitable_follows_reserves_and_the_spend_limit() {
         .debit(&user, &h.token, &Address::generate(&h.env), &1_000);
     assert_eq!(h.vault.debitable(&user, &h.token, &1), 2_000);
 }
+
+// ---------------------------------------------------------------------------
+// Unauthenticated-call sweep (#449)
+// ---------------------------------------------------------------------------
+
+/// Entry points that move no state and deliberately need no authorization, so
+/// the sweep below does not cover them.
+///
+/// `balances` and `upgrade_history` are reads too; they are listed here
+/// because `scripts/check_auth_tests.sh` does not carry them in its own
+/// allowlist and the sweep must agree with the source, not with that script.
+const VAULT_PERMISSIONLESS: &[&str] = &[
+    "__constructor",
+    "admin",
+    "allowlist_enabled",
+    "balance",
+    "balances",
+    "can_debit",
+    "can_deposit",
+    "cooldown_ends_at",
+    "cooldown_ledgers",
+    "debitable",
+    "deposit_cap",
+    "health",
+    "large_withdrawal_threshold",
+    "min_balance",
+    "operator",
+    "reserve_cap_bps",
+    "reserved",
+    "reserved_total",
+    "spend_limit",
+    "subscription",
+    "token_allowed",
+    "top_up_target",
+    "unreserved_balance",
+    "upgrade_history",
+    "version",
+    "withdrawal_cosigner",
+];
+
+/// Every `pub fn` inside the contract's `#[contractimpl]` block, minus the
+/// permissionless ones. Parsed from the contract's own source, so an entry
+/// point added to `lib.rs` is picked up here with no test change (#449).
+fn mutating_entry_points(
+    source: &str,
+    permissionless: &[&str],
+) -> std::vec::Vec<std::string::String> {
+    let mut names = std::vec::Vec::new();
+    let mut in_impl = false;
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed == "#[contractimpl]" {
+            in_impl = true;
+            continue;
+        }
+        if !in_impl {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("pub fn ") {
+            if let Some(name) = rest.split('(').next() {
+                let name = name.trim();
+                if !name.is_empty()
+                    && !permissionless.contains(&name)
+                    && !names.iter().any(|seen: &std::string::String| seen == name)
+                {
+                    names.push(std::string::String::from(name));
+                }
+            }
+        }
+    }
+    names
+}
+
+/// Assert the sweep's case list matches the contract source exactly: nothing
+/// in `lib.rs` is left uncovered, and nothing covered here has been removed.
+fn assert_sweep_matches_source(
+    contract: &str,
+    source: &str,
+    permissionless: &[&str],
+    covered: &[&str],
+) {
+    for name in mutating_entry_points(source, permissionless) {
+        assert!(
+            covered.contains(&name.as_str()),
+            "{contract}: `{name}` is a mutating entry point with no unauthenticated-call case. \
+             Add it to the sweep, or to the permissionless allowlist if it needs no auth."
+        );
+    }
+    for name in covered {
+        assert!(
+            source.contains(&std::format!("pub fn {name}(")),
+            "{contract}: the sweep covers `{name}`, which no longer exists in lib.rs"
+        );
+    }
+}
+
+/// Every mutating entry point must be rejected by the host when no
+/// authorization is supplied — not by a contract error, which would mean the
+/// call was evaluated before the signature was checked (#449).
+///
+/// `Err(Err(_))` is a host error (the failed `require_auth`); `Err(Ok(_))` is a
+/// `contracterror` the contract chose to return.
+#[test]
+fn every_mutating_entry_point_rejects_an_unauthenticated_call() {
+    let h = setup();
+    let user = funded_user(&h, 100_000);
+    let other = Address::generate(&h.env);
+    let wasm_hash = soroban_sdk::BytesN::from_array(&h.env, &[0u8; 32]);
+
+    // State the calls below read before they reach `require_auth`, so every
+    // case fails on the missing signature and not on a precondition.
+    h.vault.set_deposit_cap(&user, &h.token, &i128::MAX);
+    h.vault.deposit(&user, &h.token, &10_000);
+    h.vault.propose_admin(&other);
+
+    let mut covered: std::vec::Vec<&'static str> = std::vec::Vec::new();
+    macro_rules! rejected {
+        ($name:literal, $call:expr) => {{
+            assert!(
+                matches!($call, Err(Err(_))),
+                concat!(
+                    $name,
+                    ": an unauthenticated call was not rejected by the host"
+                )
+            );
+            covered.push($name);
+        }};
+    }
+
+    h.env.mock_auths(&[]);
+
+    rejected!("set_subscription", h.vault.try_set_subscription(&other));
+    rejected!(
+        "set_allowlist_enabled",
+        h.vault.try_set_allowlist_enabled(&true)
+    );
+    rejected!(
+        "set_token_allowed",
+        h.vault.try_set_token_allowed(&h.token, &true)
+    );
+    rejected!(
+        "set_deposit_cap",
+        h.vault.try_set_deposit_cap(&user, &h.token, &1)
+    );
+    rejected!("deposit", h.vault.try_deposit(&user, &h.token, &1));
+    rejected!(
+        "set_operator",
+        h.vault.try_set_operator(&user, &Some(other.clone()))
+    );
+    rejected!(
+        "deposit_for",
+        h.vault.try_deposit_for(&other, &user, &h.token, &1)
+    );
+    rejected!("set_min_balance", h.vault.try_set_min_balance(&other, &1));
+    rejected!("withdraw", h.vault.try_withdraw(&user, &h.token, &1));
+    rejected!(
+        "withdraw_to",
+        h.vault.try_withdraw_to(&user, &h.token, &other, &1)
+    );
+    rejected!("withdraw_all", h.vault.try_withdraw_all(&user, &h.token));
+    rejected!(
+        "set_withdrawal_cosigner",
+        h.vault.try_set_withdrawal_cosigner(&user, &other)
+    );
+    rejected!(
+        "remove_withdrawal_cosigner",
+        h.vault.try_remove_withdrawal_cosigner(&user)
+    );
+    rejected!(
+        "set_large_withdrawal_threshold",
+        h.vault.try_set_large_withdrawal_threshold(&other, &1)
+    );
+    rejected!("debit", h.vault.try_debit(&user, &h.token, &other, &1));
+    rejected!(
+        "debit_mandate",
+        h.vault.try_debit_mandate(&user, &h.token, &1, &other, &1)
+    );
+    rejected!(
+        "debit_split",
+        h.vault
+            .try_debit_split(&user, &h.token, &other, &1, &other, &0)
+    );
+    rejected!(
+        "debit_split_mandate",
+        h.vault
+            .try_debit_split_mandate(&user, &h.token, &1, &other, &1, &other, &0)
+    );
+    rejected!(
+        "debit_multi_mandate",
+        h.vault.try_debit_multi_mandate(
+            &user,
+            &h.token,
+            &1,
+            &soroban_sdk::vec![&h.env, (other.clone(), 1i128)]
+        )
+    );
+    rejected!(
+        "set_reserve",
+        h.vault.try_set_reserve(&user, &h.token, &1, &1)
+    );
+    rejected!(
+        "set_reserves",
+        h.vault.try_set_reserves(
+            &user,
+            &h.token,
+            &soroban_sdk::vec![
+                &h.env,
+                ReserveUpdate {
+                    mandate_id: 1,
+                    amount: 1
+                }
+            ]
+        )
+    );
+    rejected!(
+        "set_spend_limit",
+        h.vault.try_set_spend_limit(&user, &h.token, &1, &60)
+    );
+    rejected!(
+        "emergency_withdraw",
+        h.vault.try_emergency_withdraw(&user, &h.token)
+    );
+    rejected!("propose_admin", h.vault.try_propose_admin(&other));
+    rejected!("accept_admin", h.vault.try_accept_admin(&other));
+    rejected!("upgrade_wasm", h.vault.try_upgrade_wasm(&wasm_hash));
+
+    assert_sweep_matches_source(
+        "vault",
+        include_str!("lib.rs"),
+        VAULT_PERMISSIONLESS,
+        &covered,
+    );
+
+    // Sanity: the sweep really did change nothing.
+    h.env.mock_all_auths();
+    assert_eq!(h.vault.balance(&user, &h.token), 10_000);
+}
