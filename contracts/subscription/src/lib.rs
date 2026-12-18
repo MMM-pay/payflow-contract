@@ -61,6 +61,9 @@
 //! | `get_mandate` | 0 | 0 | 1 (Mandate) | 0 | |
 //! | `estimated_end` | 0 | 0 | 1 (Mandate) | 0 | |
 //! | `is_due` | 0 | 0 | 1–2 (Mandate, Plan) | 0 | |
+//! | `quote_upgrade` | 2 (PlanRegistry, ProtocolPaused) | 0 | 2–3 (Mandate, Plan, seat count) | 0 | Same checks as `upgrade` (#427) |
+//! | `cancel_plan_mandates` | 1 (PlanRegistry) | 0 | ≤50 (index slots + Mandates) | ≤25 Mandates + cursor, seat count, revenue | Registry only (#428) |
+//! | `cancel_deleted_plan_page` | 0 | 0 | ≤50 (index slots + Mandates) | ≤25 Mandates + cursor, seat count | Permissionless (#428) |
 //! | `quote_charge` | 0 | 0 | 1–3 (Mandate, Plan, retry window) | 0 | |
 //! | `is_in_grace_period` | 0 | 0 | 1–2 (Mandate, MandateGracePeriod) | 0 | |
 //! | `notify_upcoming_charge` | 1 (PlanRegistry) | 0 | 2 (Mandate, ChargeNoticeSent) + registry notice and pause reads | 1 (ChargeNoticeSent) | Permissionless (#437); emits ChargeUpcoming once per cycle |
@@ -120,22 +123,23 @@ mod test_events;
 pub use error::Error;
 pub use events::{
     Cancelled, ChargeFailed, ChargeUpcoming, Charged, CommittedRevenueChanged, ContractUpgraded,
-    DiscountAttached, ExtraChargeCapChanged, ExtraCharged, FeeChanged, MandateCompleted,
-    MandateDeleted, MandateEnded, MandateTransferred, MandateUpdated, MarkedPastDue,
-    MaxChargesChanged, PastDueExpired, PauseChanged, ProtocolPauseChanged, ReferralPaid, Refunded,
-    SeatsChanged, Subscribed, Upgraded, UsageReported,
+    DiscountAttached, ExtraChargeCapChanged, ExtraCharged, FeeChanged, MandateCancelled,
+    MandateCompleted, MandateDeleted, MandateEnded, MandateTransferred, MandateUpdated,
+    MarkedPastDue, MaxChargesChanged, PartialCharge, PastDueExpired, PauseChanged,
+    ProtocolPauseChanged, ReferralPaid, Refunded, SeatsChanged, Subscribed, Upgraded,
+    UsageReported,
 };
 pub use interfaces::{PlanRegistryClient, VaultClient};
 pub use types::{
     ChargeQuote, ChargeResult, ChargeSimulation, ContractHealth, DataKey, EstimatedEnd,
     LegacyMandate, Mandate, MandateStatus, MandateSummary, MandateTerms, Plan, PlanChargeTerms,
-    PlanSnapshot, UpgradeRecord,
+    PlanSnapshot, ProrationQuote, UpgradeRecord,
 };
 
 use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
 use soroban_sdk::{
-    contract, contractimpl, token, Address, BytesN, ContractExecutable, Env, String, TryFromVal,
-    Val, Vec,
+    contract, contractimpl, token, Address, BytesN, ContractExecutable, Env, String, Symbol,
+    TryFromVal, Val, Vec,
 };
 
 const DAY_IN_LEDGERS: u32 = 17_280;
@@ -180,6 +184,14 @@ pub const CANCEL_REASON_OTHER: u32 = 5;
 /// catch-all branch.
 pub const MAX_CANCEL_REASON: u32 = CANCEL_REASON_OTHER;
 
+/// `MandateCancelled.reason` for a mandate whose plan was deleted (#428).
+pub const CANCELLED_PLAN_DELETED: &str = "plan_deleted";
+
+/// Most mandate index positions one call scans when cancelling a deleted
+/// plan's mandates (#428). Smaller than [`MAX_PAGE`] because the first page
+/// shares its transaction with the registry's own deletion.
+pub const MAX_PLAN_CANCEL_PAGE: u32 = 25;
+
 /// How far ahead of the current ledger timestamp billing may be scheduled
 /// with `subscribe_at`: one year, in seconds. Far ahead enough to set up an
 /// annual subscription in advance, close enough that a mandate cannot be
@@ -203,14 +215,15 @@ mod contract {
         ChargeResult, ChargeSimulation, ChargeUpcoming, Charged, CommittedRevenueChanged,
         ContractExecutable, ContractHealth, ContractUpgraded, DataKey, DiscountAttached, Env,
         Error, EstimatedEnd, ExtraChargeCapChanged, ExtraCharged, FeeChanged, LegacyMandate,
-        Mandate, MandateCompleted, MandateDeleted, MandateEnded, MandateStatus, MandateSummary,
-        MandateTerms, MandateTransferred, MandateUpdated, MarkedPastDue, MaxChargesChanged,
-        PastDueExpired, PauseChanged, Plan, PlanChargeTerms, PlanRegistryClient, PlanSnapshot,
-        ProtocolPauseChanged, ReferralPaid, Refunded, SeatsChanged, String, Subscribed, TryFromVal,
-        UpgradeRecord, Upgraded, UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR,
+        Mandate, MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded, MandateStatus,
+        MandateSummary, MandateTerms, MandateTransferred, MandateUpdated, MarkedPastDue,
+        MaxChargesChanged, PartialCharge, PastDueExpired, PauseChanged, Plan, PlanChargeTerms,
+        PlanRegistryClient, PlanSnapshot, ProrationQuote, ProtocolPauseChanged, ReferralPaid,
+        Refunded, SeatsChanged, String, Subscribed, Symbol, TryFromVal, UpgradeRecord, Upgraded,
+        UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR, CANCELLED_PLAN_DELETED,
         CANCEL_REASON_NONE, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_CANCEL_REASON, MAX_FEE_BPS,
-        MAX_KEEPER_BPS, MAX_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET, PERSIST_BUMP,
-        PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
+        MAX_KEEPER_BPS, MAX_PAGE, MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET,
+        PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
     };
     use payflow_common::{
         estimated_last_due, load_instance_or_err, load_or_err, next_due_at, prorated_upgrade,
@@ -755,7 +768,10 @@ mod contract {
         /// Requires authorization from `keeper`.
         ///
         /// # Events
-        /// Emits [`MandateUpdated`] and [`Charged`]. If this charge completes the mandate, also emits [`MandateCompleted`].
+        /// Emits [`MandateUpdated`] and [`Charged`], then [`PartialCharge`] if
+        /// the vault could not cover the full price and the plan allows
+        /// partial charges (#429). If this charge completes the mandate, also
+        /// emits [`MandateCompleted`].
         ///
         /// # Errors
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
@@ -792,16 +808,16 @@ mod contract {
 
             // Determine the effective charge amount, applying metering (#35)
             // and discount (#37) before the total-spend cap check.
-            let charge_amount = Self::effective_charge_amount(&env, &mandate);
+            let amount_due = Self::effective_charge_amount(&env, &mandate);
 
             // A charge that would cross the total-spend cap is not settled at
             // all: a partial debit would bill the subscriber for something the
             // merchant never agreed to deliver.
-            let next_total = mandate
+            let full_total = mandate
                 .total_spent
-                .checked_add(charge_amount)
+                .checked_add(amount_due)
                 .ok_or(Error::AmountOverflow)?;
-            if mandate.max_total != 0 && next_total > mandate.max_total {
+            if mandate.max_total != 0 && full_total > mandate.max_total {
                 return Err(Error::MaxChargesReached);
             }
             // One registry call yields both the paused flag checked here and
@@ -810,6 +826,21 @@ mod contract {
             if terms.charges_paused {
                 return Err(Error::PlanChargesPaused);
             }
+
+            let vault_addr: Address = Self::cfg_address(&env, DataKey::Vault)?;
+            let vault = VaultClient::new(&env, &vault_addr);
+
+            // A plan may let a short vault pay what it can (#429). An empty
+            // one still fails at the debit below, exactly as without the flag.
+            let mut charge_amount = amount_due;
+            if terms.allow_partial_charge {
+                let billable = Self::billable(&vault, &mandate, amount_due)?;
+                if billable > 0 {
+                    charge_amount = billable;
+                }
+            }
+            let partial = charge_amount < amount_due;
+            let next_total = mandate.total_spent + charge_amount;
 
             let (fee, tip, referral, merchant_amount) =
                 super::charge::split_amount(&mandate, charge_amount)?;
@@ -823,9 +854,7 @@ mod contract {
             let completed = (mandate.max_charges != 0 && charges_made >= mandate.max_charges)
                 || (mandate.max_total != 0 && next_total >= mandate.max_total);
 
-            let vault_addr: Address = Self::cfg_address(&env, DataKey::Vault)?;
             let fee_to: Address = Self::cfg_address(&env, DataKey::FeeTo)?;
-            let vault = VaultClient::new(&env, &vault_addr);
 
             // Build all payment legs for a single vault call. This replaces the
             // three separate calls (merchant+fee split, tip, referral) with one
@@ -851,6 +880,20 @@ mod contract {
                 .is_err()
             {
                 return Err(Error::VaultCallFailed);
+            }
+
+            // The refund ceiling assumes every charge paid the full price, so
+            // record what this one fell short by.
+            if partial {
+                let (_, _, _, full_merchant_amount) = super::charge::split(&mandate)?;
+                let shortfall = (full_merchant_amount - merchant_amount).max(0);
+                let key = DataKey::PartialShortfall(mandate_id);
+                let p = env.storage().persistent();
+                let total = Self::read_partial_shortfall(&env, mandate_id)
+                    .checked_add(shortfall)
+                    .ok_or(Error::AmountOverflow)?;
+                p.set(&key, &total);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
             }
 
             // Settling through a scheduled pause that has run its course resumes
@@ -919,6 +962,18 @@ mod contract {
                 referrer: mandate.referrer.clone(),
             }
             .publish(&env);
+
+            if partial {
+                PartialCharge {
+                    mandate_id,
+                    subscriber: mandate.subscriber.clone(),
+                    merchant: mandate.merchant.clone(),
+                    token: mandate.token.clone(),
+                    amount_due,
+                    amount_billed: charge_amount,
+                }
+                .publish(&env);
+            }
 
             if let Some(ref referrer) = mandate.referrer {
                 if referral > 0 {
@@ -1330,7 +1385,7 @@ mod contract {
             ) else {
                 return Err(Error::VaultCallFailed);
             };
-            if can_debit {
+            if can_debit || Self::partial_would_settle(&env, &mandate, mandate.amount)? {
                 return Err(Error::ChargeWouldSucceed);
             }
 
@@ -1470,63 +1525,9 @@ mod contract {
                 return Err(Error::NotSubscriber);
             }
 
-            let now = env.ledger().timestamp();
-            if !super::lifecycle::active_at(&mandate, now) {
-                return Err(Error::MandateNotActive);
-            }
-
-            let registry: Address = Self::cfg_address(&env, DataKey::PlanRegistry)?;
-            let plan = Self::read_plan(&env, &registry, new_plan_id)?;
-            if !plan.active {
-                return Err(Error::PlanInactive);
-            }
-            if !Self::plan_accepts_token(&plan, &mandate.token) {
-                return Err(Error::DifferentToken);
-            }
-            if plan.merchant != mandate.merchant {
-                return Err(Error::DifferentMerchant);
-            }
-            if Self::plan_charges_paused(&env, new_plan_id)? {
-                return Err(Error::PlanChargesPaused);
-            }
-
+            let (plan, charged) = Self::plan_upgrade(&env, &mandate, new_plan_id)?;
             let old_plan_id = mandate.plan_id;
             let old_amount = mandate.amount;
-            let old_period = mandate.period;
-
-            let remaining_commitment = mandate
-                .minimum_commitment
-                .saturating_sub(mandate.charges_made);
-            if mandate.max_total != 0 && remaining_commitment != 0 {
-                let minimum_remaining_total = plan
-                    .amount
-                    .checked_mul(i128::from(remaining_commitment))
-                    .and_then(|amount| mandate.total_spent.checked_add(amount))
-                    .ok_or(Error::AmountOverflow)?;
-                if minimum_remaining_total > mandate.max_total {
-                    return Err(Error::MinimumCommitmentNotMet);
-                }
-            }
-
-            // Moving to a different plan takes a seat there; refuse if that plan
-            // is at its cap (#158). Same-plan "upgrades" keep their seat.
-            if new_plan_id != old_plan_id {
-                let open = Self::plan_open_count(&env, new_plan_id);
-                if plan.max_subscribers != 0 && open >= plan.max_subscribers {
-                    return Err(Error::PlanFull);
-                }
-            }
-
-            // Common math clamps the remaining period, charges only positive
-            // upgrades and truncates towards zero in the subscriber's favour.
-            let charged = prorated_upgrade(
-                old_amount,
-                plan.amount,
-                old_period,
-                mandate.next_charge,
-                now,
-            )
-            .ok_or(Error::AmountOverflow)?;
 
             if charged > 0 {
                 // The protocol fee on the difference, at the rate frozen into the
@@ -1570,6 +1571,14 @@ mod contract {
             if new_plan_id != old_plan_id {
                 Self::plan_open_dec(&env, old_plan_id);
                 Self::plan_open_inc(&env, new_plan_id);
+                // `plan_mandates` lists sign-ups only; deleting the new plan
+                // must find the mandates that moved onto it as well (#428).
+                Self::index_push(
+                    &env,
+                    DataKey::PlanMovedCount(new_plan_id),
+                    |i| DataKey::PlanMoved(new_plan_id, i),
+                    mandate_id,
+                );
             }
 
             mandate.plan_id = new_plan_id;
@@ -1894,6 +1903,7 @@ mod contract {
             p.remove(&DataKey::MandateGracePeriod(mandate_id));
             p.remove(&DataKey::FirstFailedCharge(mandate_id));
             p.remove(&DataKey::ChargeNoticeSent(mandate_id));
+            p.remove(&DataKey::PartialShortfall(mandate_id));
             Self::remove_pending_owner(&env, mandate_id);
             Self::write_tombstone(&env, mandate_id);
 
@@ -2077,7 +2087,9 @@ mod contract {
                 return Err(Error::InvalidAmount);
             }
 
-            let remaining = super::charge::merchant_received(&mandate)? - mandate.refunded;
+            let remaining = super::charge::merchant_received(&mandate)?
+                - Self::read_partial_shortfall(&env, mandate_id)
+                - mandate.refunded;
             if amount > remaining {
                 return Err(Error::RefundExceedsReceived);
             }
@@ -2463,6 +2475,97 @@ mod contract {
                 },
                 retry_at: Self::retry_ends_at(m.next_charge, retry_window_ledgers),
             })
+        }
+
+        /// Read-only preview of what `upgrade` to `new_plan_id` would charge
+        /// right now (#427).
+        ///
+        /// Runs the same checks and the same proration as `upgrade`, so an
+        /// upgrade that would be refused is refused here with the same error.
+        /// Like `quote_charge`, it does not check the vault balance.
+        /// `debit_now` shrinks as the period runs out, so quote again shortly
+        /// before upgrading.
+        ///
+        /// # Auth
+        /// None.
+        ///
+        /// # Events
+        /// Emits no events.
+        ///
+        /// # Errors
+        /// Returns the same errors as [`upgrade`](Self::upgrade), except
+        /// [`Error::NotSubscriber`] and [`Error::VaultCallFailed`].
+        pub fn quote_upgrade(
+            env: Env,
+            mandate_id: u64,
+            new_plan_id: u64,
+        ) -> Result<ProrationQuote, Error> {
+            Self::require_not_protocol_paused(&env)?;
+            let mandate = Self::read_mandate(&env, mandate_id)?;
+            let (plan, debit_now) = Self::plan_upgrade(&env, &mandate, new_plan_id)?;
+            Ok(ProrationQuote {
+                debit_now,
+                new_period_amount: plan.amount,
+                effective_at: mandate.next_charge,
+            })
+        }
+
+        /// Cancel the mandates of a plan the registry is deleting (#428).
+        ///
+        /// Called by the plan registry's `delete_plan`. Scans up to
+        /// [`MAX_PLAN_CANCEL_PAGE`] mandates and returns how many are still to
+        /// be scanned; `cancel_deleted_plan_page` does the rest. Minimum
+        /// commitments do not apply: they bind the subscriber, not the
+        /// merchant. Works while the protocol is paused, like `cancel`.
+        ///
+        /// # Auth
+        /// Requires authorization from the plan registry contract.
+        ///
+        /// # Events
+        /// Emits [`MandateCancelled`] per cancelled mandate, and
+        /// [`CommittedRevenueChanged`] per token whose revenue drops to 0.
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no registry is configured.
+        pub fn cancel_plan_mandates(
+            env: Env,
+            plan_id: u64,
+            merchant: Address,
+            tokens: Vec<Address>,
+            period: u64,
+        ) -> Result<u32, Error> {
+            let registry: Address = Self::cfg_address(&env, DataKey::PlanRegistry)?;
+            registry.require_auth();
+
+            // Nothing on a deleted plan can be charged again, scanned or not.
+            for token in tokens.iter() {
+                Self::write_committed_revenue(&env, plan_id, &merchant, &token, period, 0);
+            }
+            Ok(Self::cancel_deleted_page(&env, plan_id, 0))
+        }
+
+        /// Cancel the next page of mandates on an already deleted plan (#428)
+        /// and return how many are still to be scanned. Call it until it
+        /// returns 0 when `delete_plan` could not cover them all.
+        ///
+        /// Permissionless: it only finishes what the merchant authorized by
+        /// deleting the plan, and moves no money.
+        ///
+        /// # Auth
+        /// None.
+        ///
+        /// # Events
+        /// Emits [`MandateCancelled`] per cancelled mandate.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotDeleted`] if the plan was not deleted.
+        pub fn cancel_deleted_plan_page(env: Env, plan_id: u64) -> Result<u32, Error> {
+            let cursor: u32 = load_or_err(
+                &env,
+                &DataKey::DeletedPlanCursor(plan_id),
+                Error::PlanNotDeleted,
+            )?;
+            Ok(Self::cancel_deleted_page(&env, plan_id, cursor))
         }
 
         /// Preview the exact recipients and amounts the next `charge` would
@@ -3102,7 +3205,8 @@ mod contract {
                 &mandate.token,
                 &mandate_id,
                 &charge_amount,
-            ) {
+            ) || Self::partial_would_settle(&env, &mandate, charge_amount)?
+            {
                 return Err(Error::NotPastDue);
             }
 
@@ -3267,6 +3371,153 @@ mod contract {
     }
 
     impl Subscription {
+        /// Everything `upgrade` checks about the mandate and its target plan,
+        /// plus the prorated debit. Shared with `quote_upgrade` so a quote can
+        /// never disagree with what `upgrade` charges (#427).
+        fn plan_upgrade(
+            env: &Env,
+            mandate: &Mandate,
+            new_plan_id: u64,
+        ) -> Result<(Plan, i128), Error> {
+            let now = env.ledger().timestamp();
+            if !super::lifecycle::active_at(mandate, now) {
+                return Err(Error::MandateNotActive);
+            }
+
+            let registry: Address = Self::cfg_address(env, DataKey::PlanRegistry)?;
+            let plan = Self::read_plan(env, &registry, new_plan_id)?;
+            if !plan.active {
+                return Err(Error::PlanInactive);
+            }
+            if !Self::plan_accepts_token(&plan, &mandate.token) {
+                return Err(Error::DifferentToken);
+            }
+            if plan.merchant != mandate.merchant {
+                return Err(Error::DifferentMerchant);
+            }
+            if Self::plan_charges_paused(env, new_plan_id)? {
+                return Err(Error::PlanChargesPaused);
+            }
+
+            let remaining_commitment = mandate
+                .minimum_commitment
+                .saturating_sub(mandate.charges_made);
+            if mandate.max_total != 0 && remaining_commitment != 0 {
+                let minimum_remaining_total = plan
+                    .amount
+                    .checked_mul(i128::from(remaining_commitment))
+                    .and_then(|amount| mandate.total_spent.checked_add(amount))
+                    .ok_or(Error::AmountOverflow)?;
+                if minimum_remaining_total > mandate.max_total {
+                    return Err(Error::MinimumCommitmentNotMet);
+                }
+            }
+
+            // Moving to a different plan takes a seat there; refuse if that plan
+            // is at its cap (#158). Same-plan "upgrades" keep their seat.
+            if new_plan_id != mandate.plan_id {
+                let open = Self::plan_open_count(env, new_plan_id);
+                if plan.max_subscribers != 0 && open >= plan.max_subscribers {
+                    return Err(Error::PlanFull);
+                }
+            }
+
+            // Common math clamps the remaining period, charges only positive
+            // upgrades and truncates towards zero in the subscriber's favour.
+            let charged = prorated_upgrade(
+                mandate.amount,
+                plan.amount,
+                mandate.period,
+                mandate.next_charge,
+                now,
+            )
+            .ok_or(Error::AmountOverflow)?;
+
+            Ok((plan, charged))
+        }
+
+        /// What a charge of `amount` would debit right now on a plan that
+        /// allows partial charges (#429): `amount` if the vault covers it,
+        /// otherwise whatever it can cover, which may be 0.
+        fn billable(vault: &VaultClient, mandate: &Mandate, amount: i128) -> Result<i128, Error> {
+            match vault.try_debitable(&mandate.subscriber, &mandate.token, &mandate.id) {
+                Ok(Ok(available)) => Ok(available.min(amount)),
+                _ => Err(Error::VaultCallFailed),
+            }
+        }
+
+        /// Whether the plan allows partial charges and the vault holds enough
+        /// for one, so a charge the vault cannot fully cover still settles.
+        fn partial_would_settle(env: &Env, mandate: &Mandate, amount: i128) -> Result<bool, Error> {
+            if amount <= 0
+                || !Self::read_plan_charge_terms(env, mandate.plan_id)?.allow_partial_charge
+            {
+                return Ok(false);
+            }
+            let vault_addr: Address = Self::cfg_address(env, DataKey::Vault)?;
+            Ok(Self::billable(&VaultClient::new(env, &vault_addr), mandate, amount)? > 0)
+        }
+
+        fn read_partial_shortfall(env: &Env, mandate_id: u64) -> i128 {
+            env.storage()
+                .persistent()
+                .get(&DataKey::PartialShortfall(mandate_id))
+                .unwrap_or(0)
+        }
+
+        /// Cancel the next page of a deleted plan's mandates (#428) and return
+        /// how many index positions are left to scan.
+        fn cancel_deleted_page(env: &Env, plan_id: u64, cursor: u32) -> u32 {
+            let signed_up = Self::index_len(env, DataKey::PlanMandateCount(plan_id));
+            let moved = Self::index_len(env, DataKey::PlanMovedCount(plan_id));
+            let total = signed_up.saturating_add(moved);
+            let end = cursor.saturating_add(MAX_PLAN_CANCEL_PAGE).min(total);
+            let p = env.storage().persistent();
+
+            for position in cursor..end {
+                let slot = if position < signed_up {
+                    DataKey::PlanMandate(plan_id, position)
+                } else {
+                    DataKey::PlanMoved(plan_id, position - signed_up)
+                };
+                let Some(mandate_id) = p.get::<_, u64>(&slot) else {
+                    continue;
+                };
+                let Some(mut mandate) = Self::read_mandate_opt(env, mandate_id) else {
+                    continue;
+                };
+                // An upgraded mandate stays in the index of the plan it left.
+                if mandate.plan_id != plan_id
+                    || matches!(
+                        mandate.status,
+                        MandateStatus::Cancelled | MandateStatus::Completed
+                    )
+                {
+                    continue;
+                }
+
+                if mandate.status == MandateStatus::PastDue {
+                    p.remove(&DataKey::PastDueSince(mandate_id));
+                }
+                mandate.status = MandateStatus::Cancelled;
+                Self::plan_open_dec(env, plan_id);
+                Self::write_mandate(env, &mandate);
+
+                MandateCancelled {
+                    mandate_id,
+                    subscriber: mandate.subscriber,
+                    plan_id,
+                    reason: Symbol::new(env, CANCELLED_PLAN_DELETED),
+                }
+                .publish(env);
+            }
+
+            let key = DataKey::DeletedPlanCursor(plan_id);
+            p.set(&key, &end);
+            p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            total - end
+        }
+
         fn apply_plan_snapshot(mandate: &mut Mandate) {
             mandate.amount = mandate.plan_snapshot.amount;
             mandate.period = mandate.plan_snapshot.period;
@@ -3315,6 +3566,7 @@ mod contract {
                 token: plan.accepted_tokens.get_unchecked(0),
                 period: plan.period,
                 charges_paused,
+                allow_partial_charge: plan.allow_partial_charge,
             })
         }
 

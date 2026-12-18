@@ -8,7 +8,7 @@ This page is the integration reference for the errors returned by the contracts 
 
 The Rust enums remain the source of truth: [plan-registry errors](../contracts/plan-registry/src/error.rs), [subscription errors](../contracts/subscription/src/error.rs), and [vault errors](../contracts/vault/src/error.rs). Error variants are append-only so existing client mappings remain stable.
 
-## Plan registry (1001–1029)
+## Plan registry (1001–1033)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -41,8 +41,9 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 1027 | `InvalidAddress` | A plan token address is the zero/burn account or contract address. |
 | 1028 | `InvalidToken` | The token address is the plan-registry or configured subscription contract itself. |
 | 1029 | `InvalidAcceptedTokens` | A plan has no accepted tokens or lists the same token more than once. |
+| 1033 | `SubscriptionCallFailed` | `delete_plan` could not cancel the plan's mandates through the subscription contract; nothing is deleted. |
 
-## Subscription (2001–2060)
+## Subscription (2001–2065)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -106,8 +107,9 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 2058 | `MinimumCommitmentNotMet` | Cancellation or a mandate cap would end the mandate before its minimum committed number of billing periods. |
 | 2059 | `InsufficientBalance` | The unreserved vault balance cannot cover one period's charge for a new mandate. |
 | 2060 | `TokenNotAccepted` | The selected token is not on the plan's accepted-token list. |
+| 2065 | `PlanNotDeleted` | `cancel_deleted_plan_page` was called for a plan that was not deleted. |
 
-## Vault (3001–3026)
+## Vault (3001–3031)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -137,5 +139,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 3024 | `EmptyReserveBatch` | A bulk reserve update contains no entries. |
 | 3025 | `ReserveBatchTooLarge` | A bulk reserve update exceeds the configured maximum. |
 | 3026 | `DuplicateReserve` | A bulk reserve update contains a mandate more than once. |
+| 3030 | `CosignerNotSet` | `remove_withdrawal_cosigner` was called for a subscriber who has no co-signer. |
+| 3031 | `InvalidCooldown` | The constructor was given a cooldown longer than 30 days of ledgers. |
 
 When adding a new error, append it to the relevant enum and update this catalog in the same change. Clients should match on the numeric code and handle unknown future codes gracefully.

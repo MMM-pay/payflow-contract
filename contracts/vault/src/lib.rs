@@ -79,8 +79,9 @@ mod test_events;
 
 pub use error::Error;
 pub use events::{
-    ContractUpgraded, Debit, DelegatedDeposit, Deposit, DepositCapSet, EmergencyWithdraw,
-    MinBalanceSet, OperatorSet, ReserveSet, Withdraw, WithdrawTo,
+    ContractUpgraded, CooldownWithdrawal, Debit, DelegatedDeposit, Deposit, DepositCapSet,
+    EmergencyWithdraw, LargeWithdrawalThresholdSet, MinBalanceSet, OperatorSet, ReserveSet,
+    Withdraw, WithdrawTo, WithdrawalCosignerSet,
 };
 pub use payflow_shared::ContractHealth;
 pub use types::{DataKey, OperationWindow, ReserveUpdate, SpendLimit, SpendWindow, UpgradeRecord};
@@ -125,6 +126,14 @@ pub const MAX_BALANCES_PER_CALL: u32 = 20;
 /// whole balance and `0` forbids reserves.
 pub const DEFAULT_RESERVE_CAP_BPS: u32 = 9_000;
 
+/// Default length of the fee-free exit window after a deposit (#430): 24 hours
+/// at about 5 seconds a ledger.
+pub const DEFAULT_COOLDOWN_LEDGERS: u32 = DAY_IN_LEDGERS;
+
+/// Longest exit window a vault can be deployed with (#430): 30 days. Keeps the
+/// window's storage entry well inside the network's maximum TTL.
+pub const MAX_COOLDOWN_LEDGERS: u32 = 30 * DAY_IN_LEDGERS;
+
 /// Basis-point denominator used by the reserve cap.
 pub const BPS_DENOMINATOR: u32 = 10_000;
 /// Maximum number of mandate reserves updated by one `set_reserves` call.
@@ -134,12 +143,14 @@ pub const MAX_RESERVE_UPDATES: u32 = 50;
 mod contract {
     use super::{
         contract, contractimpl, token, Address, BytesN, ContractExecutable, ContractHealth,
-        ContractUpgraded, DataKey, Debit, DelegatedDeposit, Deposit, DepositCapSet,
-        EmergencyWithdraw, Env, Error, MinBalanceSet, OperationWindow, OperatorSet, ReserveSet,
-        ReserveUpdate, SpendLimit, SpendWindow, String, UpgradeRecord, Vec, Withdraw, WithdrawTo,
-        BPS_DENOMINATOR, DEFAULT_RESERVE_CAP_BPS, INSTANCE_BUMP, INSTANCE_THRESHOLD,
-        MAX_BALANCES_PER_CALL, MAX_RESERVE_UPDATES, MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP,
-        PERSIST_THRESHOLD, VAULT_OPERATION_WINDOW_SECS, ZERO_ACCOUNT, ZERO_CONTRACT,
+        ContractUpgraded, CooldownWithdrawal, DataKey, Debit, DelegatedDeposit, Deposit,
+        DepositCapSet, EmergencyWithdraw, Env, Error, LargeWithdrawalThresholdSet, MinBalanceSet,
+        OperationWindow, OperatorSet, ReserveSet, ReserveUpdate, SpendLimit, SpendWindow, String,
+        UpgradeRecord, Vec, Withdraw, WithdrawTo, WithdrawalCosignerSet, BPS_DENOMINATOR,
+        DEFAULT_COOLDOWN_LEDGERS, DEFAULT_RESERVE_CAP_BPS, INSTANCE_BUMP, INSTANCE_THRESHOLD,
+        MAX_BALANCES_PER_CALL, MAX_COOLDOWN_LEDGERS, MAX_RESERVE_UPDATES,
+        MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP, PERSIST_THRESHOLD,
+        VAULT_OPERATION_WINDOW_SECS, ZERO_ACCOUNT, ZERO_CONTRACT,
     };
     use payflow_common::load_instance_or_err;
 
@@ -181,17 +192,35 @@ mod contract {
         /// all of their mandates (#348). `9_000` keeps 10% free, `0` forbids
         /// reserves entirely and `10_000` allows reserving the whole balance.
         ///
+        /// `cooldown_ledgers` is also fixed here: how many ledgers after each
+        /// deposit a subscriber may take their full balance back, reserves
+        /// included (#430). [`DEFAULT_COOLDOWN_LEDGERS`] is 24 hours and `0`
+        /// turns the window off.
+        ///
         /// # Errors
-        /// Returns [`Error::InvalidReserveCap`] if `reserve_cap_bps > 10_000`.
-        pub fn __constructor(env: Env, admin: Address, reserve_cap_bps: u32) -> Result<(), Error> {
+        /// Returns [`Error::InvalidReserveCap`] if `reserve_cap_bps > 10_000`,
+        /// or [`Error::InvalidCooldown`] if `cooldown_ledgers` exceeds
+        /// [`MAX_COOLDOWN_LEDGERS`].
+        pub fn __constructor(
+            env: Env,
+            admin: Address,
+            reserve_cap_bps: u32,
+            cooldown_ledgers: u32,
+        ) -> Result<(), Error> {
             if reserve_cap_bps > BPS_DENOMINATOR {
                 return Err(Error::InvalidReserveCap);
+            }
+            if cooldown_ledgers > MAX_COOLDOWN_LEDGERS {
+                return Err(Error::InvalidCooldown);
             }
 
             env.storage().instance().set(&DataKey::Admin, &admin);
             env.storage()
                 .instance()
                 .set(&DataKey::ReserveCapBps, &reserve_cap_bps);
+            env.storage()
+                .instance()
+                .set(&DataKey::CooldownLedgers, &cooldown_ledgers);
             env.storage()
                 .instance()
                 .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
@@ -374,6 +403,7 @@ mod contract {
             Self::transfer_in(&env, &token, &user, amount)?;
 
             Self::write_balance(&env, &user, &token, new_balance);
+            Self::start_cooldown(&env, &user, &token);
 
             Deposit {
                 user,
@@ -504,6 +534,7 @@ mod contract {
             Self::transfer_in(&env, &token, &operator, amount)?;
 
             Self::write_balance(&env, &subscriber, &token, new_balance);
+            Self::start_cooldown(&env, &subscriber, &token);
 
             DelegatedDeposit {
                 operator,
@@ -574,13 +605,20 @@ mod contract {
         /// releases it at any time, so reserving never traps funds: it only
         /// stops them leaving by accident while a mandate is counting on them.
         ///
+        /// Within the cooldown that follows every deposit (#430), withdrawing
+        /// exactly the full balance always pays it out, with no fee: the
+        /// subscriber's reserves are released in the same call and the minimum
+        /// balance does not apply. Any other amount follows the usual rules.
+        /// The co-signer and rate-limit protections stay in force throughout.
+        ///
         /// # Auth
         /// Requires authorization from `user`. Above the large-withdrawal
         /// threshold, a `user` with a co-signer also needs the co-signer's
         /// authorization for this exact call (#433).
         ///
         /// # Events
-        /// Emits [`Withdraw`].
+        /// Emits [`Withdraw`], preceded by [`CooldownWithdrawal`] for a full
+        /// withdrawal within the cooldown.
         ///
         /// # Errors
         /// Returns [`Error::InvalidAmount`] if `amount <= 0`,
@@ -600,7 +638,40 @@ mod contract {
             user.require_auth();
             Self::require_cosigner_for(&env, &user, amount);
             Self::require_recipient(&env, &user)?;
-            let new_balance = Self::do_withdraw(&env, &user, &token, amount)?;
+
+            let balance = Self::read_balance(&env, &user, &token);
+            // Only a full exit can use the cooldown, so nothing else pays for
+            // looking it up.
+            let cooldown_ends_at = if amount > 0 && amount == balance {
+                Self::read_cooldown_ends_at(&env, &user, &token)
+            } else {
+                0
+            };
+            if env.ledger().sequence() < cooldown_ends_at {
+                Self::record_operation(&env, &user, &token)?;
+                let released_reserves = Self::release_reserves(&env, &user, &token);
+                Self::write_balance(&env, &user, &token, 0);
+                Self::transfer_out(&env, &token, &user, amount)?;
+
+                CooldownWithdrawal {
+                    user: user.clone(),
+                    token: token.clone(),
+                    amount,
+                    released_reserves,
+                    cooldown_ends_at,
+                }
+                .publish(&env);
+                Withdraw {
+                    user,
+                    token,
+                    amount,
+                    balance: 0,
+                }
+                .publish(&env);
+                return Ok(());
+            }
+
+            let new_balance = Self::do_withdraw(&env, &user, &token, balance, amount)?;
 
             Self::transfer_out(&env, &token, &user, amount)?;
 
@@ -653,7 +724,8 @@ mod contract {
             user.require_auth();
             Self::require_cosigner_for(&env, &user, amount);
             Self::require_recipient(&env, &to)?;
-            let new_balance = Self::do_withdraw(&env, &user, &token, amount)?;
+            let balance = Self::read_balance(&env, &user, &token);
+            let new_balance = Self::do_withdraw(&env, &user, &token, balance, amount)?;
 
             Self::transfer_out(&env, &token, &to, amount)?;
 
@@ -1225,6 +1297,35 @@ mod contract {
             spendable >= amount && Self::spend_window(&env, &user, &token, amount).is_ok()
         }
 
+        /// The most `debit_mandate` could take for `mandate_id` right now: the
+        /// unreserved balance plus the mandate's own reserve, limited by what
+        /// is left of the subscriber's spend limit. Never negative.
+        ///
+        /// The subscription contract sizes partial charges with this (#429).
+        pub fn debitable(env: Env, user: Address, token: Address, mandate_id: u64) -> i128 {
+            let spendable = Self::spendable(&env, &user, &token, Some(mandate_id));
+            Self::spend_limit_left(&env, &user, &token)
+                .map_or(spendable, |left| spendable.min(left))
+                .max(0)
+        }
+
+        /// Length of the fee-free exit window after a deposit, in ledgers
+        /// (#430). 0 means there is none.
+        pub fn cooldown_ledgers(env: Env) -> u32 {
+            Self::read_cooldown_ledgers(&env)
+        }
+
+        /// Ledger sequence at which `user`'s current exit window for `token`
+        /// closes (#430), or 0 when none is open.
+        pub fn cooldown_ends_at(env: Env, user: Address, token: Address) -> u32 {
+            let ends_at = Self::read_cooldown_ends_at(&env, &user, &token);
+            if env.ledger().sequence() < ends_at {
+                ends_at
+            } else {
+                0
+            }
+        }
+
         /// Total balance of `user` in `token` held in the vault, reserved or
         /// not. See `unreserved_balance` for the part outside every reserve.
         pub fn balance(env: Env, user: Address, token: Address) -> i128 {
@@ -1509,20 +1610,7 @@ mod contract {
         ) -> Result<i128, Error> {
             Self::require_admin(&env)?;
 
-            let released = Self::read_reserved_total(&env, &subscriber, &token);
-            let list_key = DataKey::ReservedMandates(subscriber.clone(), token.clone());
-            let p = env.storage().persistent();
-            if let Some(mandate_ids) = p.get::<_, soroban_sdk::Vec<u64>>(&list_key) {
-                for mandate_id in mandate_ids.iter() {
-                    p.remove(&DataKey::Reserved(
-                        subscriber.clone(),
-                        token.clone(),
-                        mandate_id,
-                    ));
-                }
-                p.remove(&list_key);
-            }
-            Self::write_reserved_total(&env, &subscriber, &token, 0);
+            let released = Self::release_reserves(&env, &subscriber, &token);
 
             EmergencyWithdraw {
                 subscriber,
@@ -1535,6 +1623,65 @@ mod contract {
     }
 
     impl Vault {
+        /// Drop every reserve `user` holds in `token` and return their sum.
+        fn release_reserves(env: &Env, user: &Address, token: &Address) -> i128 {
+            let released = Self::read_reserved_total(env, user, token);
+            let list_key = DataKey::ReservedMandates(user.clone(), token.clone());
+            let p = env.storage().persistent();
+            if let Some(mandate_ids) = p.get::<_, soroban_sdk::Vec<u64>>(&list_key) {
+                for mandate_id in mandate_ids.iter() {
+                    p.remove(&DataKey::Reserved(user.clone(), token.clone(), mandate_id));
+                }
+                p.remove(&list_key);
+            }
+            Self::write_reserved_total(env, user, token, 0);
+            released
+        }
+
+        /// The deploy-time cooldown. A vault upgraded from code without the
+        /// setting uses the default.
+        fn read_cooldown_ledgers(env: &Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::CooldownLedgers)
+                .unwrap_or(DEFAULT_COOLDOWN_LEDGERS)
+        }
+
+        fn read_cooldown_ends_at(env: &Env, user: &Address, token: &Address) -> u32 {
+            env.storage()
+                .temporary()
+                .get(&DataKey::CooldownEndsAt(user.clone(), token.clone()))
+                .unwrap_or(0)
+        }
+
+        /// Open, or restart, the exit window that follows a deposit (#430).
+        fn start_cooldown(env: &Env, user: &Address, token: &Address) {
+            let cooldown = Self::read_cooldown_ledgers(env);
+            if cooldown == 0 {
+                return;
+            }
+            let key = DataKey::CooldownEndsAt(user.clone(), token.clone());
+            let ends_at = env.ledger().sequence().saturating_add(cooldown);
+            let t = env.storage().temporary();
+            t.set(&key, &ends_at);
+            t.extend_ttl(&key, cooldown, cooldown);
+        }
+
+        /// What is left of `(user, token)`'s spend limit in the window that
+        /// contains now, or `None` when no limit is set.
+        fn spend_limit_left(env: &Env, user: &Address, token: &Address) -> Option<i128> {
+            let p = env.storage().persistent();
+            let limit = p
+                .get::<_, SpendLimit>(&DataKey::SpendLimit(user.clone(), token.clone()))
+                .filter(|limit| limit.amount > 0)?;
+            let now = env.ledger().timestamp();
+            let spent = p
+                .get::<_, SpendWindow>(&DataKey::SpendWindow(user.clone(), token.clone()))
+                .filter(|w| now < w.start.saturating_add(limit.window_secs))
+                .map_or(0, |w| w.spent);
+            Some(limit.amount.saturating_sub(spent))
+        }
+
         /// Require `user`'s co-signer to authorize this call when `amount` is
         /// above the large-withdrawal threshold (#433). A no-op when no
         /// threshold is set, the amount is within it, or `user` has no
@@ -1833,20 +1980,20 @@ mod contract {
             Ok(new_balance)
         }
 
-        /// Validate and debit a withdrawal from `user`'s balance, returning the
+        /// Validate and debit a withdrawal from `user`'s `balance`, returning the
         /// new balance. The token transfer is the caller's responsibility so
         /// each entry point can emit the event that matches its destination.
         fn do_withdraw(
             env: &Env,
             user: &Address,
             token: &Address,
+            balance: i128,
             amount: i128,
         ) -> Result<i128, Error> {
             if amount <= 0 {
                 return Err(Error::InvalidAmount);
             }
 
-            let balance = Self::read_balance(env, user, token);
             let reserved = Self::read_reserved_total(env, user, token);
             if balance - reserved < amount {
                 return Err(Error::InsufficientBalance);

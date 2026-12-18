@@ -181,6 +181,9 @@ pub enum Error {
     /// A `ChargeUpcoming` notice was already emitted for this billing cycle
     /// (#437).
     ChargeNoticeAlreadySent = 2064,
+    /// `cancel_deleted_plan_page` was called for a plan its merchant has not
+    /// deleted (#428).
+    PlanNotDeleted = 2065,
 }
 
 impl From<Error> for ErrorCode {

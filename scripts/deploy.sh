@@ -51,6 +51,9 @@ FEE_BPS="${FEE_BPS:-100}"
 # Largest share of a subscriber's balance that may be reserved (#348), in
 # basis points. 9000 keeps 10% free and withdrawable.
 RESERVE_CAP_BPS="${RESERVE_CAP_BPS:-9000}"
+# Ledgers after each deposit during which the full balance can be withdrawn,
+# reserves included (#430). 17280 is about 24 hours; 0 turns it off.
+COOLDOWN_LEDGERS="${COOLDOWN_LEDGERS:-17280}"
 if [[ "$NETWORK" == "mainnet" ]]; then
   RPC_URL="${RPC_URL:-}"
 else
@@ -126,7 +129,7 @@ if [[ "$DRY_RUN" == true ]]; then
   echo '==> 2/3 vault'
   print_command stellar contract deploy --wasm "$WASM_DIR/payflow_vault.wasm" \
     --source "$SOURCE" --network "$NETWORK" -- --admin "$ADMIN" \
-    --reserve_cap_bps "$RESERVE_CAP_BPS"
+    --reserve_cap_bps "$RESERVE_CAP_BPS" --cooldown_ledgers "$COOLDOWN_LEDGERS"
   echo '    result: <VAULT_ID>'
   echo '==> 3/3 subscription'
   print_command stellar contract deploy --wasm "$WASM_DIR/payflow_subscription.wasm" \
@@ -182,7 +185,8 @@ echo "==> 1/3 plan-registry"
 REGISTRY="$(deploy payflow_plan_registry.wasm --admin "$ADMIN")"
 
 echo "==> 2/3 vault"
-VAULT="$(deploy payflow_vault.wasm --admin "$ADMIN" --reserve_cap_bps "$RESERVE_CAP_BPS")"
+VAULT="$(deploy payflow_vault.wasm --admin "$ADMIN" --reserve_cap_bps "$RESERVE_CAP_BPS" \
+  --cooldown_ledgers "$COOLDOWN_LEDGERS")"
 
 echo "==> 3/3 subscription"
 SUBSCRIPTION="$(deploy payflow_subscription.wasm --admin "$ADMIN" \
@@ -207,6 +211,7 @@ ADMIN=$ADMIN
 FEE_BPS=$FEE_BPS
 FEE_TO=$FEE_TO
 RESERVE_CAP_BPS=$RESERVE_CAP_BPS
+COOLDOWN_LEDGERS=$COOLDOWN_LEDGERS
 PLAN_REGISTRY_ID=$REGISTRY
 VAULT_ID=$VAULT
 SUBSCRIPTION_ID=$SUBSCRIPTION
@@ -220,6 +225,7 @@ jq -n \
   --arg FEE_BPS "$FEE_BPS" \
   --arg FEE_TO "$FEE_TO" \
   --arg RESERVE_CAP_BPS "$RESERVE_CAP_BPS" \
+  --arg COOLDOWN_LEDGERS "$COOLDOWN_LEDGERS" \
   --arg PLAN_REGISTRY_ID "$REGISTRY" \
   --arg VAULT_ID "$VAULT" \
   --arg SUBSCRIPTION_ID "$SUBSCRIPTION" \
@@ -234,6 +240,7 @@ jq -n \
     FEE_BPS: $FEE_BPS,
     FEE_TO: $FEE_TO,
     RESERVE_CAP_BPS: $RESERVE_CAP_BPS,
+    COOLDOWN_LEDGERS: $COOLDOWN_LEDGERS,
     PLAN_REGISTRY_ID: $PLAN_REGISTRY_ID,
     VAULT_ID: $VAULT_ID,
     SUBSCRIPTION_ID: $SUBSCRIPTION_ID,

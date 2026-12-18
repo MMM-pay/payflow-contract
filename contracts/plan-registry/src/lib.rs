@@ -20,6 +20,8 @@
 //! | `list_plans` | 1 (NextPlanId) | 0 | ≤50 (Plan) | 0 | Scans at most `MAX_PAGE` plan IDs (#434) |
 //! | `set_plan_pre_charge_notice` | 0 | 0 | 1 (Plan) | 1 (PlanPreChargeNotice) | Merchant auth (#437) |
 //! | `pre_charge_notice_ledgers` | 0 | 0 | 2 (Plan, PlanPreChargeNotice) | 0 | Refreshes TTLs on access |
+//! | `set_plan_partial_charge` | 0 | 0 | 1 (Plan) | 1 (Plan) | Merchant auth (#429) |
+//! | `delete_plan` | 1 (SubscriptionContract) | 0 | ≤4 (Plan, index slots) | ≤10 removed | Merchant auth (#428); also cancels one page of mandates in the subscription contract |
 //! | `set_plan_name` | 0 | 0 | 1 (Plan) | 1 (Plan) | Extends persistent TTL |
 //! | `set_plan_minimum_commitment` | 0 | 0 | 1 (Plan) | 1 (PlanMinimumCommitment) | Extends persistent TTL |
 //! | `plan_minimum_commitment` | 0 | 0 | 1–2 (Plan, PlanMinimumCommitment) | 0 | |
@@ -61,6 +63,8 @@ mod error;
 #[allow(missing_docs)]
 mod events;
 #[allow(missing_docs)]
+mod interfaces;
+#[allow(missing_docs)]
 mod storage_keys;
 #[allow(missing_docs)]
 mod types;
@@ -74,10 +78,12 @@ mod test_events;
 
 pub use error::Error;
 pub use events::{
-    ContractUpgraded, PlanCategoriesSet, PlanChargesPausedChanged, PlanCreated, PlanGracePeriodSet,
-    PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPreChargeNoticeSet, PlanRenamed,
-    PlanStatusChanged, PlanSuccessorSet, PlanTransferred, PlansCreated, ProfileUpdated,
+    ContractUpgraded, PlanCategoriesSet, PlanChargesPausedChanged, PlanCreated, PlanDeleted,
+    PlanGracePeriodSet, PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPartialChargeSet,
+    PlanPreChargeNoticeSet, PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTransferred,
+    PlansCreated, ProfileUpdated,
 };
+pub use interfaces::SubscriptionContractClient;
 pub use payflow_shared::ContractHealth;
 pub use types::{DataKey, Plan, PlanChargeTerms, PlanListing, PlanParams, Profile, UpgradeRecord};
 
@@ -143,13 +149,14 @@ mod contract {
     use super::{
         contract, contractimpl, Address, BytesN, ContractExecutable, ContractHealth,
         ContractUpgraded, DataKey, Env, Error, Plan, PlanCategoriesSet, PlanChargeTerms,
-        PlanChargesPausedChanged, PlanCreated, PlanGracePeriodSet, PlanListing,
-        PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanParams, PlanPreChargeNoticeSet,
-        PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTransferred, PlansCreated, Profile,
-        ProfileUpdated, String, Symbol, UpgradeRecord, Vec, INSTANCE_BUMP, INSTANCE_THRESHOLD,
-        MAX_BATCH_PLANS, MAX_CATEGORIES, MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS,
-        MAX_NAME_LEN, MAX_PAGE, MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN,
-        MAX_URL_LEN, MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
+        PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanGracePeriodSet, PlanListing,
+        PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanParams, PlanPartialChargeSet,
+        PlanPreChargeNoticeSet, PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTransferred,
+        PlansCreated, Profile, ProfileUpdated, String, SubscriptionContractClient, Symbol,
+        UpgradeRecord, Vec, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_BATCH_PLANS, MAX_CATEGORIES,
+        MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE,
+        MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_URL_LEN,
+        MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
     };
     use payflow_common::{load_instance_or_err, load_or_err};
 
@@ -295,6 +302,7 @@ mod contract {
                 payout,
                 max_subscribers,
                 retry_window_ledgers,
+                allow_partial_charge: false,
             };
             let subscription = Self::read_subscription_contract(&env)?;
             Self::validate_plan(&env, &params, &subscription)?;
@@ -475,6 +483,117 @@ mod contract {
             }
             .publish(&env);
             Ok(())
+        }
+
+        /// Allow or forbid partial charges on a plan (#429).
+        ///
+        /// While allowed, a due charge the subscriber's vault cannot fully
+        /// cover bills what is there instead of being skipped. It can only
+        /// ever reduce what a subscriber pays for a cycle: the shortfall is
+        /// not carried over, and the next cycle asks for the full price. The
+        /// setting is read at each charge, so it applies to open mandates too.
+        ///
+        /// Plans start with partial charges off unless published through
+        /// `create_plans` with `allow_partial_charge` set.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanPartialChargeSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist, or
+        /// [`Error::NotPlanOwner`] if `merchant` does not own it.
+        pub fn set_plan_partial_charge(
+            env: Env,
+            merchant: Address,
+            plan_id: u64,
+            allow_partial_charge: bool,
+        ) -> Result<(), Error> {
+            merchant.require_auth();
+
+            let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+
+            plan.allow_partial_charge = allow_partial_charge;
+            env.storage()
+                .persistent()
+                .set(&DataKey::Plan(plan_id), &plan);
+
+            PlanPartialChargeSet {
+                merchant,
+                plan_id,
+                allow_partial_charge,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Permanently delete a plan and cancel the mandates open against it
+        /// (#428).
+        ///
+        /// The plan record and its settings are removed, so from this call on
+        /// nobody can subscribe to it and no mandate on it can be charged. The
+        /// subscription contract then cancels the first page of the plan's
+        /// mandates in the same transaction. A plan with more mandates than
+        /// fit in one transaction returns a non-zero count: anyone may finish
+        /// the job with the subscription contract's
+        /// `cancel_deleted_plan_page`, called until it returns 0.
+        ///
+        /// Plan IDs are never reused. `token_plans` and `list_plans_by_token`
+        /// may still return a deleted plan's ID; `get_plan` reports it as
+        /// missing and the listing views skip it.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanDeleted`]. The subscription contract emits one
+        /// `MandateCancelled` with reason `plan_deleted` per mandate.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist,
+        /// [`Error::NotPlanOwner`] if `merchant` does not own it,
+        /// [`Error::NotInitialized`] if no subscription contract is
+        /// configured, or [`Error::SubscriptionCallFailed`] if that contract
+        /// rejected the cancellation. Every error leaves the plan untouched.
+        pub fn delete_plan(env: Env, merchant: Address, plan_id: u64) -> Result<u32, Error> {
+            merchant.require_auth();
+
+            let plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+            let subscription = Self::read_subscription_contract(&env)?;
+
+            Self::index_remove(&env, &merchant, plan_id);
+            let p = env.storage().persistent();
+            p.remove(&DataKey::Plan(plan_id));
+            p.remove(&DataKey::PlanOwnerProposal(plan_id));
+            p.remove(&DataKey::PlanChargesPaused(plan_id));
+            p.remove(&DataKey::PlanGracePeriod(plan_id));
+            p.remove(&DataKey::PlanMinimumCommitment(plan_id));
+            p.remove(&DataKey::PlanPreChargeNotice(plan_id));
+
+            // The plan's details travel with the call: the subscription
+            // contract cannot read them back, because Soroban forbids
+            // re-entering this contract while it is still on the stack.
+            let Ok(Ok(remaining)) = SubscriptionContractClient::new(&env, &subscription)
+                .try_cancel_plan_mandates(&plan_id, &merchant, &plan.accepted_tokens, &plan.period)
+            else {
+                return Err(Error::SubscriptionCallFailed);
+            };
+
+            PlanDeleted {
+                merchant,
+                plan_id,
+                remaining,
+            }
+            .publish(&env);
+            Ok(remaining)
         }
 
         /// Activate or deactivate a plan. Deactivating stops new subscriptions but
@@ -668,6 +787,7 @@ mod contract {
                     .persistent()
                     .get(&DataKey::PlanChargesPaused(plan_id))
                     .unwrap_or(false),
+                allow_partial_charge: plan.allow_partial_charge,
             })
         }
 
@@ -1543,6 +1663,7 @@ mod contract {
                 available_until: params.available_until,
                 max_subscribers: params.max_subscribers,
                 retry_window_ledgers: params.retry_window_ledgers,
+                allow_partial_charge: params.allow_partial_charge,
             };
 
             env.storage().persistent().set(&DataKey::Plan(id), &plan);

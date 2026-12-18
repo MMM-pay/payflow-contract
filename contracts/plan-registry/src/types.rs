@@ -57,6 +57,9 @@ pub struct PlanParams {
     /// retried before the mandate is marked failed (#343). `None` disables the
     /// window. Frozen into each new mandate at sign-up.
     pub retry_window_ledgers: Option<u32>,
+    /// Whether a charge may bill what the vault holds when it cannot cover
+    /// the full price (#429).
+    pub allow_partial_charge: bool,
 }
 
 /// A merchant's self-declared profile, shown to subscribers alongside the

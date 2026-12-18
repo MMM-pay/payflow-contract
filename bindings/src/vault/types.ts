@@ -144,7 +144,17 @@ export const Error = {
    * The `admin` passed to an admin entry point is not the configured
    * admin (#432).
    */
-  3029 : { message: "NotAdmin" }
+  3029 : { message: "NotAdmin" },
+  /**
+   * `remove_withdrawal_cosigner` was called for a subscriber who has no
+   * co-signer (#433).
+   */
+  3030 : { message: "CosignerNotSet" },
+  /**
+   * `__constructor` was given a cooldown above `MAX_COOLDOWN_LEDGERS`
+   * (#430).
+   */
+  3031 : { message: "InvalidCooldown" }
 }
 
 /**
@@ -461,6 +471,72 @@ export interface EmergencyWithdrawEvent {
 }
 
 /**
+ * Emitted alongside `Withdraw` when a subscriber takes their full balance
+ * back within the cooldown that follows a deposit (#430).
+ */
+export interface CooldownWithdrawalEvent {
+  name: "CooldownWithdrawal";
+  data: {
+    /**
+     * Account that withdrew the funds.
+     */
+    user: string;
+    /**
+     * Token contract address of the withdrawn asset.
+     */
+    token: string;
+    /**
+     * Amount returned: the full balance, with no fee taken.
+     */
+    amount?: bigint;
+    /**
+     * Part of `amount` that was reserved for mandates and got released.
+     */
+    released_reserves?: bigint;
+    /**
+     * Ledger sequence at which the cooldown would have ended.
+     */
+    cooldown_ends_at?: number;
+  };
+}
+
+/**
+ * Emitted when a subscriber designates, replaces or removes the co-signer
+ * whose signature their large withdrawals need (#433).
+ */
+export interface WithdrawalCosignerSetEvent {
+  name: "WithdrawalCosignerSet";
+  data: {
+    /**
+     * Subscriber whose withdrawals the co-signer guards.
+     */
+    subscriber: string;
+    /**
+     * The new co-signer; `None` means the co-signer was removed.
+     */
+    cosigner?: string | null;
+  };
+}
+
+/**
+ * Emitted when the admin changes the amount above which a withdrawal needs
+ * the subscriber's co-signer (#433).
+ */
+export interface LargeWithdrawalThresholdSetEvent {
+  name: "LargeWithdrawalThresholdSet";
+  data: {
+    /**
+     * Admin that changed the threshold.
+     */
+    admin: string;
+    /**
+     * The new threshold in each token's smallest unit; 0 disables it.
+     */
+    threshold?: bigint;
+  };
+}
+
+/**
  * Read-only deployment identity and wiring information.
  */
 export interface ContractHealth {
@@ -485,5 +561,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | DepositCapSetEvent | MinBalanceSetEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent;
+    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | DepositCapSetEvent | MinBalanceSetEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | CooldownWithdrawalEvent | WithdrawalCosignerSetEvent | LargeWithdrawalThresholdSetEvent;
     

@@ -25,6 +25,9 @@ The vault enforces these invariants on every state transition:
 3. **Withdrawable balance:** `unreserved_balance = balance - reserved_total`.
    Only `unreserved_balance` is reachable by `withdraw`, `withdraw_to`,
    `withdraw_all`, `debit`, `debit_split`, or any *other* mandate's debit.
+   One exception: within the cooldown after a deposit (`cooldown_ledgers`,
+   fixed by the constructor), a `withdraw` of exactly the full balance
+   releases every reserve and pays it all out (`CooldownWithdrawal`, #430).
 4. **Reserve cap:** `Vault::__constructor` fixes `reserve_cap_bps` (default
    `DEFAULT_RESERVE_CAP_BPS = 9_000`, i.e., 90% of `balance`, keeping at least
    10% free). Growing `reserved_total` above `balance * reserve_cap_bps /

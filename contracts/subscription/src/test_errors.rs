@@ -71,6 +71,7 @@ fn every_error_code_is_in_the_subscription_range() {
         (Error::ChargeNoticeTooEarly, 62),
         (Error::ChargeAlreadyDue, 63),
         (Error::ChargeNoticeAlreadySent, 64),
+        (Error::PlanNotDeleted, 65),
     ];
 
     let mut seen = std::vec::Vec::new();

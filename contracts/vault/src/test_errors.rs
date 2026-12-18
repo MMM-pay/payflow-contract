@@ -35,6 +35,8 @@ fn every_error_code_is_in_the_vault_range() {
         (Error::BelowMinBalance, 27),
         (Error::NotOperator, 28),
         (Error::NotAdmin, 29),
+        (Error::CosignerNotSet, 30),
+        (Error::InvalidCooldown, 31),
     ];
 
     let mut seen = std::vec::Vec::new();

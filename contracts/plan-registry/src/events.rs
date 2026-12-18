@@ -218,3 +218,33 @@ pub struct ContractUpgraded {
     pub admin: Address,
     pub new_wasm_hash: BytesN<32>,
 }
+
+/// Emitted when a merchant allows or forbids partial charges on a plan (#429).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanPartialChargeSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose setting changed.
+    #[topic]
+    pub plan_id: u64,
+    /// Whether a charge may settle for less than the full price.
+    pub allow_partial_charge: bool,
+}
+
+/// Emitted when a merchant permanently deletes a plan (#428). The subscription
+/// contract emits one `MandateCancelled` per mandate this cancels.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanDeleted {
+    /// Merchant that owned the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan that was deleted. The ID is never reused.
+    #[topic]
+    pub plan_id: u64,
+    /// Mandate index positions not yet scanned for cancellation; 0 means every
+    /// mandate on the plan is cancelled.
+    pub remaining: u32,
+}

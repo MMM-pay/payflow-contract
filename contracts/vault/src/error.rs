@@ -91,6 +91,12 @@ pub enum Error {
     /// The `admin` passed to an admin entry point is not the configured
     /// admin (#432).
     NotAdmin = 3029,
+    /// `remove_withdrawal_cosigner` was called for a subscriber who has no
+    /// co-signer (#433).
+    CosignerNotSet = 3030,
+    /// `__constructor` was given a cooldown above `MAX_COOLDOWN_LEDGERS`
+    /// (#430).
+    InvalidCooldown = 3031,
 }
 
 impl From<Error> for ErrorCode {

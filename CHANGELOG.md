@@ -9,6 +9,16 @@ change the contract interface.
 
 ### Changed
 
+- **#430: `vault:__constructor` takes `cooldown_ledgers`** as a third argument
+  (`COOLDOWN_LEDGERS` in `scripts/deploy.sh`, default 17280). Within that many
+  ledgers of a deposit, `withdraw` of exactly the full balance releases the
+  subscriber's reserves, ignores the minimum balance and emits
+  `CooldownWithdrawal` before `Withdraw`. Views: `cooldown_ledgers`,
+  `cooldown_ends_at`. A vault upgraded in place uses the default.
+- **#429: `Plan`, `PlanParams` and `PlanChargeTerms` gained
+  `allow_partial_charge`.** Upgrade the registry and subscription contracts
+  together, and regenerate bindings. Plans stored before this field existed do
+  not decode with the new code.
 - **#431: `vault:deposit_for` is restricted to a designated operator.** A
   subscriber designates one operator (for example a custody wallet) with
   `set_operator(subscriber, Option<operator>)`; `deposit_for(operator,
@@ -24,6 +34,17 @@ change the contract interface.
 
 ### Added
 
+- **#427: `subscription:quote_upgrade(mandate_id, new_plan_id)`** previews an
+  upgrade as a `ProrationQuote`, using the same checks and math as `upgrade`.
+- **#428: `plan-registry:delete_plan(merchant, plan_id)`** removes a plan and
+  cancels its mandates through `subscription:cancel_plan_mandates`
+  (`MandateCancelled`, reason `plan_deleted`). 25 mandates are scanned per
+  transaction; when it returns non-zero, call the permissionless
+  `subscription:cancel_deleted_plan_page(plan_id)` until that returns 0.
+  Uncancelled mandates on a deleted plan cannot be charged meanwhile.
+- **#429: partial charges.** With `set_plan_partial_charge`, `charge` bills
+  what the vault can cover and emits `PartialCharge`. The shortfall is not
+  carried over. Vault view: `debitable`.
 - **#432: `vault:set_min_balance(admin, min)`.** `withdraw` and
   `withdraw_to` return `BelowMinBalance` when they would leave less than the
   admin-configured minimum (default 0, today's behaviour). `withdraw_all`

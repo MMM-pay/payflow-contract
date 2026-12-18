@@ -56,4 +56,16 @@ pub enum DataKey {
     /// The operator a subscriber designated to `deposit_for` them (#431).
     /// Absent means the subscriber has no operator.
     Operator(Address),
+    /// The co-signer a subscriber's large withdrawals need (#433). Absent
+    /// means no co-signer.
+    WithdrawalCosigner(Address),
+    /// Amount above which a withdrawal needs the co-signer (#433). Instance
+    /// storage; absent means 0 (off).
+    LargeWithdrawalThreshold,
+    /// Length of the fee-free exit window after a deposit, in ledgers; fixed
+    /// when the contract is deployed (#430).
+    CooldownLedgers,
+    /// Ledger sequence at which the (user, token) exit window closes (#430).
+    /// Temporary storage: it expires with the window it describes.
+    CooldownEndsAt(Address, Address),
 }

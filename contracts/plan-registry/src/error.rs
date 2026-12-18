@@ -83,6 +83,9 @@ pub enum Error {
     /// `set_plan_pre_charge_notice` was given more than
     /// `MAX_PRE_CHARGE_NOTICE_LEDGERS` (#437).
     PreChargeNoticeTooLong = 1032,
+    /// `delete_plan` could not cancel the plan's mandates because the call to
+    /// the configured subscription contract failed (#428). Nothing is deleted.
+    SubscriptionCallFailed = 1033,
 }
 
 impl From<Error> for ErrorCode {
