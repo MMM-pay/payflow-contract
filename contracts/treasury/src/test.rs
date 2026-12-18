@@ -16,7 +16,7 @@ struct Setup<'a> {
     token_client: TokenClient<'a>,
 }
 
-/// A treasury holding 10_000 units of fees, as if collected from charges.
+/// A treasury holding 10,000 units of fees, as if collected from charges.
 fn setup() -> Setup<'static> {
     let env = Env::default();
     env.mock_all_auths();

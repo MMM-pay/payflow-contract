@@ -55,9 +55,7 @@ mod mock_subscription {
         }
 
         pub fn treasury(env: Env) -> Option<Address> {
-            env.storage()
-                .instance()
-                .get(&Symbol::new(&env, "treasury"))
+            env.storage().instance().get(&Symbol::new(&env, "treasury"))
         }
     }
 
@@ -643,9 +641,9 @@ fn treasury_withdrawal_is_enacted_through_a_vote() {
     StellarAssetClient::new(&w.env, &fee_token).mint(&treasury_id, &5_000);
 
     let grantee = Address::generate(&w.env);
-    let id = w
-        .gov
-        .propose_treasury_withdrawal(&w.admin, &treasury_id, &fee_token, &grantee, &1_200);
+    let id =
+        w.gov
+            .propose_treasury_withdrawal(&w.admin, &treasury_id, &fee_token, &grantee, &1_200);
     w.gov.vote(&alice, &id, &true);
     w.to_executable();
 
@@ -653,7 +651,10 @@ fn treasury_withdrawal_is_enacted_through_a_vote() {
     w.env.set_auths(&[]);
     w.gov.enact_proposal(&id);
 
-    assert_eq!(TokenClient::new(&w.env, &fee_token).balance(&grantee), 1_200);
+    assert_eq!(
+        TokenClient::new(&w.env, &fee_token).balance(&grantee),
+        1_200
+    );
     assert_eq!(treasury.balance(&fee_token), 3_800);
 }
 

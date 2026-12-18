@@ -56,8 +56,8 @@ mod test;
 
 pub use error::Error;
 pub use events::{
-    AdminChanged, ProposalCancelled, ProposalCreated, ProposalEnacted, SubscriptionBound,
-    VoteCast, VotesReclaimed,
+    AdminChanged, ProposalCancelled, ProposalCreated, ProposalEnacted, SubscriptionBound, VoteCast,
+    VotesReclaimed,
 };
 pub use interfaces::{SubscriptionClient, TreasuryClient};
 pub use payflow_shared::MAX_PROTOCOL_FEE_BPS;
@@ -82,7 +82,7 @@ pub const ENACT_WINDOW_SECS: u64 = 14 * 24 * 60 * 60;
 #[allow(missing_docs)]
 mod contract {
     use super::{
-        contract, contractimpl, token, AdminChanged, Address, DataKey, Env, Error,
+        contract, contractimpl, token, Address, AdminChanged, DataKey, Env, Error,
         GovernanceConfig, Proposal, ProposalAction, ProposalCancelled, ProposalCreated,
         ProposalEnacted, ProposalState, ProposalStatus, String, SubscriptionBound,
         SubscriptionClient, TreasuryClient, TreasuryWithdrawal, VoteCast, VoteRecord,
@@ -296,7 +296,12 @@ mod contract {
         /// cancelled, [`Error::AlreadyVoted`] if `voter` already voted on it,
         /// [`Error::NoVotingPower`] if `voter` holds no governance tokens, or
         /// [`Error::ArithmeticOverflow`] if a tally overflows.
-        pub fn vote(env: Env, voter: Address, proposal_id: u64, support: bool) -> Result<(), Error> {
+        pub fn vote(
+            env: Env,
+            voter: Address,
+            proposal_id: u64,
+            support: bool,
+        ) -> Result<(), Error> {
             voter.require_auth();
 
             let mut proposal = Self::read_proposal(&env, proposal_id)?;
@@ -330,7 +335,7 @@ mod contract {
                     .ok_or(Error::ArithmeticOverflow)?;
             }
 
-            token.transfer(&voter, &env.current_contract_address(), &weight);
+            token.transfer(&voter, env.current_contract_address(), &weight);
 
             env.storage().persistent().set(
                 &vote_key,
@@ -537,11 +542,8 @@ mod contract {
         /// admin.
         pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), Error> {
             new_admin.require_auth();
-            let pending: Address = load_instance_or_err(
-                &env,
-                &DataKey::PendingAdmin,
-                Error::PendingAdminNotFound,
-            )?;
+            let pending: Address =
+                load_instance_or_err(&env, &DataKey::PendingAdmin, Error::PendingAdminNotFound)?;
             if pending != new_admin {
                 return Err(Error::NotPendingAdmin);
             }
@@ -692,7 +694,11 @@ mod contract {
         }
 
         fn read_proposal(env: &Env, proposal_id: u64) -> Result<Proposal, Error> {
-            load_or_err(env, &DataKey::Proposal(proposal_id), Error::ProposalNotFound)
+            load_or_err(
+                env,
+                &DataKey::Proposal(proposal_id),
+                Error::ProposalNotFound,
+            )
         }
 
         fn write_proposal(env: &Env, proposal: &Proposal) {

@@ -486,7 +486,18 @@ mod fee_fuzz_tests {
         let mut rng = SplitMix64(0x0441_F00D_0000_0001);
         let mut checked = 0usize;
         for amount in amounts(&mut rng).collect::<std::vec::Vec<_>>() {
-            for bps in [0, 1, 2, 100, 500, 1_000, 2_000, 9_999, 10_000, rng.next_bps(10_000)] {
+            for bps in [
+                0,
+                1,
+                2,
+                100,
+                500,
+                1_000,
+                2_000,
+                9_999,
+                10_000,
+                rng.next_bps(10_000),
+            ] {
                 let got = bps_of(amount, bps);
                 assert!(got.is_some(), "bps_of({amount}, {bps}) must not fail");
                 assert_eq!(got, oracle_bps_of(amount, bps), "bps_of({amount}, {bps})");
