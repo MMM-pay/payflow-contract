@@ -2340,7 +2340,14 @@ fn constructor_rejects_same_vault_and_plan_registry() {
     let fee_to = Address::generate(&env);
     env.register(
         Subscription,
-        (admin.clone(), shared.clone(), shared, FEE_BPS, fee_to, admin),
+        (
+            admin.clone(),
+            shared.clone(),
+            shared,
+            FEE_BPS,
+            fee_to,
+            admin,
+        ),
     );
 }
 
@@ -12619,7 +12626,6 @@ fn refunds_after_a_partial_charge_stop_at_what_the_merchant_received() {
     );
     w.sub.refund(&w.merchant, &id, &3_960);
 }
-
 
 // ---------------------------------------------------------------------------
 // Protocol fee treasury (#439) and governance-only fee changes (#438)

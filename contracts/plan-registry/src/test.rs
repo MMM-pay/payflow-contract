@@ -6380,7 +6380,6 @@ fn delete_plan_requires_merchant_auth() {
     assert_eq!(client.get_plan(&id).id, id);
 }
 
-
 // ---------------------------------------------------------------------------
 // Automatic downgrade policy (#436)
 // ---------------------------------------------------------------------------
@@ -6441,8 +6440,7 @@ fn set_downgrade_policy_stores_the_fallback_and_threshold() {
     let ScVal::Symbol(ScSymbol(name)) = &body.topics[0] else {
         panic!("topic 0 is not a symbol");
     };
-    let expected: soroban_sdk::xdr::StringM<32> =
-        "plan_downgrade_policy_set".try_into().unwrap();
+    let expected: soroban_sdk::xdr::StringM<32> = "plan_downgrade_policy_set".try_into().unwrap();
     assert_eq!(name, &expected);
 
     let plan = client.get_plan(&premium);
