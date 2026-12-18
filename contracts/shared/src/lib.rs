@@ -272,19 +272,9 @@ mod plan {
         /// default, skips such a charge entirely. The shortfall is not carried
         /// over, and the next cycle is billed at the full price again.
         pub allow_partial_charge: bool,
-        /// Plan a mandate is moved to after `downgrade_after_failures`
-        /// consecutive failed charges (#436). `None` disables automatic
-        /// downgrades. Set by the merchant with `set_downgrade_policy`; the
-        /// registry only accepts a plan of the same merchant that accepts
-        /// every token this plan does and never costs more, per charge or per
-        /// second, so a downgrade can only ever lower what a subscriber pays.
+        /// Plan mandates downgrade to after repeated failed charges (#436).
         pub fallback_plan_id: Option<u64>,
-        /// Number of consecutive failed charges (as recorded by the
-        /// subscription contract's `flag_failed_charge`) after which a mandate
-        /// is downgraded to `fallback_plan_id` (#436). 0 disables automatic
-        /// downgrades. At most `MAX_DOWNGRADE_AFTER_FAILURES` (255): the value
-        /// is conceptually a `u8`, stored as `u32` because Soroban has no `u8`
-        /// contract type.
+        /// Consecutive failed charges before a downgrade; 0 = off (#436).
         pub downgrade_after_failures: u32,
     }
 

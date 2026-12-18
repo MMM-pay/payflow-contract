@@ -2249,25 +2249,7 @@ mod contract {
             Ok(())
         }
 
-        /// Change the protocol fee for mandates opened from now on.
-        ///
-        /// Safe to call at any time: every open mandate carries the fee it was
-        /// created with, so this cannot reprice an existing subscriber. The
-        /// `MAX_FEE_BPS` ceiling still applies.
-        ///
-        /// # Auth
-        /// Requires authorization from the governance address (#438), not
-        /// the admin. In production that address is the `payflow-governance`
-        /// contract, so the fee changes only through a passed, timelocked
-        /// token-holder vote enacted with `enact_proposal`.
-        ///
-        /// # Events
-        /// Emits [`FeeChanged`], with the governance address in its `admin`
-        /// field.
-        ///
-        /// # Errors
-        /// Returns [`Error::NotInitialized`] if no governance address is set,
-        /// or [`Error::FeeTooHigh`] if `new_fee_bps > MAX_FEE_BPS`.
+        /// Governance-only: set the protocol fee for new mandates (#438).
         pub fn set_fee_bps(env: Env, new_fee_bps: u32) -> Result<(), Error> {
             let governance: Address = Self::cfg_address(&env, DataKey::Governance)?;
             governance.require_auth();
@@ -2294,20 +2276,7 @@ mod contract {
             Ok(())
         }
 
-        /// Change where the protocol fee of every future charge is paid
-        /// (#439). Charges already settled are unaffected.
-        ///
-        /// # Auth
-        /// Requires authorization from the governance address: the treasury
-        /// can only be changed by a governance vote.
-        ///
-        /// # Events
-        /// Emits [`TreasuryChanged`].
-        ///
-        /// # Errors
-        /// Returns [`Error::NotInitialized`] if no governance address is set,
-        /// or [`Error::InvalidAddress`] if `new_treasury` is this contract or
-        /// the vault (fees sent to either would be stranded).
+        /// Governance-only: set the protocol fee treasury (#439).
         pub fn set_treasury(env: Env, new_treasury: Address) -> Result<(), Error> {
             let governance: Address = Self::cfg_address(&env, DataKey::Governance)?;
             governance.require_auth();
@@ -2334,22 +2303,7 @@ mod contract {
             Ok(())
         }
 
-        /// Bind the governance address on a deployment upgraded in place from
-        /// before #438, which has none and so could not change its fee at
-        /// all. One-shot: once a governance address exists (always, for a
-        /// deployment created by the current constructor) the admin can never
-        /// set or replace it.
-        ///
-        /// # Auth
-        /// Requires authorization from the contract admin.
-        ///
-        /// # Events
-        /// Emits [`GovernanceSet`].
-        ///
-        /// # Errors
-        /// Returns [`Error::AlreadyInitialized`] if a governance address is
-        /// already set, or [`Error::InvalidAddress`] if `governance` is this
-        /// contract.
+        /// Admin-only, once: bind governance on an upgraded deployment (#438).
         pub fn set_governance(env: Env, governance: Address) -> Result<(), Error> {
             let admin: Address = Self::cfg_address(&env, DataKey::Admin)?;
             admin.require_auth();
@@ -2371,19 +2325,12 @@ mod contract {
             Ok(())
         }
 
-        /// Address that receives the protocol fee (#439).
-        ///
-        /// # Errors
-        /// Returns [`Error::NotInitialized`] if neither a treasury nor a
-        /// legacy fee recipient is configured.
+        /// Protocol fee treasury (#439).
         pub fn treasury(env: Env) -> Result<Address, Error> {
             Self::treasury_address(&env)
         }
 
-        /// Address allowed to change the protocol fee and treasury (#438).
-        ///
-        /// # Errors
-        /// Returns [`Error::NotInitialized`] if no governance address is set.
+        /// Governance address (#438).
         pub fn governance(env: Env) -> Result<Address, Error> {
             Self::cfg_address(&env, DataKey::Governance)
         }

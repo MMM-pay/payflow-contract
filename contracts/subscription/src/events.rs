@@ -346,14 +346,12 @@ pub struct ExtraCharged {
     pub referrer: Option<Address>,
 }
 
-/// Emitted when governance changes the protocol fee (#438). Applies to
-/// mandates opened after this point only; existing mandates keep the fee they
-/// were opened with.
+/// Emitted when the admin changes the protocol fee. Applies to mandates opened
+/// after this point only; existing mandates keep the fee they were opened with.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FeeChanged {
-    /// Governance address that authorized the change (the field keeps its
-    /// historical name so the event layout is unchanged).
+    /// Admin account that changed the fee.
     #[topic]
     pub admin: Address,
     /// Previous protocol fee in basis points.
@@ -362,10 +360,7 @@ pub struct FeeChanged {
     pub new_fee_bps: u32,
 }
 
-/// Emitted when a mandate is moved to its plan's fallback plan after
-/// `downgrade_after_failures` consecutive failed charges (#436). The mandate
-/// keeps its due date and is billed at the fallback plan's lower price from
-/// the next charge on, including the charge that is currently overdue.
+/// Mandate moved to its plan's fallback after failed charges (#436).
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MandateDowngraded {
@@ -392,7 +387,7 @@ pub struct MandateDowngraded {
     pub failed_charges: u32,
 }
 
-/// Emitted when governance changes where the protocol fee is paid (#439).
+/// Protocol fee treasury changed (#439).
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TreasuryChanged {
@@ -405,9 +400,7 @@ pub struct TreasuryChanged {
     pub new_treasury: Address,
 }
 
-/// Emitted when the admin binds a governance address on a deployment
-/// upgraded from before #438. Never emitted by a deployment created with the
-/// current constructor, which sets governance at deployment.
+/// Governance bound on an upgraded deployment (#438).
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GovernanceSet {

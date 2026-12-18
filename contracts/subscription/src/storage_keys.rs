@@ -93,17 +93,10 @@ pub enum DataKey {
     /// The n-th mandate upgraded onto a plan (0-based). May list a mandate
     /// that has since moved on, or list one twice.
     PlanMoved(u64, u32),
-    /// Treasury contract that receives the protocol fee (#439). Set by the
-    /// constructor and afterwards only by `set_treasury`, which requires the
-    /// governance address. A deployment upgraded from before #439 has no
-    /// entry and keeps paying the legacy `FeeTo` address until governance
-    /// points it at a treasury. Appended last to keep variant indices.
+    /// Protocol fee treasury (#439).
     Treasury,
-    /// Governance address allowed to change the protocol fee and the
-    /// treasury (#438): the `payflow-governance` contract in production.
+    /// Governance address (#438).
     Governance,
-    /// The mandate's current run of consecutive failed charges (#436), as a
-    /// `FailureStreak`. Cleared by the next successful charge and by an
-    /// automatic downgrade.
+    /// A mandate's consecutive failed charges, as `FailureStreak` (#436).
     FailedChargeStreak(u64),
 }
