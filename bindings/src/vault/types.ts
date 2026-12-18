@@ -85,6 +85,10 @@ export const Error = {
   /**
    * A transfer destination is the zero/unset address: the all-zero contract
    * or account strkey. Sending funds there would burn them (#236).
+   *
+   * Every entry point that takes an `Address` and returns a `Result`
+   * refuses the zero addresses with this (#442), except
+   * `set_token_allowed`, which keeps its `InvalidAddress`.
    */
   3017 : { message: "ZeroAddress" },
   /**

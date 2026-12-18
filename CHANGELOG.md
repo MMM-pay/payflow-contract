@@ -7,7 +7,41 @@ change the contract interface.
 
 ## Unreleased
 
+### Security
+
+- **#442: every entry point that takes an `Address` and returns a `Result`
+  refuses the zero account (`GAAAA…WHF`) and zero contract (`CAAAA…BSC4`)
+  addresses**, before any other check: `InvalidAddress` in the plan registry
+  and subscription contracts, `ZeroAddress` in the vault (`set_token_allowed`
+  keeps `InvalidAddress`). Optional addresses (`referrer`, plan `payout`,
+  vault `operator`) and address lists are checked too. A plan whose payout is
+  zero is now refused at creation instead of failing at its first charge. The
+  shared check is `payflow_common::validate_address`.
+  `plan-registry:__constructor` now returns `Result` so it can refuse a zero
+  admin. Bare-value views (`balance`, `token_plans`, …) are unchanged: they
+  write nothing and a zero address reads as empty.
+- **#443: the vault never pays a user more than their own balance**, whatever
+  the reserve bookkeeping says. A reserve stored before the `ReservedMandates`
+  list existed (#295 → #396) survived a cooldown full exit; releasing it drove
+  `reserved_total` negative and let the user withdraw, or be debited, other
+  users' deposits. A mandate's reserve now never counts for more than the
+  recorded total, the total is never stored negative, and debits and
+  withdrawals refuse to leave a negative balance. Threat model:
+  `docs/VAULT_SECURITY.md`.
+
 ### Changed
+
+- **#444: `due_mandates` skips cancelled mandates without reading them.** A
+  mandate's merchant-index position is recorded at sign-up
+  (`DataKey::MandateMerchantSlot`), and cancelling it rewrites that slot as a
+  `ClosedMerchantSlot`. `merchant_mandates` still lists it. Mandates opened
+  before this change, and those cancelled by `cancel_page`, are read as
+  before. **Forward-only:** once a slot is closed, older wasm cannot decode it,
+  so do not roll the subscription contract back past this version.
+- **#445: a pending mandate ownership transfer is one storage entry**
+  (`PendingMandateTransfer` under `DataKey::PendingMandateOwner`) instead of
+  two; proposals stored in the two-entry form are still accepted. Storage
+  audit of `Mandate` and `Plan`: `docs/storage-layout.md`.
 
 - **#430: `vault:__constructor` takes `cooldown_ledgers`** as a third argument
   (`COOLDOWN_LEDGERS` in `scripts/deploy.sh`, default 17280). Within that many

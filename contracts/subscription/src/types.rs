@@ -347,3 +347,21 @@ pub struct UpgradeRecord {
 
 // Keep the historical types::DataKey path available to existing consumers.
 pub use crate::storage_keys::DataKey;
+
+/// A pending mandate ownership transfer (#445): the proposed subscriber and
+/// the current subscriber's index position, which `accept_mandate_owner`
+/// needs to move the mandate between subscriber indexes.
+///
+/// Both halves are always written, read and removed together, so they are
+/// stored as one entry under `DataKey::PendingMandateOwner` instead of two
+/// (`PendingMandateOwner` holding the address and `PendingSubscriberPosition`
+/// the position). A proposal stored before #445 keeps the two-entry form and
+/// is still read; see `docs/storage-layout.md`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingMandateTransfer {
+    /// The proposed new subscriber.
+    pub new_subscriber: Address,
+    /// The mandate's position in the current subscriber's index.
+    pub subscriber_position: u32,
+}

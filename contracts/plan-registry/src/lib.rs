@@ -75,6 +75,8 @@ mod test;
 mod test_errors;
 #[cfg(test)]
 mod test_events;
+#[cfg(test)]
+mod test_zero_address;
 
 pub use error::Error;
 pub use events::{
@@ -186,12 +188,14 @@ mod contract {
         /// Runs once, in the same transaction that deploys the contract. With a
         /// separate `initialize` call, anyone watching the ledger could call it
         /// between the deploy and the owner's own call and make themselves admin.
-        pub fn __constructor(env: Env, admin: Address) {
+        pub fn __constructor(env: Env, admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::InvalidAddress)?;
             env.storage().instance().set(&DataKey::Admin, &admin);
             env.storage().instance().set(&DataKey::NextPlanId, &1u64);
             env.storage()
                 .instance()
                 .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            Ok(())
         }
 
         /// Configure the subscription contract whose address cannot be used as
@@ -207,6 +211,7 @@ mod contract {
         /// # Errors
         /// Returns [`Error::NotInitialized`] if the registry has no admin.
         pub fn set_subscription_contract(env: Env, subscription: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscription, Error::InvalidAddress)?;
             let admin: Address = env
                 .storage()
                 .instance()
@@ -285,6 +290,12 @@ mod contract {
             max_subscribers: u32,
             retry_window_ledgers: Option<u32>,
         ) -> Result<u64, Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
+            payflow_common::validate_optional_address(
+                &env,
+                payout.as_ref(),
+                Error::InvalidAddress,
+            )?;
             merchant.require_auth();
 
             let params = PlanParams {
@@ -345,6 +356,7 @@ mod contract {
             merchant: Address,
             plans: Vec<PlanParams>,
         ) -> Result<Vec<u64>, Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             if plans.is_empty() {
@@ -405,6 +417,7 @@ mod contract {
             plan_id: u64,
             name: String,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             if name.len() > MAX_NAME_LEN {
@@ -461,6 +474,7 @@ mod contract {
             plan_id: u64,
             categories: Vec<String>,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
             Self::validate_categories(&categories)?;
 
@@ -511,6 +525,7 @@ mod contract {
             plan_id: u64,
             allow_partial_charge: bool,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
@@ -561,6 +576,7 @@ mod contract {
         /// configured, or [`Error::SubscriptionCallFailed`] if that contract
         /// rejected the cancellation. Every error leaves the plan untouched.
         pub fn delete_plan(env: Env, merchant: Address, plan_id: u64) -> Result<u32, Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             let plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
@@ -614,6 +630,7 @@ mod contract {
             plan_id: u64,
             active: bool,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
@@ -666,6 +683,7 @@ mod contract {
             plan_id: u64,
             paused: bool,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             let plan = Self::get_plan(env.clone(), plan_id)?;
@@ -701,6 +719,7 @@ mod contract {
             plan_id: u64,
             paused: bool,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             Self::set_plan_charges_paused(env, merchant, plan_id, paused)
         }
 
@@ -728,6 +747,7 @@ mod contract {
             plan_id: u64,
             grace_period_secs: u64,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             let plan = Self::get_plan(env.clone(), plan_id)?;
@@ -840,6 +860,7 @@ mod contract {
             plan_id: u64,
             pre_charge_notice_ledgers: u32,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
             if pre_charge_notice_ledgers > MAX_PRE_CHARGE_NOTICE_LEDGERS {
                 return Err(Error::PreChargeNoticeTooLong);
@@ -908,6 +929,7 @@ mod contract {
             plan_id: u64,
             minimum_periods: u32,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
             let plan = Self::get_plan(env.clone(), plan_id)?;
             if plan.merchant != merchant {
@@ -975,6 +997,7 @@ mod contract {
             plan_id: u64,
             successor_id: u64,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             let plan_key = DataKey::Plan(plan_id);
@@ -1033,6 +1056,7 @@ mod contract {
             name: String,
             url: String,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             if name.len() > MAX_NAME_LEN {
@@ -1068,6 +1092,7 @@ mod contract {
 
         /// `merchant`'s self-declared profile, if one has been set.
         pub fn profile(env: Env, merchant: Address) -> Result<Profile, Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             load_or_err(&env, &DataKey::Profile(merchant), Error::ProfileNotFound)
         }
 
@@ -1092,6 +1117,7 @@ mod contract {
             start: u32,
             limit: u32,
         ) -> Result<u32, Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             let len = Self::merchant_plan_count(env.clone(), merchant.clone());
@@ -1293,6 +1319,7 @@ mod contract {
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured.
         pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &new_admin, Error::InvalidAddress)?;
             let current: Address = Self::admin(env.clone())?;
             current.require_auth();
 
@@ -1319,6 +1346,7 @@ mod contract {
         /// or [`Error::NotPendingAdmin`] if `new_admin` is not the proposed
         /// successor.
         pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &new_admin, Error::InvalidAddress)?;
             new_admin.require_auth();
 
             let pending: Address = env
@@ -1413,6 +1441,11 @@ mod contract {
             plan_id: u64,
             new_owner: Address,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&merchant, &new_owner],
+                Error::InvalidAddress,
+            )?;
             merchant.require_auth();
 
             let plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
@@ -1442,6 +1475,7 @@ mod contract {
         /// or redirects an existing subscriber, it only changes who manages the
         /// plan and which merchant newly opened mandates are attributed to.
         pub fn accept_plan_owner(env: Env, new_owner: Address, plan_id: u64) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &new_owner, Error::InvalidAddress)?;
             new_owner.require_auth();
 
             let proposal_key = DataKey::PlanOwnerProposal(plan_id);
@@ -1580,6 +1614,12 @@ mod contract {
             params: &PlanParams,
             subscription: &Address,
         ) -> Result<(), Error> {
+            // A zero payout would burn every charge's merchant share (#442).
+            payflow_common::validate_optional_address(
+                env,
+                params.payout.as_ref(),
+                Error::InvalidAddress,
+            )?;
             for token in params.accepted_tokens.iter() {
                 if token == env.current_contract_address() || &token == subscription {
                     return Err(Error::InvalidToken);

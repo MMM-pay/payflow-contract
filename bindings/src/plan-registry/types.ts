@@ -117,6 +117,10 @@ export const Error = {
   1026 : { message: "NotPendingAdmin" },
   /**
    * A configured token address is zero/burn or otherwise invalid (#235).
+   *
+   * Every entry point that takes an `Address` and returns a `Result`
+   * refuses the zero account and contract addresses with this, as does a
+   * plan payout (#442).
    */
   1027 : { message: "InvalidAddress" },
   /**
