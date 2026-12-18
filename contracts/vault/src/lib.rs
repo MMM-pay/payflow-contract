@@ -34,8 +34,8 @@
 //! | `withdrawal_cosigner` | 0 | 0 | 1 (WithdrawalCosigner) | 0 | |
 //! | `set_large_withdrawal_threshold` | 1 (Admin) | 1 (LargeWithdrawalThreshold) | 0 | 0 | Admin only (#433) |
 //! | `large_withdrawal_threshold` | 1 (LargeWithdrawalThreshold) | 0 | 0 | 0 | |
-//! | `debit` | 1 (Subscription) | 0 | 2 (Balance, SpendLimit/Window) | 2 (Balance, SpendWindow) | Subscription only, extends persistent TTLs |
-//! | `debit_split` | 1 (Subscription) | 0 | 2 (Balance, SpendLimit/Window) | 2 (Balance, SpendWindow) | Subscription only, extends persistent TTLs |
+//! | `debit` | 1 (Subscription) | 0 | 2 (Balance, SpendLimit/Window) | 2 (Balance, SpendWindow) | Subscription only, extends persistent TTLs; `Balance` is read once per debit (#446) |
+//! | `debit_split` | 1 (Subscription) | 0 | 2 (Balance, SpendLimit/Window) | 2 (Balance, SpendWindow) | Subscription only, extends persistent TTLs; `Balance` is read once per debit (#446) |
 //! | `balance` | 0 | 0 | 1 (Balance) | 0 | |
 //! | `balances` | 0 | 0 | 1–20 (Balance) | 0 | At most 20 tokens; fails with TooManyTokens over cap |
 //! | `top_up_target` | 0 | 0 | 3 (Balance, ReservedTotal, Reserved) | 0 | |
@@ -1959,23 +1959,34 @@ mod contract {
             mandate_id: Option<u64>,
             total: i128,
         ) -> Result<i128, Error> {
-            if Self::spendable(env, user, token, mandate_id) < total {
+            // One read each of Balance, ReservedTotal and this mandate's
+            // Reserved, reused for the affordability check and the writes
+            // below (#446). The values cannot change in between: nothing
+            // between here and the writes calls back into the vault, and a
+            // re-entrant debit is impossible because `debit*` is restricted
+            // to the subscription contract. Reading them once also halves
+            // the TTL bumps these hot keys take on every charge.
+            let balance = Self::read_balance(env, user, token);
+            let reserved_total = Self::read_reserved_total(env, user, token);
+            let own = mandate_id.map_or(0, |id| Self::read_reserved(env, user, token, id));
+
+            // What this debit can reach: the unreserved balance plus the
+            // mandate's own reserve, exactly as `spendable` computes it.
+            if balance - reserved_total + own < total {
                 return Err(Error::InsufficientBalance);
             }
 
             Self::apply_spend_limit(env, user, token, total)?;
 
             if let Some(id) = mandate_id {
-                let own = Self::read_reserved(env, user, token, id);
                 let from_reserve = own.min(total);
                 if from_reserve > 0 {
                     Self::write_reserved(env, user, token, id, own - from_reserve);
-                    let reserved_total = Self::read_reserved_total(env, user, token);
                     Self::write_reserved_total(env, user, token, reserved_total - from_reserve);
                 }
             }
 
-            let new_balance = Self::read_balance(env, user, token) - total;
+            let new_balance = balance - total;
             Self::write_balance(env, user, token, new_balance);
             Ok(new_balance)
         }

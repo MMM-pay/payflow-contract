@@ -184,6 +184,10 @@ pub enum Error {
     /// `cancel_deleted_plan_page` was called for a plan its merchant has not
     /// deleted (#428).
     PlanNotDeleted = 2065,
+    /// `charge_many` was given more mandates than [`MAX_CHARGE_BATCH`] (#448).
+    ///
+    /// [`MAX_CHARGE_BATCH`]: crate::MAX_CHARGE_BATCH
+    ChargeBatchTooLarge = 2066,
 }
 
 impl From<Error> for ErrorCode {
