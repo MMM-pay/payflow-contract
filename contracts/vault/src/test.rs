@@ -75,7 +75,7 @@ fn version_matches_package_version() {
     let h = setup();
     assert_eq!(
         h.vault.version(),
-        String::from_str(&h.env, env!("CARGO_PKG_VERSION"))
+        String::from_str(&h.env, concat!("payflow-vault@", env!("CARGO_PKG_VERSION")))
     );
 }
 

@@ -43,7 +43,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 1029 | `InvalidAcceptedTokens` | A plan has no accepted tokens or lists the same token more than once. |
 | 1033 | `SubscriptionCallFailed` | `delete_plan` could not cancel the plan's mandates through the subscription contract; nothing is deleted. |
 
-## Subscription (2001–2065)
+## Subscription (2001–2071)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -108,6 +108,12 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 2059 | `InsufficientBalance` | The unreserved vault balance cannot cover one period's charge for a new mandate. |
 | 2060 | `TokenNotAccepted` | The selected token is not on the plan's accepted-token list. |
 | 2065 | `PlanNotDeleted` | `cancel_deleted_plan_page` was called for a plan that was not deleted. |
+| 2066 | `NotAdmin` | The `admin` argument is not the contract admin. |
+| 2067 | `NotOperator` | The `operator` argument is not the configured operator, or none is configured. |
+| 2068 | `InvalidBatchSize` | A charge batch is empty or above the batch limit, or the requested limit is 0 or above `MAX_CHARGE_BATCH`. |
+| 2069 | `FeeDelayTooShort` | A fee change was scheduled sooner than the minimum delay allows. |
+| 2070 | `NoPendingFee` | `activate_fee` was called with no fee change pending. |
+| 2071 | `FeeNotEffective` | The pending fee change has not reached its `effective_at` ledger. |
 
 ## Vault (3001–3031)
 

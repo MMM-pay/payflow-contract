@@ -104,4 +104,16 @@ pub enum DataKey {
     /// so every slot keeps the bare `u64` id older code reads. Missing means
     /// no position in that word is marked.
     MerchantClosedSlots(Address, u32),
+    /// Address holding the operator role (#424). Missing means none.
+    Operator,
+    /// Most mandates one `charge_batch` may take, set by the operator (#424).
+    /// Missing means `DEFAULT_CHARGE_BATCH`.
+    ChargeBatchLimit,
+    /// Emergency stop for new mandates only (#425). Missing means `false`.
+    MandateCreationPaused,
+    /// Scheduled fee change that has not been activated yet (#426).
+    PendingFee,
+    /// Fewest ledgers between scheduling a fee change and it taking effect,
+    /// set at deploy time (#426). Missing means `DEFAULT_MIN_FEE_DELAY`.
+    MinFeeDelay,
 }

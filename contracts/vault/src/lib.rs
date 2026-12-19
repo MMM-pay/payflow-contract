@@ -162,9 +162,14 @@ mod contract {
 
     #[contractimpl]
     impl Vault {
-        /// The version of this contract's crate.
+        /// This contract's name and version, as `name@semver`, for example
+        /// `payflow-vault@1.0.0`. Both parts come from Cargo at compile
+        /// time (#423). [`ContractHealth::version`] stays the bare semver.
         pub fn version(env: Env) -> String {
-            String::from_str(&env, env!("CARGO_PKG_VERSION"))
+            String::from_str(
+                &env,
+                concat!(env!("CARGO_PKG_NAME"), "@", env!("CARGO_PKG_VERSION")),
+            )
         }
 
         /// Read-only deployment identity and wiring information.
@@ -235,6 +240,9 @@ mod contract {
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured, or
         /// [`Error::InvalidAddress`] if `subscription` is this vault contract.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn set_subscription(env: Env, subscription: Address) -> Result<(), Error> {
             payflow_common::validate_address(&env, &subscription, Error::ZeroAddress)?;
             Self::require_admin(&env)?;
@@ -263,6 +271,9 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn set_allowlist_enabled(env: Env, enabled: bool) -> Result<(), Error> {
             Self::require_admin(&env)?;
 
@@ -287,6 +298,9 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn set_token_allowed(env: Env, token: Address, allowed: bool) -> Result<(), Error> {
             // `InvalidAddress`, not `ZeroAddress`: the code this entry point has
             // always returned for a zero token (#282), now for removals too.
@@ -328,6 +342,9 @@ mod contract {
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured, or
         /// [`Error::InvalidAmount`] if `amount < 0`.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn set_deposit_cap(
             env: Env,
             user: Address,
@@ -578,6 +595,9 @@ mod contract {
         /// Returns [`Error::NotInitialized`] if no admin is configured,
         /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
         /// [`Error::InvalidAmount`] if `min < 0`.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn set_min_balance(env: Env, admin: Address, min: i128) -> Result<(), Error> {
             payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
             let configured: Address =
@@ -928,6 +948,9 @@ mod contract {
         /// Returns [`Error::NotInitialized`] if no admin is configured,
         /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
         /// [`Error::InvalidAmount`] if `threshold < 0`.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn set_large_withdrawal_threshold(
             env: Env,
             admin: Address,
@@ -1460,6 +1483,9 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
             payflow_common::validate_address(&env, &new_admin, Error::ZeroAddress)?;
             let current: Address = Self::admin(env.clone())?;
@@ -1519,6 +1545,9 @@ mod contract {
         ///
         /// Records the upgrade in the contract's upgrade history, which can be
         /// queried via `upgrade_history` for transparency.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn upgrade_wasm(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
             let admin: Address =
                 load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
@@ -1649,6 +1678,9 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn emergency_withdraw(
             env: Env,
             subscriber: Address,

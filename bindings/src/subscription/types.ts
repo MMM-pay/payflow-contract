@@ -313,7 +313,33 @@ export const Error = {
    * `cancel_deleted_plan_page` was called for a plan its merchant has not
    * deleted (#428).
    */
-  2065 : { message: "PlanNotDeleted" }
+  2065 : { message: "PlanNotDeleted" },
+  /**
+   * The `admin` argument is not the contract admin (#424).
+   */
+  2066 : { message: "NotAdmin" },
+  /**
+   * The `operator` argument is not the configured operator, or none is
+   * configured (#424).
+   */
+  2067 : { message: "NotOperator" },
+  /**
+   * A batch is empty or above the batch limit, or the requested batch limit
+   * is 0 or above `MAX_CHARGE_BATCH` (#424).
+   */
+  2068 : { message: "InvalidBatchSize" },
+  /**
+   * A fee change was scheduled sooner than the minimum delay allows (#426).
+   */
+  2069 : { message: "FeeDelayTooShort" },
+  /**
+   * `activate_fee` was called with no fee change pending (#426).
+   */
+  2070 : { message: "NoPendingFee" },
+  /**
+   * The pending fee change has not reached its `effective_at` ledger (#426).
+   */
+  2071 : { message: "FeeNotEffective" }
 }
 
 /**
@@ -477,6 +503,20 @@ export interface Mandate {
    * Total debited by settled charges so far, the figure `max_total` caps.
    */
   total_spent: bigint;
+}
+
+/**
+ * A fee change waiting for its effective ledger (#426).
+ */
+export interface PendingFee {
+  /**
+   * First ledger sequence at which it applies.
+   */
+  effective_at: bigint;
+  /**
+   * Protocol fee in basis points that will apply.
+   */
+  fee_bps: number;
 }
 
 /**
@@ -813,6 +853,24 @@ export interface ChargeSimulation {
 }
 
 /**
+ * Outcome of one mandate in a `charge_batch` call (#424).
+ */
+export interface BatchChargeResult {
+  /**
+   * Whether the mandate was charged.
+   */
+  charged: boolean;
+  /**
+   * The `Error` code that stopped the charge, or 0 if it succeeded.
+   */
+  error_code: number;
+  /**
+   * Mandate this outcome is for.
+   */
+  mandate_id: bigint;
+}
+
+/**
  * Emitted when a mandate charge is successfully executed.
  */
 export interface ChargedEvent {
@@ -990,24 +1048,28 @@ export interface CancelledEvent {
 }
 
 /**
- * Emitted when the admin changes the protocol fee. Applies to mandates opened
- * after this point only; existing mandates keep the fee they were opened with.
+ * Emitted when the admin schedules a protocol fee change (#426). A later
+ * `FeePending` replaces an earlier one that has not taken effect.
  */
-export interface FeeChangedEvent {
-  name: "FeeChanged";
+export interface FeePendingEvent {
+  name: "FeePending";
   data: {
     /**
-     * Admin account that changed the fee.
+     * Admin account that scheduled the change.
      */
     admin: string;
     /**
-     * Previous protocol fee in basis points.
+     * Protocol fee in basis points in force until `effective_at`.
      */
     old_fee_bps?: number;
     /**
-     * New protocol fee in basis points.
+     * Protocol fee in basis points from `effective_at` on.
      */
     new_fee_bps?: number;
+    /**
+     * First ledger sequence at which the new fee applies.
+     */
+    effective_at?: bigint;
   };
 }
 
@@ -1183,6 +1245,29 @@ export interface ExtraChargedEvent {
      * Account paid the referral share, if any.
      */
     referrer?: string | null;
+  };
+}
+
+/**
+ * Emitted when a scheduled protocol fee is written as the current fee (#426),
+ * by the first new mandate, `activate_fee` or `set_fee_bps` call at or after
+ * `effective_at`. Existing mandates keep the fee they were opened with.
+ */
+export interface FeeActivatedEvent {
+  name: "FeeActivated";
+  data: {
+    /**
+     * Previous protocol fee in basis points.
+     */
+    old_fee_bps?: number;
+    /**
+     * New protocol fee in basis points.
+     */
+    new_fee_bps?: number;
+    /**
+     * Ledger sequence from which the new fee applies.
+     */
+    effective_at?: bigint;
   };
 }
 
@@ -1477,6 +1562,37 @@ export interface PastDueExpiredEvent {
 }
 
 /**
+ * Emitted when the admin stops new mandates from being created (#425).
+ * Existing mandates are unaffected.
+ */
+export interface ProtocolPausedEvent {
+  name: "ProtocolPaused";
+  data: {
+    /**
+     * Admin account that paused mandate creation.
+     */
+    admin: string;
+  };
+}
+
+/**
+ * Emitted when the admin sets, replaces or removes the operator (#424).
+ */
+export interface OperatorChangedEvent {
+  name: "OperatorChanged";
+  data: {
+    /**
+     * Admin account that made the change.
+     */
+    admin: string;
+    /**
+     * New operator, or `None` when the role was removed.
+     */
+    operator?: string | null;
+  };
+}
+
+/**
  * Emitted when the admin replaces this contract's wasm. Persistent state is
  * untouched by an upgrade; the new code reads the keys the old code wrote.
  * Named `ContractUpgraded` because `Upgraded` is already taken by the
@@ -1563,6 +1679,19 @@ export interface MandateCompletedEvent {
 }
 
 /**
+ * Emitted when the admin allows new mandates again (#425).
+ */
+export interface ProtocolUnpausedEvent {
+  name: "ProtocolUnpaused";
+  data: {
+    /**
+     * Admin account that resumed mandate creation.
+     */
+    admin: string;
+  };
+}
+
+/**
  * Emitted when a subscriber changes the charge cap of their own open
  * mandate. The mandate keeps its id and history; only the limit moves.
  */
@@ -1643,6 +1772,23 @@ export interface ExtraChargeCapChangedEvent {
 }
 
 /**
+ * Emitted when the operator changes the `charge_batch` limit (#424).
+ */
+export interface ChargeBatchLimitChangedEvent {
+  name: "ChargeBatchLimitChanged";
+  data: {
+    /**
+     * Operator that changed the limit.
+     */
+    operator: string;
+    /**
+     * Most mandates one `charge_batch` may now take.
+     */
+    limit?: number;
+  };
+}
+
+/**
  * Emitted when a plan's committed revenue per period changes. This allows
  * dashboards to track MRR/ARR on-chain without scanning all mandates.
  */
@@ -1697,5 +1843,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeeChangedEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCancelledEvent | MandateCompletedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | CommittedRevenueChangedEvent;
+    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
     

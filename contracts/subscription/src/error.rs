@@ -188,6 +188,20 @@ pub enum Error {
     /// `cancel_deleted_plan_page` was called for a plan its merchant has not
     /// deleted (#428).
     PlanNotDeleted = 2065,
+    /// The `admin` argument is not the contract admin (#424).
+    NotAdmin = 2066,
+    /// The `operator` argument is not the configured operator, or none is
+    /// configured (#424).
+    NotOperator = 2067,
+    /// A batch is empty or above the batch limit, or the requested batch limit
+    /// is 0 or above `MAX_CHARGE_BATCH` (#424).
+    InvalidBatchSize = 2068,
+    /// A fee change was scheduled sooner than the minimum delay allows (#426).
+    FeeDelayTooShort = 2069,
+    /// `activate_fee` was called with no fee change pending (#426).
+    NoPendingFee = 2070,
+    /// The pending fee change has not reached its `effective_at` ledger (#426).
+    FeeNotEffective = 2071,
 }
 
 impl From<Error> for ErrorCode {
