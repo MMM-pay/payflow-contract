@@ -76,6 +76,8 @@ mod test;
 mod test_errors;
 #[cfg(test)]
 mod test_events;
+#[cfg(test)]
+mod test_zero_address;
 
 pub use error::Error;
 pub use events::{
@@ -95,12 +97,6 @@ const INSTANCE_BUMP: u32 = 30 * DAY_IN_LEDGERS;
 const INSTANCE_THRESHOLD: u32 = INSTANCE_BUMP - DAY_IN_LEDGERS;
 const PERSIST_BUMP: u32 = 90 * DAY_IN_LEDGERS;
 const PERSIST_THRESHOLD: u32 = PERSIST_BUMP - DAY_IN_LEDGERS;
-
-/// The all-zero account and contract strkeys (#236). Both are well-formed
-/// Stellar addresses, but neither can ever sign or hold a deployed contract,
-/// so tokens sent there are irretrievable.
-const ZERO_ACCOUNT: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
-const ZERO_CONTRACT: &str = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
 
 /// Length of the fixed window that bounds repeated deposit/withdraw cycling
 /// (#314). Windows are aligned to the Unix epoch, so every caller sees the
@@ -150,7 +146,7 @@ mod contract {
         DEFAULT_COOLDOWN_LEDGERS, DEFAULT_RESERVE_CAP_BPS, INSTANCE_BUMP, INSTANCE_THRESHOLD,
         MAX_BALANCES_PER_CALL, MAX_COOLDOWN_LEDGERS, MAX_RESERVE_UPDATES,
         MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP, PERSIST_THRESHOLD,
-        VAULT_OPERATION_WINDOW_SECS, ZERO_ACCOUNT, ZERO_CONTRACT,
+        VAULT_OPERATION_WINDOW_SECS,
     };
     use payflow_common::load_instance_or_err;
 
@@ -212,6 +208,7 @@ mod contract {
             reserve_cap_bps: u32,
             cooldown_ledgers: u32,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
             if reserve_cap_bps > BPS_DENOMINATOR {
                 return Err(Error::InvalidReserveCap);
             }
@@ -247,6 +244,7 @@ mod contract {
         /// # Role
         /// **admin** (#424).
         pub fn set_subscription(env: Env, subscription: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscription, Error::ZeroAddress)?;
             Self::require_admin(&env)?;
             if subscription == env.current_contract_address() {
                 return Err(Error::InvalidAddress);
@@ -304,6 +302,9 @@ mod contract {
         /// # Role
         /// **admin** (#424).
         pub fn set_token_allowed(env: Env, token: Address, allowed: bool) -> Result<(), Error> {
+            // `InvalidAddress`, not `ZeroAddress`: the code this entry point has
+            // always returned for a zero token (#282), now for removals too.
+            payflow_common::validate_address(&env, &token, Error::InvalidAddress)?;
             Self::require_admin(&env)?;
             if allowed && !payflow_common::is_valid_token_address(&env, &token) {
                 return Err(Error::InvalidAddress);
@@ -350,6 +351,7 @@ mod contract {
             token: Address,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             Self::require_admin(&env)?;
 
             if amount < 0 {
@@ -392,6 +394,7 @@ mod contract {
         /// (user, token) pair has used its deposit/withdraw budget for this
         /// window (#314).
         pub fn deposit(env: Env, user: Address, token: Address, amount: i128) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             user.require_auth();
             if amount <= 0 {
                 return Err(Error::InvalidAmount);
@@ -455,6 +458,8 @@ mod contract {
             subscriber: Address,
             operator: Option<Address>,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscriber, Error::ZeroAddress)?;
+            payflow_common::validate_optional_address(&env, operator.as_ref(), Error::ZeroAddress)?;
             subscriber.require_auth();
 
             let key = DataKey::Operator(subscriber.clone());
@@ -522,6 +527,11 @@ mod contract {
             token: Address,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&operator, &subscriber, &token],
+                Error::ZeroAddress,
+            )?;
             operator.require_auth();
             let designated: Option<Address> = env
                 .storage()
@@ -589,6 +599,7 @@ mod contract {
         /// # Role
         /// **admin** (#424).
         pub fn set_min_balance(env: Env, admin: Address, min: i128) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
             let configured: Address =
                 load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
             admin.require_auth();
@@ -655,9 +666,9 @@ mod contract {
             token: Address,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             user.require_auth();
             Self::require_cosigner_for(&env, &user, amount);
-            Self::require_recipient(&env, &user)?;
 
             let balance = Self::read_balance(&env, &user, &token);
             // Only a full exit can use the cooldown, so nothing else pays for
@@ -741,9 +752,9 @@ mod contract {
             to: Address,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token, &to], Error::ZeroAddress)?;
             user.require_auth();
             Self::require_cosigner_for(&env, &user, amount);
-            Self::require_recipient(&env, &to)?;
             let balance = Self::read_balance(&env, &user, &token);
             let new_balance = Self::do_withdraw(&env, &user, &token, balance, amount)?;
 
@@ -792,8 +803,8 @@ mod contract {
         /// (user, token) pair has used its deposit/withdraw budget for this
         /// window (#314).
         pub fn withdraw_all(env: Env, user: Address, token: Address) -> Result<i128, Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             user.require_auth();
-            Self::require_recipient(&env, &user)?;
 
             let balance = Self::read_balance(&env, &user, &token);
             let reserved = Self::read_reserved_total(&env, &user, &token);
@@ -853,6 +864,11 @@ mod contract {
             subscriber: Address,
             cosigner: Address,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&subscriber, &cosigner],
+                Error::ZeroAddress,
+            )?;
             subscriber.require_auth();
             if let Some(current) = Self::read_cosigner(&env, &subscriber) {
                 current.require_auth();
@@ -861,7 +877,6 @@ mod contract {
             if cosigner == subscriber || cosigner == env.current_contract_address() {
                 return Err(Error::InvalidAddress);
             }
-            Self::require_recipient(&env, &cosigner)?;
 
             let key = DataKey::WithdrawalCosigner(subscriber.clone());
             let p = env.storage().persistent();
@@ -889,6 +904,7 @@ mod contract {
         /// # Errors
         /// Returns [`Error::CosignerNotSet`] if `subscriber` has no co-signer.
         pub fn remove_withdrawal_cosigner(env: Env, subscriber: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscriber, Error::ZeroAddress)?;
             subscriber.require_auth();
             let current = Self::read_cosigner(&env, &subscriber).ok_or(Error::CosignerNotSet)?;
             current.require_auth();
@@ -940,6 +956,7 @@ mod contract {
             admin: Address,
             threshold: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
             admin.require_auth();
             let configured: Address =
                 load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
@@ -987,6 +1004,7 @@ mod contract {
             to: Address,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token, &to], Error::ZeroAddress)?;
             Self::do_debit(&env, &user, &token, None, &to, amount)
         }
 
@@ -1014,6 +1032,7 @@ mod contract {
             to: Address,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token, &to], Error::ZeroAddress)?;
             Self::do_debit(&env, &user, &token, Some(mandate_id), &to, amount)
         }
 
@@ -1054,6 +1073,11 @@ mod contract {
             to_b: Address,
             amount_b: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&user, &token, &to_a, &to_b],
+                Error::ZeroAddress,
+            )?;
             Self::do_debit_split(&env, &user, &token, None, &to_a, amount_a, &to_b, amount_b)
         }
 
@@ -1081,6 +1105,11 @@ mod contract {
             to_b: Address,
             amount_b: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&user, &token, &to_a, &to_b],
+                Error::ZeroAddress,
+            )?;
             Self::do_debit_split(
                 &env,
                 &user,
@@ -1129,6 +1158,8 @@ mod contract {
             mandate_id: u64,
             legs: soroban_sdk::Vec<(Address, i128)>,
         ) -> Result<(), Error> {
+            // Each leg's recipient is checked in `do_debit_multi`.
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             Self::do_debit_multi(&env, &user, &token, Some(mandate_id), legs)
         }
 
@@ -1167,13 +1198,18 @@ mod contract {
             mandate_id: u64,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             user.require_auth();
             if amount < 0 {
                 return Err(Error::InvalidAmount);
             }
 
-            let old = Self::read_reserved(&env, &user, &token, mandate_id);
             let total = Self::read_reserved_total(&env, &user, &token);
+            // An entry the running total does not account for (one stored before
+            // the reserve list existed, and left behind when a full exit cleared
+            // the listed reserves) must not subtract from the total (#443).
+            let old =
+                Self::counted_reserve(Self::read_reserved(&env, &user, &token, mandate_id), total);
             let new_total = (total - old)
                 .checked_add(amount)
                 .ok_or(Error::ReserveExceedsBalance)?;
@@ -1227,6 +1263,7 @@ mod contract {
             token: Address,
             updates: Vec<ReserveUpdate>,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             user.require_auth();
             if updates.is_empty() {
                 return Err(Error::EmptyReserveBatch);
@@ -1248,7 +1285,10 @@ mod contract {
                     return Err(Error::DuplicateReserve);
                 }
                 seen.set(update.mandate_id, true);
-                let old = Self::read_reserved(&env, &user, &token, update.mandate_id);
+                let old = Self::counted_reserve(
+                    Self::read_reserved(&env, &user, &token, update.mandate_id),
+                    new_total,
+                );
                 new_total = new_total
                     .checked_sub(old)
                     .and_then(|total| total.checked_add(update.amount))
@@ -1359,6 +1399,8 @@ mod contract {
         /// `tokens`. Missing entries are returned as 0. Fails with
         /// `TooManyTokens` when `tokens` contains more than 20 entries (#38).
         pub fn balances(env: Env, user: Address, tokens: Vec<Address>) -> Result<Vec<i128>, Error> {
+            payflow_common::validate_address(&env, &user, Error::ZeroAddress)?;
+            payflow_common::validate_address_list(&env, &tokens, Error::ZeroAddress)?;
             if tokens.len() > MAX_BALANCES_PER_CALL {
                 return Err(Error::TooManyTokens);
             }
@@ -1388,6 +1430,7 @@ mod contract {
             charge_amount: i128,
             periods: u32,
         ) -> Result<i128, Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             if charge_amount <= 0 {
                 return Err(Error::InvalidAmount);
             }
@@ -1444,6 +1487,7 @@ mod contract {
         /// # Role
         /// **admin** (#424).
         pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &new_admin, Error::ZeroAddress)?;
             let current: Address = Self::admin(env.clone())?;
             current.require_auth();
 
@@ -1470,6 +1514,7 @@ mod contract {
         /// or [`Error::NotPendingAdmin`] if `new_admin` is not the proposed
         /// successor.
         pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &new_admin, Error::ZeroAddress)?;
             new_admin.require_auth();
 
             let pending: Address = env
@@ -1573,6 +1618,7 @@ mod contract {
             amount: i128,
             window_secs: u64,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             user.require_auth();
 
             if amount < 0 {
@@ -1640,6 +1686,7 @@ mod contract {
             subscriber: Address,
             token: Address,
         ) -> Result<i128, Error> {
+            payflow_common::validate_addresses(&env, &[&subscriber, &token], Error::ZeroAddress)?;
             Self::require_admin(&env)?;
 
             let released = Self::release_reserves(&env, &subscriber, &token);
@@ -1748,12 +1795,7 @@ mod contract {
         /// Reject an unset transfer destination before any balance is written
         /// or any token is moved (#236).
         fn require_recipient(env: &Env, to: &Address) -> Result<(), Error> {
-            if to == &Address::from_str(env, ZERO_ACCOUNT)
-                || to == &Address::from_str(env, ZERO_CONTRACT)
-            {
-                return Err(Error::ZeroAddress);
-            }
-            Ok(())
+            payflow_common::validate_address(env, to, Error::ZeroAddress)
         }
 
         /// Move `amount` from `from` into the vault only if the vault's token
@@ -1976,7 +2018,9 @@ mod contract {
         fn spendable(env: &Env, user: &Address, token: &Address, mandate_id: Option<u64>) -> i128 {
             let balance = Self::read_balance(env, user, token);
             let reserved_total = Self::read_reserved_total(env, user, token);
-            let own = mandate_id.map_or(0, |id| Self::read_reserved(env, user, token, id));
+            let own = mandate_id.map_or(0, |id| {
+                Self::counted_reserve(Self::read_reserved(env, user, token, id), reserved_total)
+            });
             balance - reserved_total + own
         }
 
@@ -1999,15 +2043,21 @@ mod contract {
 
             if let Some(id) = mandate_id {
                 let own = Self::read_reserved(env, user, token, id);
-                let from_reserve = own.min(total);
+                let reserved_total = Self::read_reserved_total(env, user, token);
+                let from_reserve = Self::counted_reserve(own, reserved_total).min(total);
                 if from_reserve > 0 {
                     Self::write_reserved(env, user, token, id, own - from_reserve);
-                    let reserved_total = Self::read_reserved_total(env, user, token);
                     Self::write_reserved_total(env, user, token, reserved_total - from_reserve);
                 }
             }
 
             let new_balance = Self::read_balance(env, user, token) - total;
+            // The payout invariant (#443): whatever the reserve bookkeeping
+            // says, a debit can never take more than the user's own balance,
+            // because the shortfall would be paid from other users' deposits.
+            if new_balance < 0 {
+                return Err(Error::InsufficientBalance);
+            }
             Self::write_balance(env, user, token, new_balance);
             Ok(new_balance)
         }
@@ -2031,6 +2081,11 @@ mod contract {
                 return Err(Error::InsufficientBalance);
             }
             let new_balance = balance - amount;
+            // The payout invariant (#443): never more than the user's balance,
+            // even if `reserved` were somehow negative.
+            if new_balance < 0 {
+                return Err(Error::InsufficientBalance);
+            }
             // The minimum is checked before the operation is counted, so a
             // rejected withdrawal costs nothing (#432).
             if new_balance < Self::read_min_balance(env) {
@@ -2041,6 +2096,16 @@ mod contract {
 
             Self::write_balance(env, user, token, new_balance);
             Ok(new_balance)
+        }
+
+        /// The part of a mandate's stored reserve that the running total
+        /// accounts for (#443). A single reserve can never exceed the sum of
+        /// all reserves, so anything above `reserved_total` is an entry the
+        /// total does not know about (a reserve stored before the reserve list
+        /// existed and left behind by a full exit), and it must neither add to
+        /// what a debit may spend nor subtract from the total when replaced.
+        fn counted_reserve(stored: i128, reserved_total: i128) -> i128 {
+            stored.min(reserved_total).max(0)
         }
 
         fn read_reserved(env: &Env, user: &Address, token: &Address, mandate_id: u64) -> i128 {
@@ -2121,6 +2186,10 @@ mod contract {
         fn write_reserved_total(env: &Env, user: &Address, token: &Address, amount: i128) {
             let key = DataKey::ReservedTotal(user.clone(), token.clone());
             let p = env.storage().persistent();
+            // A negative total would make `balance - reserved_total` exceed the
+            // balance (#443); the callers above already keep it in range, and
+            // this keeps a future bug from storing one.
+            let amount = amount.max(0);
             if amount == 0 {
                 p.remove(&key);
             } else {

@@ -6382,3 +6382,65 @@ fn delete_plan_requires_merchant_auth() {
     assert!(client.try_delete_plan(&merchant, &id).is_err());
     assert_eq!(client.get_plan(&id).id, id);
 }
+
+// ---------------------------------------------------------------- #442
+// Addresses validated inside the plan parameters rather than at the entry
+// point: accepted tokens and the payout. The entry-point arguments are
+// covered table-wise in `test_zero_address.rs`.
+
+#[test]
+fn create_plan_refuses_a_zero_token_or_payout() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    for strkey in [
+        payflow_common::ZERO_ACCOUNT_STRKEY,
+        payflow_common::ZERO_CONTRACT_STRKEY,
+    ] {
+        let zero = Address::from_str(&env, strkey);
+        let mut zero_token = batch_plan(&env, &token, 1_000, "Zero token");
+        zero_token.accepted_tokens = soroban_sdk::vec![&env, token.clone(), zero.clone()];
+        let mut zero_payout = batch_plan(&env, &token, 1_000, "Zero payout");
+        zero_payout.payout = Some(zero.clone());
+
+        for params in [zero_token, zero_payout] {
+            let refused = client.try_create_plan(
+                &merchant,
+                &params.accepted_tokens,
+                &params.amount,
+                &params.period,
+                &params.name,
+                &params.description,
+                &params.keeper_bps,
+                &params.category,
+                &params.terms_uri,
+                &params.available_until,
+                &params.referral_bps,
+                &params.payout,
+                &params.max_subscribers,
+                &params.retry_window_ledgers,
+            );
+            assert_eq!(refused, Err(Ok(Error::InvalidAddress)));
+        }
+    }
+    assert_eq!(client.merchant_plan_count(&merchant), 0);
+    assert_eq!(client.next_plan_id(), 1);
+}
+
+#[test]
+fn a_zero_payout_in_one_element_refuses_the_whole_create_plans_batch() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let zero = Address::from_str(&env, payflow_common::ZERO_ACCOUNT_STRKEY);
+    let mut bad = batch_plan(&env, &token, 2_000, "Second");
+    bad.payout = Some(zero);
+    let plans = soroban_sdk::vec![&env, batch_plan(&env, &token, 1_000, "First"), bad];
+
+    assert_eq!(
+        client.try_create_plans(&merchant, &plans),
+        Err(Ok(Error::InvalidAddress))
+    );
+    assert_eq!(client.next_plan_id(), 1);
+    assert_eq!(client.merchant_plan_count(&merchant), 0);
+}

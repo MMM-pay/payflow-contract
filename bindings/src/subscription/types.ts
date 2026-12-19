@@ -222,6 +222,10 @@ export const Error = {
   /**
    * A configured address is the contract itself or otherwise invalid for
    * this role (#282).
+   *
+   * Every entry point that takes an `Address` and returns a `Result`
+   * refuses the zero account and contract addresses with this, including
+   * an optional `referrer` (#442).
    */
   2047 : { message: "InvalidAddress" },
   /**

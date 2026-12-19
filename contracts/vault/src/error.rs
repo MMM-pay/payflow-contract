@@ -56,6 +56,10 @@ pub enum Error {
     UnexpectedTransferAmount = 3016,
     /// A transfer destination is the zero/unset address: the all-zero contract
     /// or account strkey. Sending funds there would burn them (#236).
+    ///
+    /// Every entry point that takes an `Address` and returns a `Result`
+    /// refuses the zero addresses with this (#442), except
+    /// `set_token_allowed`, which keeps its `InvalidAddress`.
     ZeroAddress = 3017,
     /// The reserve would take the subscriber's total reserve above the cap the
     /// vault was deployed with (#348). A minimum free balance therefore stays
