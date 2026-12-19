@@ -40,8 +40,13 @@ These are understood tradeoffs, not undiscovered bugs:
 - **Admin trust.** The subscription admin can change the protocol fee within
   the 10% `MAX_FEE_BPS` ceiling, but a change only applies to mandates opened
   after it. Every mandate stores the `fee_bps` it was created with and settles
-  at that rate for life, so an admin cannot reprice an existing subscriber and
-  no timelock is needed to make that safe.
+  at that rate for life, so an admin cannot reprice an existing subscriber.
+  Changes are also announced with `FeePending` at least `min_fee_delay` ledgers
+  before new mandates get the new fee (#426).
+- **Operator trust.** The subscription operator (#424) can only call
+  `charge_batch`, which settles what anyone could settle with `charge`, and set
+  the batch limit. A compromised operator key cannot move funds elsewhere; the
+  admin revokes it with `remove_operator`.
 - **Vault admin.** The vault admin can repoint `set_subscription` to a different
   contract. A malicious admin could point it at a contract that drains balances.
   Production deployment must place both admin keys behind a multisig.

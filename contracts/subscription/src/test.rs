@@ -46,6 +46,10 @@ struct World<'a> {
 }
 
 fn world() -> World<'static> {
+    world_with_fee_delay(0)
+}
+
+fn world_with_fee_delay(min_fee_delay: u32) -> World<'static> {
     let env = Env::default();
     env.mock_all_auths();
     env.ledger().set_timestamp(1_000_000);
@@ -73,6 +77,7 @@ fn world() -> World<'static> {
             vault_id.clone(),
             FEE_BPS,
             fee_to.clone(),
+            min_fee_delay,
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -274,6 +279,13 @@ impl World<'_> {
     }
 
     /// A subscriber with `funding` deposited into the vault.
+    /// Change the fee at once: this world is deployed with no minimum delay.
+    fn set_fee(&self, fee_bps: u32) {
+        let now = u64::from(self.env.ledger().sequence());
+        self.sub.set_fee_bps(&self.sub.admin(), &fee_bps, &now);
+        self.sub.activate_fee();
+    }
+
     fn subscriber(&self, funding: i128) -> Address {
         let user = Address::generate(&self.env);
         self.minter.mint(&user, &(funding * 2));
@@ -854,7 +866,7 @@ fn fee_recipient_receives_exact_fee_for_amount_and_rate_matrix() {
 
     for (amount, fee_bps) in cases {
         let w = world();
-        w.sub.set_fee_bps(&fee_bps);
+        w.set_fee(fee_bps);
         let plan_id = w.plan_priced(amount);
         let user = w.subscriber(amount);
         let id = w
@@ -912,7 +924,7 @@ fn a_zero_fee_charge_emits_one_debit() {
 
     // Open the mandate at a zero protocol fee, so the split has an empty
     // second leg and must look exactly like a single `debit` call.
-    w.sub.set_fee_bps(&0);
+    w.set_fee(0);
     let user = w.subscriber(100_000);
     let id = w
         .sub
@@ -938,7 +950,7 @@ fn charge_correctly_handles_zero_fee_bps() {
     let fee_before = w.token_client.balance(&w.fee_to);
     assert_eq!(fee_before, 1_000);
 
-    w.sub.set_fee_bps(&0);
+    w.set_fee(0);
     assert_eq!(w.sub.fee_bps(), 0);
 
     let user = w.subscriber(100_000);
@@ -2271,6 +2283,7 @@ fn zero_fee_pays_merchant_in_full() {
             vault_id.clone(),
             0u32,
             fee_to.clone(),
+            0u32,
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -2312,7 +2325,14 @@ fn constructor_rejects_excessive_fee() {
     let a = Address::generate(&env);
     env.register(
         Subscription,
-        (a.clone(), a.clone(), a.clone(), MAX_FEE_BPS + 1, a.clone()),
+        (
+            a.clone(),
+            a.clone(),
+            a.clone(),
+            MAX_FEE_BPS + 1,
+            a.clone(),
+            0u32,
+        ),
     );
 }
 
@@ -2326,7 +2346,7 @@ fn constructor_rejects_same_vault_and_plan_registry() {
     let fee_to = Address::generate(&env);
     env.register(
         Subscription,
-        (admin, shared.clone(), shared, FEE_BPS, fee_to),
+        (admin, shared.clone(), shared, FEE_BPS, fee_to, 0u32),
     );
 }
 
@@ -2342,7 +2362,14 @@ fn constructor_rejects_self_plan_registry() {
     env.register_at(
         &contract_id,
         Subscription,
-        (admin.clone(), contract_id.clone(), vault, FEE_BPS, fee_to),
+        (
+            admin.clone(),
+            contract_id.clone(),
+            vault,
+            FEE_BPS,
+            fee_to,
+            0u32,
+        ),
     );
 }
 
@@ -2364,6 +2391,7 @@ fn constructor_rejects_self_vault() {
             contract_id.clone(),
             FEE_BPS,
             fee_to,
+            0u32,
         ),
     );
 }
@@ -2723,7 +2751,7 @@ fn quote_matches_charge_with_keeper_tip_and_referral() {
 #[test]
 fn quote_matches_charge_with_zero_fee() {
     let w = world();
-    w.sub.set_fee_bps(&0);
+    w.set_fee(0);
     let plan_id = w.plan_with_keeper(KEEPER_BPS);
     let user = w.subscriber(100_000);
     let id = w
@@ -2908,6 +2936,7 @@ fn charge_falls_back_when_registry_lacks_plan_charge_terms() {
             w.vault.address.clone(),
             FEE_BPS,
             w.fee_to.clone(),
+            0u32,
         ),
     );
     let sub = SubscriptionClient::new(&w.env, &sub_id);
@@ -3168,7 +3197,7 @@ fn set_fee_bps_changes_the_fee_for_new_mandates() {
     let w = world();
     let plan_id = w.plan();
 
-    w.sub.set_fee_bps(&0);
+    w.set_fee(0);
     assert_eq!(w.sub.fee_bps(), 0);
 
     let user = w.subscriber(100_000);
@@ -3195,7 +3224,7 @@ fn an_admin_fee_change_cannot_reprice_an_open_mandate() {
     assert_eq!(w.sub.get_mandate(&id).fee_bps, FEE_BPS);
 
     // Admin raises the fee to the 10% ceiling afterwards.
-    w.sub.set_fee_bps(&MAX_FEE_BPS);
+    w.set_fee(MAX_FEE_BPS);
     assert_eq!(w.sub.fee_bps(), MAX_FEE_BPS);
 
     w.sub.charge(&w.keeper, &id);
@@ -3216,7 +3245,7 @@ fn mandates_opened_before_and_after_a_fee_change_keep_their_own_fees() {
         .sub
         .subscribe(&before, &plan_id, &w.token, &0, &0, &None::<Address>);
 
-    w.sub.set_fee_bps(&0);
+    w.set_fee(0);
 
     let after = w.subscriber(100_000);
     let new_id = w
@@ -3240,7 +3269,8 @@ fn mandates_opened_before_and_after_a_fee_change_keep_their_own_fees() {
 fn set_fee_bps_rejects_a_fee_above_the_ceiling() {
     let w = world();
     assert_eq!(
-        w.sub.try_set_fee_bps(&(MAX_FEE_BPS + 1)),
+        w.sub
+            .try_set_fee_bps(&w.sub.admin(), &(MAX_FEE_BPS + 1), &u64::MAX),
         Err(Ok(Error::FeeTooHigh))
     );
     // The stored fee is unchanged by the rejected call.
@@ -3250,7 +3280,7 @@ fn set_fee_bps_rejects_a_fee_above_the_ceiling() {
 #[test]
 fn set_fee_bps_accepts_exactly_the_ceiling() {
     let w = world();
-    w.sub.set_fee_bps(&MAX_FEE_BPS);
+    w.set_fee(MAX_FEE_BPS);
     assert_eq!(w.sub.fee_bps(), MAX_FEE_BPS);
 }
 
@@ -3259,7 +3289,10 @@ fn set_fee_bps_requires_admin_auth() {
     let w = world();
     // Drop the blanket mock: the call must carry the admin's authorization.
     w.env.set_auths(&[]);
-    assert!(w.sub.try_set_fee_bps(&0).is_err());
+    assert!(w
+        .sub
+        .try_set_fee_bps(&w.sub.admin(), &0, &u64::MAX)
+        .is_err());
     assert_eq!(w.sub.fee_bps(), FEE_BPS);
 }
 
@@ -3707,6 +3740,7 @@ fn fee_paid_to_address() {
             vault_id.clone(),
             FEE_BPS,
             fee_to.clone(),
+            0u32,
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -4545,6 +4579,7 @@ fn fee_to_contract_address_receives_the_fee() {
             vault_id.clone(),
             FEE_BPS,
             registry_id.clone(),
+            0u32,
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -4677,6 +4712,7 @@ fn failing_token_world() -> FailingTokenWorld<'static> {
             vault_id.clone(),
             FEE_BPS,
             fee_to.clone(),
+            0u32,
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -6988,7 +7024,13 @@ fn upgrade_preserves_every_stored_value() {
     });
 
     // The upgraded code still reads the preserved instance config.
-    w.sub.set_fee_bps(&(FEE_BPS + 1));
+    // The fixture predates the fee timelock (#426), so call it with its own
+    // one-argument `set_fee_bps`.
+    w.env.invoke_contract::<()>(
+        &w.sub_id,
+        &Symbol::new(&w.env, "set_fee_bps"),
+        (FEE_BPS + 1,).into_val(&w.env),
+    );
     assert_eq!(w.sub.fee_bps(), FEE_BPS + 1);
 }
 
@@ -11058,7 +11100,7 @@ fn set_next_mandate_id(w: &World, next: u64) {
 #[test]
 fn maximum_amount_charge_is_safe_and_reports_max_committed_revenue() {
     let w = world();
-    w.sub.set_fee_bps(&0);
+    w.set_fee(0);
     let plan_id = w.plan_priced(i128::MAX);
     let user = Address::generate(&w.env);
     w.minter.mint(&user, &i128::MAX);
@@ -12561,4 +12603,470 @@ fn refunds_after_a_partial_charge_stop_at_what_the_merchant_received() {
         Err(Ok(Error::RefundExceedsReceived))
     );
     w.sub.refund(&w.merchant, &id, &3_960);
+}
+
+// ---------------------------------------------------------------- #423-#426
+
+#[test]
+fn version_is_the_crate_name_and_semver() {
+    let w = world();
+    assert_eq!(
+        w.sub.version(),
+        String::from_str(
+            &w.env,
+            concat!("payflow-subscription@", env!("CARGO_PKG_VERSION"))
+        )
+    );
+}
+
+impl World<'_> {
+    fn open(&self, plan_id: u64, user: &Address) -> u64 {
+        self.sub
+            .subscribe(user, &plan_id, &self.token, &0, &0, &None::<Address>)
+    }
+
+    fn appoint_operator(&self) -> Address {
+        let operator = Address::generate(&self.env);
+        self.sub.set_operator(&self.sub.admin(), &operator);
+        operator
+    }
+
+    fn event_names(&self) -> std::vec::Vec<std::string::String> {
+        self.env
+            .events()
+            .all()
+            .filter_by_contract(&self.sub_id)
+            .events()
+            .iter()
+            .map(|event| {
+                let ContractEventBody::V0(body) = &event.body;
+                match &body.topics[0] {
+                    ScVal::Symbol(name) => name.to_utf8_string_lossy(),
+                    other => panic!("unexpected topic {other:?}"),
+                }
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn set_operator_requires_admin_auth() {
+    let w = world();
+    let admin = w.sub.admin();
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_set_operator(&admin, &w.keeper).is_err());
+    assert_eq!(w.sub.operator(), None);
+}
+
+#[test]
+fn remove_operator_requires_admin_auth() {
+    let w = world();
+    let admin = w.sub.admin();
+    let operator = w.appoint_operator();
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_remove_operator(&admin).is_err());
+    assert_eq!(w.sub.operator(), Some(operator));
+}
+
+#[test]
+fn charge_batch_requires_operator_auth() {
+    let w = world();
+    let id = w.open(w.plan(), &w.subscriber(100_000));
+    let operator = w.appoint_operator();
+    w.env.set_auths(&[]);
+    assert!(w
+        .sub
+        .try_charge_batch(&operator, &soroban_sdk::vec![&w.env, id])
+        .is_err());
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 0);
+}
+
+#[test]
+fn set_charge_batch_limit_requires_operator_auth() {
+    let w = world();
+    let operator = w.appoint_operator();
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_set_charge_batch_limit(&operator, &2).is_err());
+    assert_eq!(w.sub.charge_batch_limit(), DEFAULT_CHARGE_BATCH);
+}
+
+#[test]
+fn pause_protocol_requires_admin_auth() {
+    let w = world();
+    let admin = w.sub.admin();
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_pause_protocol(&admin).is_err());
+    assert!(!w.sub.mandate_creation_paused());
+}
+
+#[test]
+fn unpause_protocol_requires_admin_auth() {
+    let w = world();
+    let admin = w.sub.admin();
+    w.sub.pause_protocol(&admin);
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_unpause_protocol(&admin).is_err());
+    assert!(w.sub.mandate_creation_paused());
+}
+
+#[test]
+fn the_operator_cannot_use_admin_entry_points() {
+    let w = world();
+    let operator = w.appoint_operator();
+    assert_eq!(
+        w.sub.try_set_fee_bps(&operator, &0, &u64::MAX),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        w.sub.try_pause_protocol(&operator),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        w.sub.try_unpause_protocol(&operator),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        w.sub.try_set_operator(&operator, &operator),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        w.sub.try_remove_operator(&operator),
+        Err(Ok(Error::NotAdmin))
+    );
+}
+
+#[test]
+fn the_admin_cannot_use_operator_entry_points() {
+    let w = world();
+    let admin = w.sub.admin();
+    let batch = soroban_sdk::vec![&w.env, 1u64];
+    // With no operator configured, and with another address holding the role.
+    for _ in 0..2 {
+        assert_eq!(
+            w.sub.try_charge_batch(&admin, &batch),
+            Err(Ok(Error::NotOperator))
+        );
+        assert_eq!(
+            w.sub.try_set_charge_batch_limit(&admin, &2),
+            Err(Ok(Error::NotOperator))
+        );
+        w.appoint_operator();
+    }
+}
+
+#[test]
+fn a_replaced_or_removed_operator_loses_the_role() {
+    let w = world();
+    let admin = w.sub.admin();
+    let first = w.appoint_operator();
+    let second = w.appoint_operator();
+    assert_eq!(
+        w.sub.try_set_charge_batch_limit(&first, &2),
+        Err(Ok(Error::NotOperator))
+    );
+    w.sub.set_charge_batch_limit(&second, &2);
+    w.sub.remove_operator(&admin);
+    assert_eq!(w.event_names(), ["operator_changed"]);
+    assert_eq!(w.sub.operator(), None);
+    assert_eq!(
+        w.sub.try_set_charge_batch_limit(&second, &3),
+        Err(Ok(Error::NotOperator))
+    );
+    w.sub.remove_operator(&admin);
+    assert!(w.event_names().is_empty());
+}
+
+#[test]
+fn charge_batch_settles_due_mandates_and_reports_the_rest() {
+    let w = world();
+    let plan_id = w.plan_with_keeper(KEEPER_BPS);
+    let operator = w.appoint_operator();
+    let first = w.open(plan_id, &w.subscriber(100_000));
+    let broke_user = w.subscriber(PRICE);
+    let broke = w.open(plan_id, &broke_user);
+    w.vault.withdraw(&broke_user, &w.token, &PRICE);
+    let last = w.open(plan_id, &w.subscriber(100_000));
+
+    w.sub.set_charge_batch_limit(&operator, &MAX_CHARGE_BATCH);
+    let results = w.sub.charge_batch(
+        &operator,
+        &soroban_sdk::vec![&w.env, first, broke, first, last],
+    );
+
+    let codes: std::vec::Vec<(u64, bool, u32)> = results
+        .iter()
+        .map(|r| (r.mandate_id, r.charged, r.error_code))
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            (first, true, 0),
+            (broke, false, Error::VaultCallFailed as u32),
+            (first, false, Error::NotDue as u32),
+            (last, true, 0),
+        ]
+    );
+    assert_eq!(w.sub.get_mandate(&first).charges_made, 1);
+    assert_eq!(w.sub.get_mandate(&broke).charges_made, 0);
+    assert_eq!(w.sub.get_mandate(&last).charges_made, 1);
+    let missing = w
+        .sub
+        .charge_batch(&operator, &soroban_sdk::vec![&w.env, 999]);
+    assert_eq!(
+        missing.get_unchecked(0).error_code,
+        Error::MandateNotFound as u32
+    );
+    // The operator is the keeper, so both tips are its own.
+    let fee = PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR;
+    let tip = (PRICE - fee) * i128::from(KEEPER_BPS) / BPS_DENOMINATOR;
+    assert_eq!(w.token_client.balance(&operator), 2 * tip);
+    assert_eq!(w.token_client.balance(&w.fee_to), 2 * fee);
+}
+
+#[test]
+fn charge_batch_enforces_its_size_limit_and_the_full_pause() {
+    let w = world();
+    let operator = w.appoint_operator();
+    let batch = |n: u32| {
+        let mut ids = soroban_sdk::Vec::<u64>::new(&w.env);
+        for id in 0..n {
+            ids.push_back(u64::from(id) + 1);
+        }
+        ids
+    };
+    let invalid = Err(Ok(Error::InvalidBatchSize));
+    assert_eq!(w.sub.try_charge_batch(&operator, &batch(0)), invalid);
+    assert_eq!(
+        w.sub
+            .try_charge_batch(&operator, &batch(DEFAULT_CHARGE_BATCH + 1)),
+        invalid
+    );
+    w.sub.set_charge_batch_limit(&operator, &MAX_CHARGE_BATCH);
+    assert_eq!(
+        w.sub
+            .charge_batch(&operator, &batch(MAX_CHARGE_BATCH))
+            .len(),
+        MAX_CHARGE_BATCH
+    );
+    for limit in [0, MAX_CHARGE_BATCH + 1] {
+        assert_eq!(
+            w.sub.try_set_charge_batch_limit(&operator, &limit),
+            Err(Ok(Error::InvalidBatchSize))
+        );
+    }
+    w.sub.set_protocol_paused(&true);
+    assert_eq!(
+        w.sub.try_charge_batch(&operator, &batch(1)),
+        Err(Ok(Error::ProtocolPaused))
+    );
+}
+
+/// The test host enforces mainnet's per-transaction limits, so these fail if a
+/// batch outgrows them. `reset_unlimited` clears only the host's own running
+/// budget, which the setup calls would otherwise use up.
+#[test]
+fn a_full_charge_batch_fits_in_one_transaction() {
+    let w = world();
+    let plan_id = w.plan_with_keeper(KEEPER_BPS);
+    let operator = w.appoint_operator();
+    w.sub.set_charge_batch_limit(&operator, &MAX_CHARGE_BATCH);
+    w.env.cost_estimate().budget().reset_unlimited();
+    let mut ids = soroban_sdk::Vec::<u64>::new(&w.env);
+    for _ in 0..MAX_CHARGE_BATCH {
+        ids.push_back(w.open(plan_id, &w.subscriber(100_000)));
+    }
+    w.env.cost_estimate().budget().reset_unlimited();
+    let results = w.sub.charge_batch(&operator, &ids);
+    assert!(results.iter().all(|r| r.charged));
+}
+
+#[test]
+fn a_default_charge_batch_fits_when_every_charge_refers_and_completes() {
+    let w = world();
+    let plan_id = w.plan_full(KEEPER_BPS, REFERRAL_BPS, None);
+    let operator = w.appoint_operator();
+    w.env.cost_estimate().budget().reset_unlimited();
+    let mut ids = soroban_sdk::Vec::<u64>::new(&w.env);
+    for _ in 0..DEFAULT_CHARGE_BATCH {
+        let referrer = Address::generate(&w.env);
+        ids.push_back(w.sub.subscribe(
+            &w.subscriber(100_000),
+            &plan_id,
+            &w.token,
+            &1,
+            &0,
+            &Some(referrer),
+        ));
+    }
+    w.env.cost_estimate().budget().reset_unlimited();
+    let results = w.sub.charge_batch(&operator, &ids);
+    assert!(results.iter().all(|r| r.charged));
+    for id in ids.iter() {
+        assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Completed);
+    }
+}
+
+#[test]
+fn pause_protocol_blocks_every_way_to_create_a_mandate() {
+    let w = world();
+    let admin = w.sub.admin();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let none = None::<Address>;
+
+    w.sub.pause_protocol(&admin);
+    assert_eq!(w.event_names(), ["protocol_paused"]);
+    assert!(w.sub.mandate_creation_paused());
+    assert!(!w.sub.protocol_paused());
+
+    let paused = Err(Ok(Error::ProtocolPaused));
+    let start = w.env.ledger().timestamp() + 1;
+    assert_eq!(
+        w.sub
+            .try_subscribe(&user, &plan_id, &w.token, &0, &0, &none),
+        paused
+    );
+    assert_eq!(
+        w.sub
+            .try_subscribe_with_id(&user, &plan_id, &w.token, &7, &0, &0, &none),
+        paused
+    );
+    assert_eq!(
+        w.sub
+            .try_subscribe_at(&user, &plan_id, &w.token, &0, &0, &start, &none),
+        paused
+    );
+    assert_eq!(
+        w.sub
+            .try_subscribe_with_deposit(&user, &plan_id, &w.token, &0, &0, &1_000, &none),
+        paused
+    );
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000);
+
+    // Pausing again changes nothing and emits nothing.
+    w.sub.pause_protocol(&admin);
+    assert!(w.event_names().is_empty());
+
+    w.sub.unpause_protocol(&admin);
+    assert_eq!(w.event_names(), ["protocol_unpaused"]);
+    w.open(plan_id, &user);
+}
+
+#[test]
+fn existing_mandates_can_be_charged_and_cancelled_while_creation_is_paused() {
+    let w = world();
+    let user = w.subscriber(100_000);
+    let id = w.open(w.plan(), &user);
+    w.sub.pause_protocol(&w.sub.admin());
+
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+    w.sub.cancel(&user, &id);
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Cancelled);
+}
+
+#[test]
+fn the_two_protocol_pauses_are_independent() {
+    let w = world();
+    let admin = w.sub.admin();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    w.sub.pause_protocol(&admin);
+    w.sub.set_protocol_paused(&true);
+
+    w.sub.unpause_protocol(&admin);
+    assert!(w
+        .sub
+        .try_subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>)
+        .is_err());
+    w.sub.set_protocol_paused(&false);
+    w.open(plan_id, &user);
+}
+
+const FEE_DELAY: u32 = 100;
+
+#[test]
+fn a_fee_change_waits_for_its_effective_ledger() {
+    let w = world_with_fee_delay(FEE_DELAY);
+    let plan_id = w.plan();
+    let start = w.env.ledger().sequence();
+    let effective_at = u64::from(start + FEE_DELAY);
+    assert_eq!(w.sub.min_fee_delay(), FEE_DELAY);
+
+    w.sub.set_fee_bps(&w.sub.admin(), &500, &effective_at);
+    assert_eq!(w.event_names(), ["fee_pending"]);
+    assert_eq!(
+        w.sub.pending_fee(),
+        Some(PendingFee {
+            fee_bps: 500,
+            effective_at
+        })
+    );
+
+    // One ledger early: the old fee applies, to new mandates and charges.
+    w.env.ledger().set_sequence_number(start + FEE_DELAY - 1);
+    assert_eq!(w.sub.fee_bps(), FEE_BPS);
+    assert_eq!(w.sub.try_activate_fee(), Err(Ok(Error::FeeNotEffective)));
+    let old = w.open(plan_id, &w.subscriber(100_000));
+    w.sub.charge(&w.keeper, &old);
+    assert_eq!(w.token_client.balance(&w.fee_to), 100);
+
+    // On the ledger: the view reports it and the next mandate activates it.
+    w.env.ledger().set_sequence_number(start + FEE_DELAY);
+    assert_eq!(w.sub.fee_bps(), 500);
+    let user = w.subscriber(100_000);
+    let new = w.open(plan_id, &user);
+    assert_eq!(w.event_names()[0], "fee_activated");
+    assert_eq!(w.sub.pending_fee(), None);
+    w.sub.charge(&w.keeper, &new);
+    assert_eq!(w.token_client.balance(&w.fee_to), 100 + 500);
+
+    // The earlier mandate keeps its own fee.
+    assert_eq!(w.sub.get_mandate(&old).fee_bps, FEE_BPS);
+}
+
+#[test]
+fn a_fee_change_sooner_than_the_minimum_delay_is_rejected() {
+    let w = world_with_fee_delay(FEE_DELAY);
+    let earliest = u64::from(w.env.ledger().sequence() + FEE_DELAY);
+    let admin = w.sub.admin();
+    assert_eq!(
+        w.sub.try_set_fee_bps(&admin, &0, &(earliest - 1)),
+        Err(Ok(Error::FeeDelayTooShort))
+    );
+    assert_eq!(w.sub.pending_fee(), None);
+    assert_eq!(w.sub.try_activate_fee(), Err(Ok(Error::NoPendingFee)));
+    w.sub.set_fee_bps(&admin, &0, &earliest);
+}
+
+#[test]
+fn a_new_schedule_replaces_a_waiting_fee_but_not_an_effective_one() {
+    let w = world_with_fee_delay(FEE_DELAY);
+    let admin = w.sub.admin();
+    let start = w.env.ledger().sequence();
+    w.sub
+        .set_fee_bps(&admin, &500, &u64::from(start + FEE_DELAY));
+    w.sub
+        .set_fee_bps(&admin, &300, &u64::from(start + FEE_DELAY));
+    assert_eq!(w.event_names(), ["fee_pending"]);
+
+    // 300 took effect without being activated; scheduling 0 must not lose it.
+    w.env.ledger().set_sequence_number(start + FEE_DELAY);
+    w.sub
+        .set_fee_bps(&admin, &0, &u64::from(start + 2 * FEE_DELAY));
+    assert_eq!(w.event_names(), ["fee_activated", "fee_pending"]);
+    assert_eq!(w.sub.fee_bps(), 300);
+
+    w.env.ledger().set_sequence_number(start + 2 * FEE_DELAY);
+    assert_eq!(w.sub.activate_fee(), 0);
+    assert_eq!(w.event_names(), ["fee_activated"]);
+}
+
+#[test]
+fn a_contract_upgraded_from_before_the_timelock_uses_the_default_delay() {
+    let w = world();
+    w.env.as_contract(&w.sub_id, || {
+        w.env.storage().instance().remove(&DataKey::MinFeeDelay);
+    });
+    assert_eq!(w.sub.min_fee_delay(), 51_840);
 }

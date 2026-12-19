@@ -104,8 +104,12 @@ A successful run ends with a JSON mandate object showing `charges_made: 1`.
 ```bash
 stellar contract invoke --id "$SUBSCRIPTION" \
   --source payflow-deployer --network testnet \
-  -- set_fee_bps --new_fee_bps 50
+  -- set_fee_bps --admin "$ADMIN" --new_bps 50 --effective_at <LEDGER>
 ```
+
+`<LEDGER>` is a ledger sequence number at least `min_fee_delay` ledgers after the
+current one (51840, about 72 hours, unless you deployed with another
+`MIN_FEE_DELAY`). The fee applies to mandates opened from that ledger on.
 
 ## Troubleshooting
 

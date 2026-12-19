@@ -19,6 +19,28 @@ pub struct ChargeResult {
     pub completed: bool,
 }
 
+/// Outcome of one mandate in a `charge_batch` call (#424).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchChargeResult {
+    /// Mandate this outcome is for.
+    pub mandate_id: u64,
+    /// Whether the mandate was charged.
+    pub charged: bool,
+    /// The `Error` code that stopped the charge, or 0 if it succeeded.
+    pub error_code: u32,
+}
+
+/// A fee change waiting for its effective ledger (#426).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingFee {
+    /// Protocol fee in basis points that will apply.
+    pub fee_bps: u32,
+    /// First ledger sequence at which it applies.
+    pub effective_at: u64,
+}
+
 pub use payflow_shared::ContractHealth;
 /// The registry's `Plan`, imported from the shared crate rather than copied.
 /// A field added to or removed from the registry's plan therefore changes the

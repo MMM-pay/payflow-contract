@@ -98,7 +98,10 @@ fn version_matches_package_version() {
     let (env, client, _) = setup();
     assert_eq!(
         client.version(),
-        String::from_str(&env, env!("CARGO_PKG_VERSION"))
+        String::from_str(
+            &env,
+            concat!("payflow-plan-registry@", env!("CARGO_PKG_VERSION"))
+        )
     );
 }
 

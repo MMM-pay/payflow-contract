@@ -9,6 +9,16 @@ change the contract interface.
 
 ### Changed
 
+- **#426: fee changes are timelocked.** `subscription:set_fee_bps` is now
+  `(admin, new_bps, effective_at)`, where `effective_at` is a ledger sequence at
+  least `min_fee_delay` ledgers away. `__constructor` takes `min_fee_delay` as a
+  new last argument (`MIN_FEE_DELAY` in `scripts/deploy.sh`, default 51840,
+  about 72 hours); a contract upgraded in place uses that default. `FeeChanged`
+  is replaced by `FeePending` and `FeeActivated`. New: `activate_fee`,
+  `pending_fee`, `min_fee_delay`. Regenerate bindings.
+- **#423: `version()` returns `name@semver`** on all three contracts, for
+  example `payflow-subscription@1.0.0`. It used to return the bare semver, which
+  `health().version` still does.
 - **#430: `vault:__constructor` takes `cooldown_ledgers`** as a third argument
   (`COOLDOWN_LEDGERS` in `scripts/deploy.sh`, default 17280). Within that many
   ledgers of a deposit, `withdraw` of exactly the full balance releases the
