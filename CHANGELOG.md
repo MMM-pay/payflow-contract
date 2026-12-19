@@ -44,18 +44,17 @@ change the contract interface.
 
 ### Added
 
-- **#424: operator role on the subscription contract.** The admin appoints one
-  with `set_operator(admin, operator)` and removes it with
-  `remove_operator(admin)`; `operator()` reads it. The operator can call the new
-  `charge_batch(operator, mandate_ids)` and `set_charge_batch_limit(operator,
-  limit)`, and no admin entry point. A batch takes 3 mandates by default and at
-  most 4, the most that fit in a transaction's event-size limit. `charge` stays
-  permissionless.
-- **#425: `subscription:pause_protocol(admin)` / `unpause_protocol(admin)`**
-  stop new mandates only, with `ProtocolPaused` / `ProtocolUnpaused` events and
-  the view `mandate_creation_paused()`. Existing mandates can still be charged
-  and cancelled. `set_protocol_paused`, which also halts charges, is unchanged
-  and independent.
+- **#457: WASM size budgets in CI.** `ci/wasm_budgets.json` sets a byte budget
+  per deployable contract, and the `wasm-size-budget` job fails when a build
+  exceeds it. Raising a budget is an explicit, reviewed edit with a reason.
+- **#458: nightly TypeScript bindings.** Every merge to `main` publishes
+  `@mmm-pay/payflow-contracts@0.0.0-nightly.<sha>` under the `nightly`
+  dist-tag, generated from that commit's contracts. Tagged releases are
+  published as before.
+- **#453: `docs/ARCHITECTURE.md`.** Contract overview and one sequence diagram
+  of the full subscribe, charge and settle flow.
+- **#454: `docs/INTEGRATION_FEE_COLLECTOR.md`.** How an external protocol
+  receives a share of fees, with Rust and TypeScript examples.
 - **#427: `subscription:quote_upgrade(mandate_id, new_plan_id)`** previews an
   upgrade as a `ProrationQuote`, using the same checks and math as `upgrade`.
 - **#428: `plan-registry:delete_plan(merchant, plan_id)`** removes a plan and

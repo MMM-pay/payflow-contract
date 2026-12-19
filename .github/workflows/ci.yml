@@ -106,6 +106,21 @@ jobs:
             target/wasm32v1-none/release/payflow_vault.wasm
           if-no-files-found: error
 
+  # Fails when a contract outgrows its budget in ci/wasm_budgets.json (#457).
+  # Raising a budget is a reviewed change to that file, with a reason.
+  wasm-size:
+    name: wasm-size-budget
+    runs-on: ubuntu-24.04
+    needs: build
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: wasm-1
+          path: wasm-1
+      - name: Check wasm sizes against budgets
+        run: python3 scripts/check_wasm_size.py wasm-1 ci/wasm_budgets.json
+
   verify-wasm:
     name: verify-wasm-reproducibility
     runs-on: ubuntu-24.04
