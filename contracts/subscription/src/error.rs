@@ -9,195 +9,195 @@ use soroban_sdk::contracterror;
 #[repr(u32)]
 pub enum Error {
     /// The contract has already been initialized.
-    AlreadyInitialized = 2001,
+    AlreadyInitialized = 301,
     /// The contract has not been initialized with required configuration.
-    NotInitialized = 2002,
+    NotInitialized = 302,
     /// The requested mandate ID does not exist in storage.
-    MandateNotFound = 2003,
+    MandateNotFound = 303,
     /// The caller is not the subscriber who opened the mandate.
-    NotSubscriber = 2004,
+    NotSubscriber = 304,
     /// The mandate is not active (paused, cancelled, or completed).
-    MandateNotActive = 2005,
+    MandateNotActive = 305,
     /// The current ledger timestamp is earlier than the mandate's next charge time.
-    NotDue = 2006,
+    NotDue = 306,
     /// The plan is inactive and does not accept subscriptions or upgrades.
-    PlanInactive = 2007,
+    PlanInactive = 307,
     /// The requested protocol fee in basis points exceeds `MAX_FEE_BPS`.
-    FeeTooHigh = 2008,
+    FeeTooHigh = 308,
     /// The mandate has reached its maximum charge count.
-    MaxChargesReached = 2009,
+    MaxChargesReached = 309,
     /// The maximum charge count parameter is invalid.
-    InvalidMaxCharges = 2010,
+    InvalidMaxCharges = 310,
     /// The caller is not the merchant of the mandate.
-    NotMerchant = 2011,
+    NotMerchant = 311,
     /// Fee or tip math would overflow `i128` at this amount.
-    AmountOverflow = 2012,
+    AmountOverflow = 312,
     /// `pause_until` was given a date that has already passed. Pausing must
     /// move billing forwards, never backwards.
-    InvalidUntil = 2013,
+    InvalidUntil = 313,
     /// A refund larger than what the merchant has collected for this mandate.
-    RefundExceedsReceived = 2014,
+    RefundExceedsReceived = 314,
     /// A refund amount that is zero or negative.
-    InvalidAmount = 2015,
+    InvalidAmount = 315,
     /// The plan a mandate is being moved to is denominated in another token.
     /// A mandate's token is frozen when it is opened, so an upgrade can never
     /// change which asset the subscriber pays in.
-    DifferentToken = 2016,
+    DifferentToken = 316,
     /// The plan a mandate is being moved to belongs to another merchant.
     /// Moving between merchants is a cancel and a new subscription, not an
     /// upgrade: the mandate's merchant decides who is paid and who may
     /// refund.
-    DifferentMerchant = 2017,
+    DifferentMerchant = 317,
     /// The estimated end timestamp for a mandate's remaining schedule overflows `u64`.
-    ScheduleOverflow = 2018,
+    ScheduleOverflow = 318,
     /// The seat count is zero, or exceeds the plan's `max_seats`.
-    InvalidSeats = 2019,
+    InvalidSeats = 319,
     /// The seat count was supplied for a plan that is not seat-based, or was
     /// omitted for one that is.
-    SeatsNotApplicable = 2020,
+    SeatsNotApplicable = 320,
     /// `price * seats` overflows `i128`.
-    SeatsOverflow = 2021,
+    SeatsOverflow = 321,
     /// A total-spend cap that is negative.
-    InvalidMaxTotal = 2022,
+    InvalidMaxTotal = 322,
     /// The pause has lasted longer than the maximum pause length frozen into
     /// the mandate, so it can be expired.
-    PauseNotExpired = 2023,
+    PauseNotExpired = 323,
     /// The pause has exceeded its maximum length and must be expired with
     /// `expire_pause`, not resumed or extended.
-    PauseExpired = 2024,
+    PauseExpired = 324,
     /// A batch subscription was given more plans than `MAX_BATCH_PLANS`.
-    BatchTooLarge = 2025,
+    BatchTooLarge = 325,
     /// A batch subscription was given no plans.
-    EmptyBatch = 2026,
+    EmptyBatch = 326,
     /// `subscribe_at` was given a `start` before the current ledger timestamp
     /// or more than `MAX_START_OFFSET` (one year) after it.
-    InvalidStart = 2027,
+    InvalidStart = 327,
     /// A cancellation reason outside the documented `CANCEL_REASON_*` code
     /// set was supplied. The set is closed so an indexer can map every
     /// `Cancelled` event it will ever see without a catch-all branch.
-    InvalidCancelReason = 2028,
+    InvalidCancelReason = 328,
     /// The caller gave a position in `subscriber_mandates` that does not hold
     /// this mandate, so the transfer cannot update the old index in place.
-    InvalidSubscriberIndex = 2029,
+    InvalidSubscriberIndex = 329,
     /// `accept_mandate_owner` was called for a mandate with no pending
     /// transfer, or after the transfer was already accepted.
-    NoPendingTransfer = 2030,
+    NoPendingTransfer = 330,
     /// The address accepting the transfer is not the one the current
     /// subscriber proposed in `propose_mandate_owner`.
-    NotProposedOwner = 2031,
+    NotProposedOwner = 331,
     /// A transfer was proposed to the mandate's current subscriber; a move to
     /// the same address is a no-op and is rejected.
-    SameSubscriber = 2032,
+    SameSubscriber = 332,
     /// The new subscriber already holds the maximum number of mandates its
     /// index can track.
-    MandateIndexFull = 2033,
+    MandateIndexFull = 333,
     /// A new subscription was rejected because the plan is at its
     /// `max_subscribers` seat cap.
-    PlanFull = 2034,
+    PlanFull = 334,
     /// `flag_failed_charge` was called for a due mandate whose charge would
     /// succeed right now: the subscriber's vault covers it. Only a charge
     /// that would really fail can be flagged (#296).
-    ChargeWouldSucceed = 2035,
+    ChargeWouldSucceed = 335,
     /// The plan registry did not return a plan for the requested ID.
-    PlanNotFound = 2036,
+    PlanNotFound = 336,
     /// The vault rejected a deposit or debit. The subscription call fails
     /// without changing mandate state; the vault's own error code is preserved
     /// in the invocation diagnostics.
-    VaultCallFailed = 2037,
+    VaultCallFailed = 337,
     /// The mandate's plan has charging paused by its merchant (#315). The
     /// mandate itself is still open; retry after the merchant resumes.
-    PlanChargesPaused = 2038,
+    PlanChargesPaused = 338,
     /// The admin has paused the protocol (#285). New subscriptions, charges
     /// and plan upgrades are refused until it is resumed; reads,
     /// cancellations, refunds and vault withdrawals are unaffected.
-    ProtocolPaused = 2039,
+    ProtocolPaused = 339,
     /// A refund transfer did not deliver exactly the recorded refund amount,
     /// so the token is unsafe for exact-amount accounting (for example a
     /// fee-on-transfer token). The refund is rolled back.
-    UnexpectedTransferAmount = 2040,
+    UnexpectedTransferAmount = 340,
     /// `accept_admin` was called with no pending admin handover, or after the
     /// proposal was already accepted (#238).
-    PendingAdminNotFound = 2041,
+    PendingAdminNotFound = 341,
     /// The address accepting the admin role is not the one the current admin
     /// proposed in `propose_admin` (#238).
-    NotPendingAdmin = 2042,
+    NotPendingAdmin = 342,
     /// The requested mandate ID has been tombstoned after deletion and cannot
     /// be reused (#368).
-    MandateIdTombstoned = 2043,
+    MandateIdTombstoned = 343,
     /// The requested mandate ID is already assigned to an existing mandate (#368).
-    MandateAlreadyExists = 2044,
+    MandateAlreadyExists = 344,
     /// The requested mandate ID is invalid (mandate IDs start at 1) (#368).
-    InvalidMandateId = 2045,
+    InvalidMandateId = 345,
     /// An active or paused mandate cannot be deleted until it is cancelled or
     /// completed (#368).
-    MandateStillActive = 2046,
+    MandateStillActive = 346,
     /// A configured address is the contract itself or otherwise invalid for
     /// this role (#282).
-    InvalidAddress = 2047,
+    InvalidAddress = 347,
     /// `flag_failed_charge` was called inside the plan's frozen retry window
     /// (#343). The charge may still succeed, so no failure is recorded until
     /// the window closes.
-    RetryWindowActive = 2048,
+    RetryWindowActive = 348,
     /// A `discount_bps` of `10_000` or greater would make the charge amount zero
     /// or negative, which is not a valid price (#37).
-    InvalidDiscount = 2049,
+    InvalidDiscount = 349,
     /// A mandate has entered the `PastDue` lifecycle state: it has missed a
     /// charge and the subscriber's vault balance is too low to settle it (#34).
-    MandatePastDue = 2050,
+    MandatePastDue = 350,
     /// `mark_past_due` was called on a mandate that is not currently due, or
     /// whose vault balance is sufficient to cover the charge (#34).
-    NotPastDue = 2051,
+    NotPastDue = 351,
     /// A mandate was submitted for `report_usage` but it does not belong to
     /// the calling merchant (#35).
-    UsageNotForMerchant = 2052,
+    UsageNotForMerchant = 352,
     /// `report_usage` was called with an amount that exceeds the mandate's
     /// `max_amount` ceiling set at subscription time (#35).
-    UsageExceedsMaxAmount = 2053,
+    UsageExceedsMaxAmount = 353,
     /// `report_usage` was called more than once in the same billing period for
     /// this mandate, which is not allowed (#35).
-    UsageAlreadyReported = 2054,
+    UsageAlreadyReported = 354,
     /// No subscriber-authorized one-off charge is pending.
-    ExtraChargeNotAuthorized = 2055,
+    ExtraChargeNotAuthorized = 355,
     /// A one-off charge exceeds the subscriber-authorized cap.
-    ExtraChargeExceedsCap = 2056,
+    ExtraChargeExceedsCap = 356,
     /// The mandate's one-time extra-charge authorization has already been used.
-    ExtraChargeAlreadyUsed = 2057,
+    ExtraChargeAlreadyUsed = 357,
     /// Cancellation, an upgrade, or a mandate cap would prevent the mandate
     /// from completing its frozen minimum number of billing periods.
-    MinimumCommitmentNotMet = 2058,
+    MinimumCommitmentNotMet = 358,
     /// The subscriber's unreserved vault balance cannot cover one period's
     /// charge for a new mandate.
-    InsufficientBalance = 2059,
+    InsufficientBalance = 359,
     /// The selected token is not accepted by the requested plan.
-    TokenNotAccepted = 2060,
+    TokenNotAccepted = 360,
     /// The mandate's plan has no pre-charge notice window configured, so
     /// there is no `ChargeUpcoming` to emit (#437).
-    ChargeNoticeDisabled = 2061,
+    ChargeNoticeDisabled = 361,
     /// The charge is further away than the plan's pre-charge notice window
     /// (#437); try again once the window opens.
-    ChargeNoticeTooEarly = 2062,
+    ChargeNoticeTooEarly = 362,
     /// The charge is already due, so it is no longer upcoming (#437).
-    ChargeAlreadyDue = 2063,
+    ChargeAlreadyDue = 363,
     /// A `ChargeUpcoming` notice was already emitted for this billing cycle
     /// (#437).
-    ChargeNoticeAlreadySent = 2064,
+    ChargeNoticeAlreadySent = 364,
     /// `cancel_deleted_plan_page` was called for a plan its merchant has not
     /// deleted (#428).
-    PlanNotDeleted = 2065,
+    PlanNotDeleted = 365,
     /// The `admin` argument is not the contract admin (#424).
-    NotAdmin = 2066,
+    NotAdmin = 366,
     /// The `operator` argument is not the configured operator, or none is
     /// configured (#424).
-    NotOperator = 2067,
+    NotOperator = 367,
     /// A batch is empty or above the batch limit, or the requested batch limit
     /// is 0 or above `MAX_CHARGE_BATCH` (#424).
-    InvalidBatchSize = 2068,
+    InvalidBatchSize = 368,
     /// A fee change was scheduled sooner than the minimum delay allows (#426).
-    FeeDelayTooShort = 2069,
+    FeeDelayTooShort = 369,
     /// `activate_fee` was called with no fee change pending (#426).
-    NoPendingFee = 2070,
+    NoPendingFee = 370,
     /// The pending fee change has not reached its `effective_at` ledger (#426).
-    FeeNotEffective = 2071,
+    FeeNotEffective = 371,
 }
 
 impl From<Error> for ErrorCode {

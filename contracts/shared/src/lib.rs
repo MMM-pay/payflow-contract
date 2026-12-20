@@ -35,17 +35,17 @@ pub const MAX_DESCRIPTION_LEN: u32 = 280;
 pub const MIN_CHARGE_AMOUNT: i128 = 100; // 100 stroops = 0.00001 XLM
 
 /// First error code reserved for the plan registry contract.
-pub const PLAN_REGISTRY_ERROR_BASE: u32 = 1_000;
-/// First error code reserved for the subscription contract.
-pub const SUBSCRIPTION_ERROR_BASE: u32 = 2_000;
+pub const PLAN_REGISTRY_ERROR_BASE: u32 = 100;
 /// First error code reserved for the vault contract.
-pub const VAULT_ERROR_BASE: u32 = 3_000;
+pub const VAULT_ERROR_BASE: u32 = 200;
+/// First error code reserved for the subscription contract.
+pub const SUBSCRIPTION_ERROR_BASE: u32 = 300;
 /// Number of codes reserved for each contract. Local error numbers must be
 /// smaller than this so no two contracts can ever return the same code.
-pub const ERROR_RANGE_SIZE: u32 = 1_000;
+pub const ERROR_RANGE_SIZE: u32 = 100;
 
-const _: () = assert!(PLAN_REGISTRY_ERROR_BASE + ERROR_RANGE_SIZE <= SUBSCRIPTION_ERROR_BASE);
-const _: () = assert!(SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE <= VAULT_ERROR_BASE);
+const _: () = assert!(PLAN_REGISTRY_ERROR_BASE + ERROR_RANGE_SIZE <= VAULT_ERROR_BASE);
+const _: () = assert!(VAULT_ERROR_BASE + ERROR_RANGE_SIZE <= SUBSCRIPTION_ERROR_BASE);
 
 /// A Payflow contract family, used to interpret the absolute error codes
 /// returned by the contracts.
@@ -82,12 +82,12 @@ impl ErrorDomain {
     /// The contract that owns `code`, or `None` when the code is outside every
     /// reserved range.
     pub const fn from_code(code: u32) -> Option<Self> {
-        if code >= PLAN_REGISTRY_ERROR_BASE && code < SUBSCRIPTION_ERROR_BASE {
+        if code >= PLAN_REGISTRY_ERROR_BASE && code < VAULT_ERROR_BASE {
             Some(Self::PlanRegistry)
-        } else if code >= SUBSCRIPTION_ERROR_BASE && code < VAULT_ERROR_BASE {
-            Some(Self::Subscription)
-        } else if code >= VAULT_ERROR_BASE && code < VAULT_ERROR_BASE + ERROR_RANGE_SIZE {
+        } else if code >= VAULT_ERROR_BASE && code < SUBSCRIPTION_ERROR_BASE {
             Some(Self::Vault)
+        } else if code >= SUBSCRIPTION_ERROR_BASE && code < SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE {
+            Some(Self::Subscription)
         } else {
             None
         }
@@ -113,7 +113,7 @@ impl ErrorDomain {
 /// use payflow_shared::{ErrorCode, ErrorDomain};
 ///
 /// let code = ErrorCode::from_local(ErrorDomain::Vault, 4);
-/// assert_eq!(code.code(), 3_004);
+/// assert_eq!(code.code(), 204);
 /// assert_eq!(code.domain(), Some(ErrorDomain::Vault));
 /// assert_eq!(code.local(), Some(4));
 /// ```
@@ -321,7 +321,7 @@ mod test {
             0,
             1,
             PLAN_REGISTRY_ERROR_BASE - 1,
-            VAULT_ERROR_BASE + ERROR_RANGE_SIZE,
+            SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE,
         ] {
             let error = ErrorCode::new(code);
             assert_eq!(error.domain(), None);
@@ -331,8 +331,8 @@ mod test {
 
     #[test]
     fn error_code_converts_to_and_from_the_raw_u32() {
-        let code = ErrorCode::from(SUBSCRIPTION_ERROR_BASE + 7);
-        assert_eq!(u32::from(code), SUBSCRIPTION_ERROR_BASE + 7);
+        let code = ErrorCode::from(VAULT_ERROR_BASE + 7);
+        assert_eq!(u32::from(code), VAULT_ERROR_BASE + 7);
         assert_eq!(code.local(), Some(7));
     }
 }
