@@ -86,7 +86,9 @@ impl ErrorDomain {
             Some(Self::PlanRegistry)
         } else if code >= VAULT_ERROR_BASE && code < SUBSCRIPTION_ERROR_BASE {
             Some(Self::Vault)
-        } else if code >= SUBSCRIPTION_ERROR_BASE && code < SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE {
+        } else if code >= SUBSCRIPTION_ERROR_BASE
+            && code < SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE
+        {
             Some(Self::Subscription)
         } else {
             None
