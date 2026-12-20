@@ -154,7 +154,42 @@ export const Error = {
    * `__constructor` was given a cooldown above `MAX_COOLDOWN_LEDGERS`
    * (#430).
    */
-  3031 : { message: "InvalidCooldown" }
+  3031 : { message: "InvalidCooldown" },
+  /**
+   * `__constructor` was given an inconsistent recovery configuration: no
+   * addresses with a non-zero threshold or delay, a threshold outside
+   * `1..=addresses.len()`, a zero delay, or duplicate addresses (#506).
+   */
+  3032 : { message: "InvalidRecoveryConfig" },
+  /**
+   * A recovery entry point was called on a vault deployed without recovery
+   * addresses (#506).
+   */
+  3033 : { message: "RecoveryNotConfigured" },
+  /**
+   * A recovery signer is not one of the configured recovery addresses
+   * (#506).
+   */
+  3034 : { message: "NotRecoveryAddress" },
+  /**
+   * Fewer than the configured threshold of recovery addresses signed the
+   * recovery request (#506).
+   */
+  3035 : { message: "InsufficientRecoverySignatures" },
+  /**
+   * The same recovery address was supplied more than once to
+   * `initiate_recovery` (#506).
+   */
+  3036 : { message: "DuplicateRecoverySigner" },
+  /**
+   * No recovery request is pending (#506).
+   */
+  3037 : { message: "NoPendingRecovery" },
+  /**
+   * `complete_recovery` was called before the configured delay elapsed
+   * (#506).
+   */
+  3038 : { message: "RecoveryDelayNotElapsed" }
 }
 
 /**
@@ -204,6 +239,41 @@ export interface UpgradeRecord {
    * Hash of the new wasm code.
    */
   wasm_hash: Uint8Array;
+}
+
+/**
+ * Optional social-recovery configuration fixed when the vault is deployed
+ * (#506). `threshold` of the `addresses` must authorize a recovery, and the
+ * recovery takes effect only after `delay_secs` seconds.
+ */
+export interface RecoveryConfig {
+  /**
+   * Addresses allowed to sign a recovery request.
+   */
+  addresses: Array<string>;
+  /**
+   * Seconds between initiating a recovery and being able to complete it.
+   */
+  delay_secs: bigint;
+  /**
+   * Number of distinct recovery addresses (M) needed to start a recovery.
+   */
+  threshold: number;
+}
+
+/**
+ * A recovery request that has collected its M-of-N signatures and is waiting
+ * for its time delay to elapse (#506).
+ */
+export interface PendingRecovery {
+  /**
+   * Unix timestamp in seconds after which the recovery may complete.
+   */
+  execute_after: bigint;
+  /**
+   * Address that becomes the vault owner when the recovery completes.
+   */
+  new_owner: string;
 }
 
 /**
@@ -471,6 +541,62 @@ export interface EmergencyWithdrawEvent {
 }
 
 /**
+ * Emitted when the current vault owner cancels a pending recovery during its
+ * delay (#506).
+ */
+export interface RecoveryCancelledEvent {
+  name: "RecoveryCancelled";
+  data: {
+    /**
+     * Owner that cancelled the pending recovery.
+     */
+    owner: string;
+  };
+}
+
+/**
+ * Emitted when a pending recovery completes its delay and moves vault
+ * ownership to the recovered address (#506).
+ */
+export interface RecoveryCompletedEvent {
+  name: "RecoveryCompleted";
+  data: {
+    /**
+     * Vault owner before the recovery completed.
+     */
+    old_owner: string;
+    /**
+     * New vault owner after the recovery completed.
+     */
+    new_owner: string;
+  };
+}
+
+/**
+ * Emitted when the configured recovery addresses start transferring vault
+ * ownership (#506). The change does not happen yet: `execute_after` is the
+ * Unix timestamp after which `complete_recovery` may apply it, and the
+ * current owner may cancel in the meantime.
+ */
+export interface RecoveryInitiatedEvent {
+  name: "RecoveryInitiated";
+  data: {
+    /**
+     * Current vault owner at the time the recovery started.
+     */
+    owner: string;
+    /**
+     * Address that will become the vault owner when the recovery completes.
+     */
+    new_owner: string;
+    /**
+     * Unix timestamp in seconds after which the recovery can complete.
+     */
+    execute_after?: bigint;
+  };
+}
+
+/**
  * Emitted alongside `Withdraw` when a subscriber takes their full balance
  * back within the cooldown that follows a deposit (#430).
  */
@@ -561,5 +687,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | DepositCapSetEvent | MinBalanceSetEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | CooldownWithdrawalEvent | WithdrawalCosignerSetEvent | LargeWithdrawalThresholdSetEvent;
+    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | DepositCapSetEvent | MinBalanceSetEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | RecoveryCancelledEvent | RecoveryCompletedEvent | RecoveryInitiatedEvent | CooldownWithdrawalEvent | WithdrawalCosignerSetEvent | LargeWithdrawalThresholdSetEvent;
     

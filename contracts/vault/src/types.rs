@@ -1,6 +1,6 @@
 //! Storage keys for the vault contract.
 
-use soroban_sdk::{contracttype, String};
+use soroban_sdk::{contracttype, Address, String, Vec};
 
 // Keep the historical types::DataKey path available to existing consumers.
 pub use crate::storage_keys::DataKey;
@@ -47,6 +47,31 @@ pub struct ReserveUpdate {
     pub mandate_id: u64,
     /// New reserved amount; zero releases the reserve.
     pub amount: i128,
+}
+
+/// Optional social-recovery configuration fixed when the vault is deployed
+/// (#506). `threshold` of the `addresses` must authorize a recovery, and the
+/// recovery takes effect only after `delay_secs` seconds.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecoveryConfig {
+    /// Addresses allowed to sign a recovery request.
+    pub addresses: Vec<Address>,
+    /// Number of distinct recovery addresses (M) needed to start a recovery.
+    pub threshold: u32,
+    /// Seconds between initiating a recovery and being able to complete it.
+    pub delay_secs: u64,
+}
+
+/// A recovery request that has collected its M-of-N signatures and is waiting
+/// for its time delay to elapse (#506).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingRecovery {
+    /// Address that becomes the vault owner when the recovery completes.
+    pub new_owner: Address,
+    /// Unix timestamp in seconds after which the recovery may complete.
+    pub execute_after: u64,
 }
 
 /// A single contract upgrade record.

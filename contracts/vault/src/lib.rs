@@ -15,7 +15,7 @@
 //!
 //! | Entry point | Instance reads | Instance writes | Persistent reads | Persistent writes | Notes |
 //! |---|---|---|---|---|---|
-//! | `__constructor` | 0 | 2 (Admin, ReserveCapBps) | 0 | 0 | Extends instance TTL |
+//! | `__constructor` | 0 | 3–4 (Admin, ReserveCapBps, CooldownLedgers, optional RecoveryConfig) | 0 | 0 | Extends instance TTL |
 //! | `set_subscription` | 1 (Admin) | 1 (Subscription) | 0 | 0 | Admin only, extends instance TTL |
 //! | `set_allowlist_enabled` | 1 (Admin) | 1 (AllowlistEnabled) | 0 | 0 | Admin only, extends instance TTL |
 //! | `set_token_allowed` | 1 (Admin) | 0 | 0 | 1 (TokenAllowed) | Admin only, extends persistent TTL |
@@ -52,6 +52,10 @@
 //! | `propose_admin` | 1 (Admin) | 1 (PendingAdmin) | 0 | 0 | Extends instance TTL |
 //! | `accept_admin` | 2 (Admin, PendingAdmin) | 1 (Admin) | 0 | 0 | Removes PendingAdmin; extends instance TTL |
 //! | `admin` | 1 (Admin) | 0 | 0 | 0 | |
+//! | `initiate_recovery` | 1 (Admin) | 1 (PendingRecovery) | 0 | 0 | M-of-N recovery signers authorize (#506), extends instance TTL |
+//! | `complete_recovery` | 2 (Admin, PendingRecovery) | 1 (Admin, removes PendingRecovery/PendingAdmin) | 0 | 0 | Permissionless after delay (#506), extends instance TTL |
+//! | `cancel_recovery` | 1 (Admin) | 0 (removes PendingRecovery) | 0 | 0 | Owner only (#506), extends instance TTL |
+//! | `recovery_config` / `pending_recovery` | 1 | 0 | 0 | 0 | |
 //! | `upgrade_wasm` | 1 (Admin) | 0 | 0 | 0 | Extends instance TTL |
 
 #![no_std]
@@ -82,11 +86,14 @@ mod test_events;
 pub use error::Error;
 pub use events::{
     ContractUpgraded, CooldownWithdrawal, Debit, DelegatedDeposit, Deposit, DepositCapSet,
-    EmergencyWithdraw, LargeWithdrawalThresholdSet, MinBalanceSet, OperatorSet, ReserveSet,
-    Withdraw, WithdrawTo, WithdrawalCosignerSet,
+    EmergencyWithdraw, LargeWithdrawalThresholdSet, MinBalanceSet, OperatorSet, RecoveryCancelled,
+    RecoveryCompleted, RecoveryInitiated, ReserveSet, Withdraw, WithdrawTo, WithdrawalCosignerSet,
 };
 pub use payflow_shared::ContractHealth;
-pub use types::{DataKey, OperationWindow, ReserveUpdate, SpendLimit, SpendWindow, UpgradeRecord};
+pub use types::{
+    DataKey, OperationWindow, PendingRecovery, RecoveryConfig, ReserveUpdate, SpendLimit,
+    SpendWindow, UpgradeRecord,
+};
 
 use soroban_sdk::{
     contract, contractimpl, token, Address, BytesN, ContractExecutable, Env, String, Vec,
@@ -147,8 +154,9 @@ mod contract {
         contract, contractimpl, token, Address, BytesN, ContractExecutable, ContractHealth,
         ContractUpgraded, CooldownWithdrawal, DataKey, Debit, DelegatedDeposit, Deposit,
         DepositCapSet, EmergencyWithdraw, Env, Error, LargeWithdrawalThresholdSet, MinBalanceSet,
-        OperationWindow, OperatorSet, ReserveSet, ReserveUpdate, SpendLimit, SpendWindow, String,
-        UpgradeRecord, Vec, Withdraw, WithdrawTo, WithdrawalCosignerSet, BPS_DENOMINATOR,
+        OperationWindow, OperatorSet, PendingRecovery, RecoveryCancelled, RecoveryCompleted,
+        RecoveryConfig, RecoveryInitiated, ReserveSet, ReserveUpdate, SpendLimit, SpendWindow,
+        String, UpgradeRecord, Vec, Withdraw, WithdrawTo, WithdrawalCosignerSet, BPS_DENOMINATOR,
         DEFAULT_COOLDOWN_LEDGERS, DEFAULT_RESERVE_CAP_BPS, INSTANCE_BUMP, INSTANCE_THRESHOLD,
         MAX_BALANCES_PER_CALL, MAX_COOLDOWN_LEDGERS, MAX_RESERVE_UPDATES,
         MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP, PERSIST_THRESHOLD,
@@ -204,15 +212,29 @@ mod contract {
         /// included (#430). [`DEFAULT_COOLDOWN_LEDGERS`] is 24 hours and `0`
         /// turns the window off.
         ///
+        /// `recovery_addresses`, `recovery_threshold` and `recovery_delay_secs`
+        /// configure optional social recovery of the owner role (#506). An
+        /// empty address list disables recovery and requires both the
+        /// threshold and delay to be 0. Otherwise at least `recovery_threshold`
+        /// of the distinct addresses must authorize a recovery, and the
+        /// recovery can complete only after `recovery_delay_secs` seconds.
+        ///
         /// # Errors
         /// Returns [`Error::InvalidReserveCap`] if `reserve_cap_bps > 10_000`,
-        /// or [`Error::InvalidCooldown`] if `cooldown_ledgers` exceeds
-        /// [`MAX_COOLDOWN_LEDGERS`].
+        /// [`Error::InvalidCooldown`] if `cooldown_ledgers` exceeds
+        /// [`MAX_COOLDOWN_LEDGERS`], [`Error::InvalidRecoveryConfig`] for an
+        /// inconsistent recovery configuration (no addresses with a non-zero
+        /// threshold or delay, a threshold outside `1..=addresses.len()`, a
+        /// zero delay, or duplicate addresses), or [`Error::InvalidAddress`]
+        /// if a recovery address is this vault or the zero address.
         pub fn __constructor(
             env: Env,
             admin: Address,
             reserve_cap_bps: u32,
             cooldown_ledgers: u32,
+            recovery_addresses: Vec<Address>,
+            recovery_threshold: u32,
+            recovery_delay_secs: u64,
         ) -> Result<(), Error> {
             if reserve_cap_bps > BPS_DENOMINATOR {
                 return Err(Error::InvalidReserveCap);
@@ -220,6 +242,12 @@ mod contract {
             if cooldown_ledgers > MAX_COOLDOWN_LEDGERS {
                 return Err(Error::InvalidCooldown);
             }
+            Self::validate_recovery_config(
+                &env,
+                &recovery_addresses,
+                recovery_threshold,
+                recovery_delay_secs,
+            )?;
 
             env.storage().instance().set(&DataKey::Admin, &admin);
             env.storage()
@@ -228,6 +256,16 @@ mod contract {
             env.storage()
                 .instance()
                 .set(&DataKey::CooldownLedgers, &cooldown_ledgers);
+            if !recovery_addresses.is_empty() {
+                env.storage().instance().set(
+                    &DataKey::RecoveryConfig,
+                    &RecoveryConfig {
+                        addresses: recovery_addresses,
+                        threshold: recovery_threshold,
+                        delay_secs: recovery_delay_secs,
+                    },
+                );
+            }
             env.storage()
                 .instance()
                 .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
@@ -1485,6 +1523,9 @@ mod contract {
 
             env.storage().instance().set(&DataKey::Admin, &new_admin);
             env.storage().instance().remove(&DataKey::PendingAdmin);
+            // A new owner must not be immediately removable by a recovery the
+            // previous owner left pending.
+            env.storage().instance().remove(&DataKey::PendingRecovery);
             env.storage()
                 .instance()
                 .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
@@ -1495,6 +1536,165 @@ mod contract {
         /// Admin address configured for this vault.
         pub fn admin(env: Env) -> Result<Address, Error> {
             load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)
+        }
+
+        /// Start a social recovery of the vault owner role (#506).
+        ///
+        /// `signers` must contain at least the threshold of distinct recovery
+        /// addresses configured at deployment, and every one of them must
+        /// authorize this call. The request records `new_owner` and the Unix
+        /// timestamp after which [`Vault::complete_recovery`] may transfer
+        /// ownership. A new request replaces any pending one and restarts the
+        /// delay. The current owner can cancel during the delay with
+        /// [`Vault::cancel_recovery`].
+        ///
+        /// # Auth
+        /// Requires authorization from every address in `signers`.
+        ///
+        /// # Events
+        /// Emits [`RecoveryInitiated`].
+        ///
+        /// # Errors
+        /// Returns [`Error::RecoveryNotConfigured`] if no recovery addresses
+        /// were configured at deployment, [`Error::InvalidAddress`] if
+        /// `new_owner` is the current owner, this vault, or the zero address,
+        /// [`Error::InsufficientRecoverySignatures`] if `signers` has fewer
+        /// entries than the threshold, [`Error::DuplicateRecoverySigner`] if a
+        /// signer appears twice, or [`Error::NotRecoveryAddress`] if any
+        /// signer is not a configured recovery address.
+        pub fn initiate_recovery(
+            env: Env,
+            signers: Vec<Address>,
+            new_owner: Address,
+        ) -> Result<(), Error> {
+            let config = Self::read_recovery_config(&env).ok_or(Error::RecoveryNotConfigured)?;
+            let owner: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+
+            Self::require_recipient(&env, &new_owner)?;
+            if new_owner == owner || new_owner == env.current_contract_address() {
+                return Err(Error::InvalidAddress);
+            }
+            if signers.len() < config.threshold {
+                return Err(Error::InsufficientRecoverySignatures);
+            }
+
+            // Validate every signer before collecting any authorization so a
+            // bad entry in the list fails without depending on auth state.
+            let mut seen = soroban_sdk::Map::<Address, bool>::new(&env);
+            for signer in signers.iter() {
+                if seen.contains_key(signer.clone()) {
+                    return Err(Error::DuplicateRecoverySigner);
+                }
+                if !config.addresses.contains(&signer) {
+                    return Err(Error::NotRecoveryAddress);
+                }
+                seen.set(signer, true);
+            }
+            for signer in signers.iter() {
+                signer.require_auth();
+            }
+
+            let execute_after = env.ledger().timestamp().saturating_add(config.delay_secs);
+            env.storage().instance().set(
+                &DataKey::PendingRecovery,
+                &PendingRecovery {
+                    new_owner: new_owner.clone(),
+                    execute_after,
+                },
+            );
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+
+            RecoveryInitiated {
+                owner,
+                new_owner,
+                execute_after,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Complete a pending social recovery after its delay has elapsed
+        /// (#506). Transfers the vault owner role to the `new_owner` recorded
+        /// by [`Vault::initiate_recovery`] and clears any pending admin
+        /// handover, so an old proposal cannot resurface after the recovery.
+        ///
+        /// Permissionless once the delay has passed: the M-of-N signatures
+        /// were already checked when the recovery started, so anyone can
+        /// trigger completion.
+        ///
+        /// # Events
+        /// Emits [`RecoveryCompleted`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NoPendingRecovery`] if no recovery is pending, or
+        /// [`Error::RecoveryDelayNotElapsed`] if the delay has not passed yet.
+        pub fn complete_recovery(env: Env) -> Result<(), Error> {
+            let pending: PendingRecovery = env
+                .storage()
+                .instance()
+                .get(&DataKey::PendingRecovery)
+                .ok_or(Error::NoPendingRecovery)?;
+            if env.ledger().timestamp() < pending.execute_after {
+                return Err(Error::RecoveryDelayNotElapsed);
+            }
+
+            let old_owner: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            env.storage()
+                .instance()
+                .set(&DataKey::Admin, &pending.new_owner);
+            env.storage().instance().remove(&DataKey::PendingRecovery);
+            env.storage().instance().remove(&DataKey::PendingAdmin);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+
+            RecoveryCompleted {
+                old_owner,
+                new_owner: pending.new_owner,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Cancel a pending social recovery during its delay (#506). Only the
+        /// current vault owner may cancel, so the owner can stop a recovery
+        /// they did not request while their key is still available.
+        ///
+        /// # Auth
+        /// Requires authorization from the current vault owner.
+        ///
+        /// # Events
+        /// Emits [`RecoveryCancelled`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NoPendingRecovery`] if no recovery is pending.
+        pub fn cancel_recovery(env: Env) -> Result<(), Error> {
+            let owner = Self::require_admin(&env)?;
+            if !env.storage().instance().has(&DataKey::PendingRecovery) {
+                return Err(Error::NoPendingRecovery);
+            }
+            env.storage().instance().remove(&DataKey::PendingRecovery);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+
+            RecoveryCancelled { owner }.publish(&env);
+            Ok(())
+        }
+
+        /// The social-recovery configuration fixed at deployment, or `None`
+        /// when recovery is disabled (#506).
+        pub fn recovery_config(env: Env) -> Option<RecoveryConfig> {
+            Self::read_recovery_config(&env)
+        }
+
+        /// The recovery request waiting for its delay, if any (#506).
+        pub fn pending_recovery(env: Env) -> Option<PendingRecovery> {
+            env.storage().instance().get(&DataKey::PendingRecovery)
         }
 
         /// Replace this contract's wasm with code at `new_wasm_hash`. Only the
@@ -2153,6 +2353,42 @@ mod contract {
             let bps = i128::from(Self::read_reserve_cap_bps(env));
             let denominator = i128::from(BPS_DENOMINATOR);
             (balance / denominator) * bps + (balance % denominator) * bps / denominator
+        }
+
+        fn validate_recovery_config(
+            env: &Env,
+            addresses: &Vec<Address>,
+            threshold: u32,
+            delay_secs: u64,
+        ) -> Result<(), Error> {
+            if addresses.is_empty() {
+                if threshold != 0 || delay_secs != 0 {
+                    return Err(Error::InvalidRecoveryConfig);
+                }
+                return Ok(());
+            }
+            if threshold == 0 || threshold > addresses.len() || delay_secs == 0 {
+                return Err(Error::InvalidRecoveryConfig);
+            }
+
+            let vault = env.current_contract_address();
+            let zero_account = Address::from_str(env, ZERO_ACCOUNT);
+            let zero_contract = Address::from_str(env, ZERO_CONTRACT);
+            let mut seen = soroban_sdk::Map::<Address, bool>::new(env);
+            for address in addresses.iter() {
+                if address == vault || address == zero_account || address == zero_contract {
+                    return Err(Error::InvalidAddress);
+                }
+                if seen.contains_key(address.clone()) {
+                    return Err(Error::InvalidRecoveryConfig);
+                }
+                seen.set(address, true);
+            }
+            Ok(())
+        }
+
+        fn read_recovery_config(env: &Env) -> Option<RecoveryConfig> {
+            env.storage().instance().get(&DataKey::RecoveryConfig)
         }
 
         fn require_admin(env: &Env) -> Result<Address, Error> {

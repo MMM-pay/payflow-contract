@@ -1,4 +1,4 @@
-import {Error, ContractHealth, SpendLimit, ReserveUpdate, UpgradeRecord, ContractEvent} from './types.js';
+import {Error, ContractHealth, SpendLimit, ReserveUpdate, RecoveryConfig, UpgradeRecord, PendingRecovery, ContractEvent} from './types.js';
 import {Result, Spec, AssembledTransaction, Client as ContractClient, ClientOptions as ContractClientOptions, MethodOptions, ExternalExecutableRef} from '@stellar/stellar-sdk/contract';
 import {Address, xdr} from '@stellar/stellar-sdk';
 
@@ -417,6 +417,26 @@ export interface Client {
    */
   reserved_total(args: { user: string | Address; token: string | Address }, options?: MethodOptions): Promise<AssembledTransaction<bigint>>;
   /**
+   * Cancel a pending social recovery during its delay (#506). Only the
+   * current vault owner may cancel, so the owner can stop a recovery
+   * they did not request while their key is still available.
+   *
+   * # Auth
+   * Requires authorization from the current vault owner.
+   *
+   * # Events
+   * Emits [`RecoveryCancelled`].
+   *
+   * # Errors
+   * Returns [`Error::NoPendingRecovery`] if no recovery is pending.
+   */
+  cancel_recovery(options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
+  /**
+   * The social-recovery configuration fixed at deployment, or `None`
+   * when recovery is disabled (#506).
+   */
+  recovery_config(options?: MethodOptions): Promise<AssembledTransaction<RecoveryConfig | null>>;
+  /**
    * The largest share of a subscriber's balance that may be reserved,
    * in basis points, as fixed when this vault was deployed (#348).
    */
@@ -509,6 +529,10 @@ export interface Client {
    */
   cooldown_ledgers(options?: MethodOptions): Promise<AssembledTransaction<number>>;
   /**
+   * The recovery request waiting for its delay, if any (#506).
+   */
+  pending_recovery(options?: MethodOptions): Promise<AssembledTransaction<PendingRecovery | null>>;
+  /**
    * Point the vault at the subscription contract allowed to debit it.
    *
    * # Auth
@@ -530,6 +554,51 @@ export interface Client {
    * on.
    */
   allowlist_enabled(options?: MethodOptions): Promise<AssembledTransaction<boolean>>;
+  /**
+   * Complete a pending social recovery after its delay has elapsed
+   * (#506). Transfers the vault owner role to the `new_owner` recorded
+   * by [`Vault::initiate_recovery`] and clears any pending admin
+   * handover, so an old proposal cannot resurface after the recovery.
+   *
+   * Permissionless once the delay has passed: the M-of-N signatures
+   * were already checked when the recovery started, so anyone can
+   * trigger completion.
+   *
+   * # Events
+   * Emits [`RecoveryCompleted`].
+   *
+   * # Errors
+   * Returns [`Error::NoPendingRecovery`] if no recovery is pending, or
+   * [`Error::RecoveryDelayNotElapsed`] if the delay has not passed yet.
+   */
+  complete_recovery(options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
+  /**
+   * Start a social recovery of the vault owner role (#506).
+   *
+   * `signers` must contain at least the threshold of distinct recovery
+   * addresses configured at deployment, and every one of them must
+   * authorize this call. The request records `new_owner` and the Unix
+   * timestamp after which [`Vault::complete_recovery`] may transfer
+   * ownership. A new request replaces any pending one and restarts the
+   * delay. The current owner can cancel during the delay with
+   * [`Vault::cancel_recovery`].
+   *
+   * # Auth
+   * Requires authorization from every address in `signers`.
+   *
+   * # Events
+   * Emits [`RecoveryInitiated`].
+   *
+   * # Errors
+   * Returns [`Error::RecoveryNotConfigured`] if no recovery addresses
+   * were configured at deployment, [`Error::InvalidAddress`] if
+   * `new_owner` is the current owner, this vault, or the zero address,
+   * [`Error::InsufficientRecoverySignatures`] if `signers` has fewer
+   * entries than the threshold, [`Error::DuplicateRecoverySigner`] if a
+   * signer appears twice, or [`Error::NotRecoveryAddress`] if any
+   * signer is not a configured recovery address.
+   */
+  initiate_recovery(args: { signers: Array<string | Address>; new_owner: string | Address }, options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
   /**
    * Add or remove one token from the allowlist. Removing a token blocks
    * new deposits of it; balances already held can still be withdrawn, so
@@ -725,7 +794,7 @@ export class Client extends ContractClient {
   constructor(public readonly options: ContractClientOptions) {
     super(
       new Spec([
-        "AAAABAAAACZFcnJvcnMgcmV0dXJuZWQgYnkgdGhlIHZhdWx0IGNvbnRyYWN0LgAAAAAAAAAAAAVFcnJvcgAAAAAAAB8AAAAqVGhlIGNvbnRyYWN0IGhhcyBhbHJlYWR5IGJlZW4gaW5pdGlhbGl6ZWQuAAAAAAASQWxyZWFkeUluaXRpYWxpemVkAAAAAAu5AAAANFRoZSBjb250cmFjdCBoYXMgbm90IGJlZW4gaW5pdGlhbGl6ZWQgd2l0aCBhbiBhZG1pbi4AAAAOTm90SW5pdGlhbGl6ZWQAAAAAC7oAAABCQW4gYW1vdW50IHdh" +
+        "AAAABAAAACZFcnJvcnMgcmV0dXJuZWQgYnkgdGhlIHZhdWx0IGNvbnRyYWN0LgAAAAAAAAAAAAVFcnJvcgAAAAAAACYAAAAqVGhlIGNvbnRyYWN0IGhhcyBhbHJlYWR5IGJlZW4gaW5pdGlhbGl6ZWQuAAAAAAASQWxyZWFkeUluaXRpYWxpemVkAAAAAAu5AAAANFRoZSBjb250cmFjdCBoYXMgbm90IGJlZW4gaW5pdGlhbGl6ZWQgd2l0aCBhbiBhZG1pbi4AAAAOTm90SW5pdGlhbGl6ZWQAAAAAC7oAAABCQW4gYW1vdW50IHdh" +
         "cyB6ZXJvIG9yIG5lZ2F0aXZlLCBvciBhbiBpbnZhbGlkIHBhcmFtZXRlciB3YXMgZ2l2ZW4uAAAAAAANSW52YWxpZEFtb3VudAAAAAAAC7sAAABMVGhlIHVzZXIncyBzcGVuZGFibGUgdmF1bHQgYmFsYW5jZSBpcyBpbnN1ZmZpY2llbnQgZm9yIHRoZSByZXF1ZXN0ZWQgYW1vdW50LgAAABNJbnN1ZmZpY2llbnRCYWxhbmNlAAAAC7wAAAA1Tm8gc3Vic2NyaXB0aW9uIGNvbnRyYWN0IGFkZHJlc3MgaGFzIGJlZW4gY29uZmln" +
         "dXJlZC4AAAAAAAASU3Vic2NyaXB0aW9uTm90U2V0AAAAAAu9AAAAdlRoZSBhbGxvd2xpc3QgaXMgZW5hYmxlZCBhbmQgdGhpcyB0b2tlbiBpcyBub3Qgb24gaXQuIERlcG9zaXRzIG9mCnVubGlzdGVkIHRva2VucyBhcmUgcmVqZWN0ZWQ7IHdpdGhkcmF3YWxzIG5ldmVyIGFyZS4AAAAAAA9Ub2tlbk5vdEFsbG93ZWQAAAALvgAAAMhUaGUgZGVwb3NpdCB3b3VsZCB0YWtlIHRoZSBzdWJzY3JpYmVyJ3MgYmFsYW5jZSBmb3Ig" +
         "dGhpcyB0b2tlbiBhYm92ZQp0aGUgY2FwIHRoZSBhZG1pbiBzZXQuIEEgY2FwIG9mIDAgbWVhbnMgdW5saW1pdGVkLCBzbyB0aGlzIGVycm9yIG9ubHkKZmlyZXMgd2hpbGUgYSBjYXAgaXMgaW4gZm9yY2UuIFdpdGhkcmF3YWxzIGFyZSBuZXZlciBibG9ja2VkLgAAABJEZXBvc2l0Q2FwRXhjZWVkZWQAAAAAC78AAACTVGhlIHN1YnNjcmliZXIgaGFzIG5vdCBvcHRlZCBpbiB0byBhbGxvd2FuY2UgdG9wLXVwIGZvciB0aGlz" +
@@ -743,12 +812,21 @@ export class Client extends ContractClient {
         "bnRhaW5zIG5vIGVudHJpZXMuAAAAAAARRW1wdHlSZXNlcnZlQmF0Y2gAAAAAAAvQAAAANEEgYnVsayByZXNlcnZlIHVwZGF0ZSBleGNlZWRzIGBNQVhfUkVTRVJWRV9VUERBVEVTYC4AAAAUUmVzZXJ2ZUJhdGNoVG9vTGFyZ2UAAAvRAAAAP0EgYnVsayByZXNlcnZlIHVwZGF0ZSBjb250YWlucyB0aGUgc2FtZSBtYW5kYXRlIG1vcmUgdGhhbiBvbmNlLgAAAAAQRHVwbGljYXRlUmVzZXJ2ZQAAC9IAAADEQSBgd2l0aGRyYXdg" +
         "IG9yIGB3aXRoZHJhd190b2Agd291bGQgbGVhdmUgdGhlIHN1YnNjcmliZXIncyBiYWxhbmNlIGZvcgp0aGUgdG9rZW4gYmVsb3cgdGhlIGFkbWluLWNvbmZpZ3VyZWQgbWluaW11bSAoIzQzMikuIGB3aXRoZHJhd19hbGxgLAp0aGUgZGVsaWJlcmF0ZSBmdWxsIGV4aXQsIGlzIG5vdCBzdWJqZWN0IHRvIHRoZSBtaW5pbXVtLgAAAA9CZWxvd01pbkJhbGFuY2UAAAAL0wAAAF9gZGVwb3NpdF9mb3JgIHdhcyBjYWxsZWQgYnkg" +
         "YW4gYWNjb3VudCB0aGF0IGlzIG5vdCB0aGUgc3Vic2NyaWJlcidzCmRlc2lnbmF0ZWQgb3BlcmF0b3IgKCM0MzEpLgAAAAALTm90T3BlcmF0b3IAAAAL1AAAAE5UaGUgYGFkbWluYCBwYXNzZWQgdG8gYW4gYWRtaW4gZW50cnkgcG9pbnQgaXMgbm90IHRoZSBjb25maWd1cmVkCmFkbWluICgjNDMyKS4AAAAAAAhOb3RBZG1pbgAAC9UAAABVYHJlbW92ZV93aXRoZHJhd2FsX2Nvc2lnbmVyYCB3YXMgY2FsbGVkIGZvciBhIHN1" +
-        "YnNjcmliZXIgd2hvIGhhcyBubwpjby1zaWduZXIgKCM0MzMpLgAAAAAAAA5Db3NpZ25lck5vdFNldAAAAAAL1gAAAElgX19jb25zdHJ1Y3RvcmAgd2FzIGdpdmVuIGEgY29vbGRvd24gYWJvdmUgYE1BWF9DT09MRE9XTl9MRURHRVJTYAooIzQzMCkuAAAAAAAAD0ludmFsaWRDb29sZG93bgAAAAvX",
+        "YnNjcmliZXIgd2hvIGhhcyBubwpjby1zaWduZXIgKCM0MzMpLgAAAAAAAA5Db3NpZ25lck5vdFNldAAAAAAL1gAAAElgX19jb25zdHJ1Y3RvcmAgd2FzIGdpdmVuIGEgY29vbGRvd24gYWJvdmUgYE1BWF9DT09MRE9XTl9MRURHRVJTYAooIzQzMCkuAAAAAAAAD0ludmFsaWRDb29sZG93bgAAAAvXAAAAymBfX2NvbnN0cnVjdG9yYCB3YXMgZ2l2ZW4gYW4gaW5jb25zaXN0ZW50IHJlY292ZXJ5IGNvbmZpZ3VyYXRpb246IG5v" +
+        "CmFkZHJlc3NlcyB3aXRoIGEgbm9uLXplcm8gdGhyZXNob2xkIG9yIGRlbGF5LCBhIHRocmVzaG9sZCBvdXRzaWRlCmAxLi49YWRkcmVzc2VzLmxlbigpYCwgYSB6ZXJvIGRlbGF5LCBvciBkdXBsaWNhdGUgYWRkcmVzc2VzICgjNTA2KS4AAAAAABVJbnZhbGlkUmVjb3ZlcnlDb25maWcAAAAAAAvYAAAAWEEgcmVjb3ZlcnkgZW50cnkgcG9pbnQgd2FzIGNhbGxlZCBvbiBhIHZhdWx0IGRlcGxveWVkIHdpdGhvdXQgcmVjb3Zl" +
+        "cnkKYWRkcmVzc2VzICgjNTA2KS4AAAAVUmVjb3ZlcnlOb3RDb25maWd1cmVkAAAAAAAL2QAAAElBIHJlY292ZXJ5IHNpZ25lciBpcyBub3Qgb25lIG9mIHRoZSBjb25maWd1cmVkIHJlY292ZXJ5IGFkZHJlc3NlcwooIzUwNikuAAAAAAAAEk5vdFJlY292ZXJ5QWRkcmVzcwAAAAAL2gAAAF1GZXdlciB0aGFuIHRoZSBjb25maWd1cmVkIHRocmVzaG9sZCBvZiByZWNvdmVyeSBhZGRyZXNzZXMgc2lnbmVkIHRoZQpyZWNvdmVy" +
+        "eSByZXF1ZXN0ICgjNTA2KS4AAAAAAAAeSW5zdWZmaWNpZW50UmVjb3ZlcnlTaWduYXR1cmVzAAAAAAvbAAAAVFRoZSBzYW1lIHJlY292ZXJ5IGFkZHJlc3Mgd2FzIHN1cHBsaWVkIG1vcmUgdGhhbiBvbmNlIHRvCmBpbml0aWF0ZV9yZWNvdmVyeWAgKCM1MDYpLgAAABdEdXBsaWNhdGVSZWNvdmVyeVNpZ25lcgAAAAvcAAAAJk5vIHJlY292ZXJ5IHJlcXVlc3QgaXMgcGVuZGluZyAoIzUwNikuAAAAAAARTm9QZW5kaW5nUmVj" +
+        "b3ZlcnkAAAAAAAvdAAAASmBjb21wbGV0ZV9yZWNvdmVyeWAgd2FzIGNhbGxlZCBiZWZvcmUgdGhlIGNvbmZpZ3VyZWQgZGVsYXkgZWxhcHNlZAooIzUwNikuAAAAAAAXUmVjb3ZlcnlEZWxheU5vdEVsYXBzZWQAAAAL3g==",
         "AAAAAQAAAMpBIHN1YnNjcmliZXIncyBvcHRpb25hbCBjZWlsaW5nIG9uIHRvdGFsIGRlYml0cyBwZXIgZml4ZWQgdGltZSB3aW5kb3csCmFjcm9zcyBhbGwgb2YgdGhlaXIgbWFuZGF0ZXMgZm9yIG9uZSB0b2tlbi4gU2V0IGJ5IHRoZSBzdWJzY3JpYmVyCnRoZW1zZWx2ZXM7IGl0IGNhbiBvbmx5IGV2ZXIgbWFrZSBjaGFyZ2VzIGZhaWwsIG5ldmVyIG1vdmUgZnVuZHMuAAAAAAAAAAAAClNwZW5kTGltaXQAAAAAAAIAAACC" +
         "TWF4aW11bSB0b3RhbCBkZWJpdCB3aXRoaW4gb25lIHdpbmRvdywgaW4gdGhlIHRva2VuJ3Mgc21hbGxlc3QgdW5pdC4KTm8gbGltaXQgaXMgc3RvcmVkIChhbmQgdGhlIGdldHRlciByZXBvcnRzIDApIHdoZW4gdGhpcyBpcyAwLgAAAAAABmFtb3VudAAAAAAACwAAADxXaW5kb3cgbGVuZ3RoIGluIHNlY29uZHMuIE1lYW5pbmdmdWwgb25seSB3aGVuIGBhbW91bnQgPiAwYC4AAAALd2luZG93X3NlY3MAAAAABg==",
         "AAAAAQAAADlPbmUgbWFuZGF0ZSdzIHJlcXVlc3RlZCByZXNlcnZlIGluIGEgYnVsayByZXNlcnZlIHVwZGF0ZS4AAAAAAAAAAAAADVJlc2VydmVVcGRhdGUAAAAAAAACAAAAL05ldyByZXNlcnZlZCBhbW91bnQ7IHplcm8gcmVsZWFzZXMgdGhlIHJlc2VydmUuAAAAAAZhbW91bnQAAAAAAAsAAAAoTWFuZGF0ZSB3aG9zZSByZXNlcnZlIGlzIGJlaW5nIHJlcGxhY2VkLgAAAAptYW5kYXRlX2lkAAAAAAAG",
         "AAAAAQAAACFBIHNpbmdsZSBjb250cmFjdCB1cGdyYWRlIHJlY29yZC4AAAAAAAAAAAAADVVwZ3JhZGVSZWNvcmQAAAAAAAADAAAANExlZGdlciBzZXF1ZW5jZSBudW1iZXIgd2hlbiB0aGUgdXBncmFkZSB3YXMgYXBwbGllZC4AAAAGbGVkZ2VyAAAAAAAEAAAAPFNlbWFudGljIHZlcnNpb24gb2YgdGhlIG5ldyBjb2RlIChmcm9tIGBDQVJHT19QS0dfVkVSU0lPTmApLgAAAAd2ZXJzaW9uAAAAABAAAAAaSGFzaCBvZiB0aGUg" +
         "bmV3IHdhc20gY29kZS4AAAAAAAl3YXNtX2hhc2gAAAAAAAPuAAAAIA==",
+        "AAAAAQAAAMhPcHRpb25hbCBzb2NpYWwtcmVjb3ZlcnkgY29uZmlndXJhdGlvbiBmaXhlZCB3aGVuIHRoZSB2YXVsdCBpcyBkZXBsb3llZAooIzUwNikuIGB0aHJlc2hvbGRgIG9mIHRoZSBgYWRkcmVzc2VzYCBtdXN0IGF1dGhvcml6ZSBhIHJlY292ZXJ5LCBhbmQgdGhlCnJlY292ZXJ5IHRha2VzIGVmZmVjdCBvbmx5IGFmdGVyIGBkZWxheV9zZWNzYCBzZWNvbmRzLgAAAAAAAAAOUmVjb3ZlcnlDb25maWcAAAAAAAMAAAAt" +
+        "QWRkcmVzc2VzIGFsbG93ZWQgdG8gc2lnbiBhIHJlY292ZXJ5IHJlcXVlc3QuAAAAAAAACWFkZHJlc3NlcwAAAAAAA+oAAAATAAAARFNlY29uZHMgYmV0d2VlbiBpbml0aWF0aW5nIGEgcmVjb3ZlcnkgYW5kIGJlaW5nIGFibGUgdG8gY29tcGxldGUgaXQuAAAACmRlbGF5X3NlY3MAAAAAAAYAAABFTnVtYmVyIG9mIGRpc3RpbmN0IHJlY292ZXJ5IGFkZHJlc3NlcyAoTSkgbmVlZGVkIHRvIHN0YXJ0IGEgcmVjb3ZlcnkuAAAA" +
+        "AAAACXRocmVzaG9sZAAAAAAAAAQ=",
+        "AAAAAQAAAG9BIHJlY292ZXJ5IHJlcXVlc3QgdGhhdCBoYXMgY29sbGVjdGVkIGl0cyBNLW9mLU4gc2lnbmF0dXJlcyBhbmQgaXMgd2FpdGluZwpmb3IgaXRzIHRpbWUgZGVsYXkgdG8gZWxhcHNlICgjNTA2KS4AAAAAAAAAAA9QZW5kaW5nUmVjb3ZlcnkAAAAAAgAAAEBVbml4IHRpbWVzdGFtcCBpbiBzZWNvbmRzIGFmdGVyIHdoaWNoIHRoZSByZWNvdmVyeSBtYXkgY29tcGxldGUuAAAADWV4ZWN1dGVfYWZ0ZXIAAAAAAAAG" +
+        "AAAAQUFkZHJlc3MgdGhhdCBiZWNvbWVzIHRoZSB2YXVsdCBvd25lciB3aGVuIHRoZSByZWNvdmVyeSBjb21wbGV0ZXMuAAAAAAAACW5ld19vd25lcgAAAAAAABM=",
         "AAAABQAAAE1FbWl0dGVkIHdoZW4gdGhlIHN1YnNjcmlwdGlvbiBjb250cmFjdCBkZWJpdHMgYSBzdWJzY3JpYmVyIHRvIHBheSBhIG1lcmNoYW50LgAAAAAAAAAAAAAFRGViaXQAAAAAAAABAAAABWRlYml0AAAAAAAABQAAABBBY2NvdW50IGRlYml0ZWQuAAAABHVzZXIAAAATAAAAAQAAACxUb2tlbiBjb250cmFjdCBhZGRyZXNzIG9mIHRoZSBkZWJpdGVkIGFzc2V0LgAAAAV0b2tlbgAAAAAAABMAAAABAAAAJ1JlY2lwaWVu" +
         "dCBhZGRyZXNzIHJlY2VpdmluZyB0aGUgdG9rZW5zLgAAAAACdG8AAAAAABMAAAABAAAAJEFtb3VudCB0cmFuc2ZlcnJlZCB0byB0aGUgcmVjaXBpZW50LgAAAAZhbW91bnQAAAAAAAsAAAAAAAAAPVJlbWFpbmluZyBzcGVuZGFibGUgYmFsYW5jZSBvZiB0aGUgc3Vic2NyaWJlciBmb3IgdGhpcyB0b2tlbi4AAAAAAAAHYmFsYW5jZQAAAAALAAAAAAAAAAI=",
         "AAAABQAAADRFbWl0dGVkIHdoZW4gYSBzdWJzY3JpYmVyIGZ1bmRzIHRoZWlyIHZhdWx0IGJhbGFuY2UuAAAAAAAAAAdEZXBvc2l0AAAAAAEAAAAHZGVwb3NpdAAAAAAEAAAAIUFjY291bnQgdGhhdCBkZXBvc2l0ZWQgdGhlIGZ1bmRzLgAAAAAAAAR1c2VyAAAAEwAAAAEAAAAuVG9rZW4gY29udHJhY3QgYWRkcmVzcyBvZiB0aGUgZGVwb3NpdGVkIGFzc2V0LgAAAAAABXRva2VuAAAAAAAAEwAAAAEAAAAbQW1vdW50IG9mIHRv" +
@@ -775,6 +853,12 @@ export class Client extends ContractClient {
         "VG9rZW4gY29udHJhY3QgYWRkcmVzcyBvZiB0aGUgZGVwb3NpdGVkIGFzc2V0LgAAAAAABXRva2VuAAAAAAAAEwAAAAEAAAAbQW1vdW50IG9mIHRva2VucyBkZXBvc2l0ZWQuAAAAAAZhbW91bnQAAAAAAAsAAAAAAAAAMVVwZGF0ZWQgYmFsYW5jZSBvZiB0aGUgc3Vic2NyaWJlciBmb3IgdGhpcyB0b2tlbi4AAAAAAAAHYmFsYW5jZQAAAAALAAAAAAAAAAI=",
         "AAAABQAAAHBFbWl0dGVkIHdoZW4gdGhlIHZhdWx0IGFkbWluIHJlbGVhc2VzIGFsbCBwZXItbWFuZGF0ZSByZXNlcnZlcyBmb3IgYQpzdWJzY3JpYmVyIHZpYSBgZW1lcmdlbmN5X3dpdGhkcmF3YCAoIzM0MSkuAAAAAAAAABFFbWVyZ2VuY3lXaXRoZHJhdwAAAAAAAAEAAAASZW1lcmdlbmN5X3dpdGhkcmF3AAAAAAACAAAANFN1YnNjcmliZXIgd2hvc2UgcGVyLW1hbmRhdGUgcmVzZXJ2ZXMgd2VyZSByZWxlYXNlZC4AAAAK" +
         "c3Vic2NyaWJlcgAAAAAAEwAAAAEAAAA7U3VtIG9mIHJlbGVhc2VkIHJlc2VydmVzIGFjcm9zcyBhbGwgbWFuZGF0ZXMgZm9yIHRoZSB0b2tlbi4AAAAABmFtb3VudAAAAAAACwAAAAAAAAAC",
+        "AAAABQAAAFhFbWl0dGVkIHdoZW4gdGhlIGN1cnJlbnQgdmF1bHQgb3duZXIgY2FuY2VscyBhIHBlbmRpbmcgcmVjb3ZlcnkgZHVyaW5nIGl0cwpkZWxheSAoIzUwNikuAAAAAAAAABFSZWNvdmVyeUNhbmNlbGxlZAAAAAAAAAEAAAAScmVjb3ZlcnlfY2FuY2VsbGVkAAAAAAABAAAAKk93bmVyIHRoYXQgY2FuY2VsbGVkIHRoZSBwZW5kaW5nIHJlY292ZXJ5LgAAAAAABW93bmVyAAAAAAAAEwAAAAEAAAAC",
+        "AAAABQAAAG5FbWl0dGVkIHdoZW4gYSBwZW5kaW5nIHJlY292ZXJ5IGNvbXBsZXRlcyBpdHMgZGVsYXkgYW5kIG1vdmVzIHZhdWx0Cm93bmVyc2hpcCB0byB0aGUgcmVjb3ZlcmVkIGFkZHJlc3MgKCM1MDYpLgAAAAAAAAAAABFSZWNvdmVyeUNvbXBsZXRlZAAAAAAAAAEAAAAScmVjb3ZlcnlfY29tcGxldGVkAAAAAAACAAAAKlZhdWx0IG93bmVyIGJlZm9yZSB0aGUgcmVjb3ZlcnkgY29tcGxldGVkLgAAAAAACW9sZF9vd25l" +
+        "cgAAAAAAABMAAAABAAAALU5ldyB2YXVsdCBvd25lciBhZnRlciB0aGUgcmVjb3ZlcnkgY29tcGxldGVkLgAAAAAAAAluZXdfb3duZXIAAAAAAAATAAAAAQAAAAI=",
+        "AAAABQAAAP9FbWl0dGVkIHdoZW4gdGhlIGNvbmZpZ3VyZWQgcmVjb3ZlcnkgYWRkcmVzc2VzIHN0YXJ0IHRyYW5zZmVycmluZyB2YXVsdApvd25lcnNoaXAgKCM1MDYpLiBUaGUgY2hhbmdlIGRvZXMgbm90IGhhcHBlbiB5ZXQ6IGBleGVjdXRlX2FmdGVyYCBpcyB0aGUKVW5peCB0aW1lc3RhbXAgYWZ0ZXIgd2hpY2ggYGNvbXBsZXRlX3JlY292ZXJ5YCBtYXkgYXBwbHkgaXQsIGFuZCB0aGUKY3VycmVudCBvd25lciBtYXkg" +
+        "Y2FuY2VsIGluIHRoZSBtZWFudGltZS4AAAAAAAAAABFSZWNvdmVyeUluaXRpYXRlZAAAAAAAAAEAAAAScmVjb3ZlcnlfaW5pdGlhdGVkAAAAAAADAAAANUN1cnJlbnQgdmF1bHQgb3duZXIgYXQgdGhlIHRpbWUgdGhlIHJlY292ZXJ5IHN0YXJ0ZWQuAAAAAAAABW93bmVyAAAAAAAAEwAAAAEAAABFQWRkcmVzcyB0aGF0IHdpbGwgYmVjb21lIHRoZSB2YXVsdCBvd25lciB3aGVuIHRoZSByZWNvdmVyeSBjb21wbGV0ZXMuAAAA" +
+        "AAAACW5ld19vd25lcgAAAAAAABMAAAABAAAAQFVuaXggdGltZXN0YW1wIGluIHNlY29uZHMgYWZ0ZXIgd2hpY2ggdGhlIHJlY292ZXJ5IGNhbiBjb21wbGV0ZS4AAAANZXhlY3V0ZV9hZnRlcgAAAAAAAAYAAAAAAAAAAg==",
         "AAAABQAAAH9FbWl0dGVkIGFsb25nc2lkZSBgV2l0aGRyYXdgIHdoZW4gYSBzdWJzY3JpYmVyIHRha2VzIHRoZWlyIGZ1bGwgYmFsYW5jZQpiYWNrIHdpdGhpbiB0aGUgY29vbGRvd24gdGhhdCBmb2xsb3dzIGEgZGVwb3NpdCAoIzQzMCkuAAAAAAAAAAASQ29vbGRvd25XaXRoZHJhd2FsAAAAAAABAAAAE2Nvb2xkb3duX3dpdGhkcmF3YWwAAAAABQAAACBBY2NvdW50IHRoYXQgd2l0aGRyZXcgdGhlIGZ1bmRzLgAAAAR1c2Vy" +
         "AAAAEwAAAAEAAAAuVG9rZW4gY29udHJhY3QgYWRkcmVzcyBvZiB0aGUgd2l0aGRyYXduIGFzc2V0LgAAAAAABXRva2VuAAAAAAAAEwAAAAEAAAA1QW1vdW50IHJldHVybmVkOiB0aGUgZnVsbCBiYWxhbmNlLCB3aXRoIG5vIGZlZSB0YWtlbi4AAAAAAAAGYW1vdW50AAAAAAALAAAAAAAAAEFQYXJ0IG9mIGBhbW91bnRgIHRoYXQgd2FzIHJlc2VydmVkIGZvciBtYW5kYXRlcyBhbmQgZ290IHJlbGVhc2VkLgAAAAAAABFyZWxl" +
         "YXNlZF9yZXNlcnZlcwAAAAAAAAsAAAAAAAAAN0xlZGdlciBzZXF1ZW5jZSBhdCB3aGljaCB0aGUgY29vbGRvd24gd291bGQgaGF2ZSBlbmRlZC4AAAAAEGNvb2xkb3duX2VuZHNfYXQAAAAEAAAAAAAAAAI=",
@@ -850,11 +934,12 @@ export class Client extends ContractClient {
         "d2hpY2ggdGhpcyB0YWtlcyB0aGUgcmVzdC4KClRoZSBhZG1pbidzIG1pbmltdW0gYmFsYW5jZSAoIzQzMikgZG9lcyBub3QgYXBwbHkgaGVyZTogaXQgZ3VhcmRzCnBhcnRpYWwgd2l0aGRyYXdhbHMgYWdhaW5zdCBsZWF2aW5nIGEgY3ljbGUgdW5mdW5kZWQsIHdoaWxlIHRoaXMgaXMKdGhlIGRlbGliZXJhdGUgZnVsbCBleGl0IHRoZSB2YXVsdCBhbHdheXMgZ3VhcmFudGVlcy4KCiMgQXV0aApSZXF1aXJlcyBhdXRob3Jp" +
         "emF0aW9uIGZyb20gYHVzZXJgLiBXaGVuIHRoZSBhbW91bnQgdGFrZW4gaXMgYWJvdmUKdGhlIGxhcmdlLXdpdGhkcmF3YWwgdGhyZXNob2xkLCBhIGB1c2VyYCB3aXRoIGEgY28tc2lnbmVyIGFsc28gbmVlZHMKdGhlIGNvLXNpZ25lcidzIGF1dGhvcml6YXRpb24gZm9yIHRoaXMgZXhhY3QgY2FsbCAoIzQzMykuCgojIEV2ZW50cwpFbWl0cyBbYFdpdGhkcmF3YF0gZm9yIGEgbm9uLWVtcHR5IGJhbGFuY2UsIGFuZCBub3Ro" +
         "aW5nIGF0IGFsbCBmb3IgYW4KZW1wdHkgb25lLgoKIyBFcnJvcnMKTmV2ZXIgZmFpbHMgb24gdGhlIGJhbGFuY2UgaXRzZWxmAAAADHdpdGhkcmF3X2FsbAAAAAIAAAAAAAAABHVzZXIAAAATAAAAAAAAAAV0b2tlbgAAAAAAABMAAAABAAAD6QAAAAsAAAfQAAAABUVycm9yAAAA",
-        "AAAAAAAAA11SdW5zIG9uY2UsIGluIHRoZSBzYW1lIHRyYW5zYWN0aW9uIHRoYXQgZGVwbG95cyB0aGUgY29udHJhY3QuIFdpdGggYQpzZXBhcmF0ZSBgaW5pdGlhbGl6ZWAgY2FsbCwgYW55b25lIHdhdGNoaW5nIHRoZSBsZWRnZXIgY291bGQgY2FsbCBpdApiZXR3ZWVuIHRoZSBkZXBsb3kgYW5kIHRoZSBvd25lcidzIG93biBjYWxsIGFuZCBtYWtlIHRoZW1zZWx2ZXMgYWRtaW4uCgpgcmVzZXJ2ZV9jYXBfYnBzYCBpcyBm" +
+        "AAAAAAAABABSdW5zIG9uY2UsIGluIHRoZSBzYW1lIHRyYW5zYWN0aW9uIHRoYXQgZGVwbG95cyB0aGUgY29udHJhY3QuIFdpdGggYQpzZXBhcmF0ZSBgaW5pdGlhbGl6ZWAgY2FsbCwgYW55b25lIHdhdGNoaW5nIHRoZSBsZWRnZXIgY291bGQgY2FsbCBpdApiZXR3ZWVuIHRoZSBkZXBsb3kgYW5kIHRoZSBvd25lcidzIG93biBjYWxsIGFuZCBtYWtlIHRoZW1zZWx2ZXMgYWRtaW4uCgpgcmVzZXJ2ZV9jYXBfYnBzYCBpcyBm" +
         "aXhlZCBoZXJlLCBpbiBiYXNpcyBwb2ludHMgb2YgYSBzdWJzY3JpYmVyJ3MKYmFsYW5jZTogdGhlIGxhcmdlc3Qgc2hhcmUgdGhhdCBtYXkgYmUgZWFybWFya2VkIGFzIHJlc2VydmVzIGFjcm9zcwphbGwgb2YgdGhlaXIgbWFuZGF0ZXMgKCMzNDgpLiBgOV8wMDBgIGtlZXBzIDEwJSBmcmVlLCBgMGAgZm9yYmlkcwpyZXNlcnZlcyBlbnRpcmVseSBhbmQgYDEwXzAwMGAgYWxsb3dzIHJlc2VydmluZyB0aGUgd2hvbGUgYmFs" +
-        "YW5jZS4KCmBjb29sZG93bl9sZWRnZXJzYCBpcyBhbHNvIGZpeGVkIGhlcmU6IGhvdyBtYW55IGxlZGdlcnMgYWZ0ZXIgZWFjaApkZXBvc2l0IGEgc3Vic2NyaWJlciBtYXkgdGFrZSB0aGVpciBmdWxsIGJhbGFuY2UgYmFjaywgcmVzZXJ2ZXMKaW5jbHVkZWQgKCM0MzApLiBbYERFRkFVTFRfQ09PTERPV05fTEVER0VSU2BdIGlzIDI0IGhvdXJzIGFuZCBgMGAKdHVybnMgdGhlIHdpbmRvdyBvZmYuCgojIEVycm9ycwpSZXR1" +
-        "cm5zIFtgRXJyb3I6OkludmFsaWRSZXNlcnZlQ2FwYF0gaWYgYHJlc2VydmVfY2FwX2JwcyA+IDEwXzAwMGAsCm9yIFtgRXJyb3I6OkludmFsaWRDb29sZG93bmBdIGlmIGBjb29sZG93bl9sZWRnZXJzYCBleGNlZWRzCltgTUFYX0NPT0xET1dOX0xFREdFUlNgXS4AAAAAAAANX19jb25zdHJ1Y3RvcgAAAAAAAAMAAAAAAAAABWFkbWluAAAAAAAAEwAAAAAAAAAPcmVzZXJ2ZV9jYXBfYnBzAAAAAAQAAAAAAAAAEGNvb2xkb3du" +
-        "X2xlZGdlcnMAAAAEAAAAAQAAA+kAAAACAAAH0AAAAAVFcnJvcgAAAA==",
+        "YW5jZS4KCmBjb29sZG93bl9sZWRnZXJzYCBpcyBhbHNvIGZpeGVkIGhlcmU6IGhvdyBtYW55IGxlZGdlcnMgYWZ0ZXIgZWFjaApkZXBvc2l0IGEgc3Vic2NyaWJlciBtYXkgdGFrZSB0aGVpciBmdWxsIGJhbGFuY2UgYmFjaywgcmVzZXJ2ZXMKaW5jbHVkZWQgKCM0MzApLiBbYERFRkFVTFRfQ09PTERPV05fTEVER0VSU2BdIGlzIDI0IGhvdXJzIGFuZCBgMGAKdHVybnMgdGhlIHdpbmRvdyBvZmYuCgpgcmVjb3ZlcnlfYWRk" +
+        "cmVzc2VzYCwgYHJlY292ZXJ5X3RocmVzaG9sZGAgYW5kIGByZWNvdmVyeV9kZWxheV9zZWNzYApjb25maWd1cmUgb3B0aW9uYWwgc29jaWFsIHJlY292ZXJ5IG9mIHRoZSBvd25lciByb2xlICgjNTA2KS4gQW4KZW1wdHkgYWRkcmVzcyBsaXN0IGRpc2FibGVzIHJlY292ZXJ5IGFuZCByZXF1aXJlcyBib3RoIHRoZQp0aHJlc2hvbGQgYW5kIGRlbGF5IHRvIGJlIDAuIE90aGVyd2lzZSBhdCBsZWFzdCBgcmVjb3ZlcnlfdGhy" +
+        "ZXNob2xkYApvZiB0aGUgZGlzdGluY3QgYWRkcmVzc2VzIG11c3QgYXV0aG9yaXplIGEgcmVjb3ZlcnksIGFuZCB0aGUKcmVjAAAADV9fY29uc3RydWN0b3IAAAAAAAAGAAAAAAAAAAVhZG1pbgAAAAAAABMAAAAAAAAAD3Jlc2VydmVfY2FwX2JwcwAAAAAEAAAAAAAAABBjb29sZG93bl9sZWRnZXJzAAAABAAAAAAAAAAScmVjb3ZlcnlfYWRkcmVzc2VzAAAAAAPqAAAAEwAAAAAAAAAScmVjb3ZlcnlfdGhyZXNob2xkAAAAAAAE" +
+        "AAAAAAAAABNyZWNvdmVyeV9kZWxheV9zZWNzAAAAAAYAAAABAAAD6QAAAAIAAAfQAAAABUVycm9yAAAA",
         "AAAAAAAAAhJEZWJpdCBhIHN1YnNjcmliZXIgb24gYmVoYWxmIG9mIG9uZSBtYW5kYXRlICgjMjk1KS4KCklkZW50aWNhbCB0byBbYFZhdWx0OjpkZWJpdGBdLCBleGNlcHQgdGhhdCBgbWFuZGF0ZV9pZGAncyBvd24KcmVzZXJ2ZSBpcyBzcGVuZGFibGUgdG9vIGFuZCBpcyBkcmF3biBkb3duIGZpcnN0OiB0aGUgbWFuZGF0ZSBjYW4Kc3BlbmQgaXRzIHJlc2VydmUgcGx1cyB0aGUgdW5yZXNlcnZlZCBiYWxhbmNlLCB3aGls" +
         "ZSBldmVyeSBvdGhlcgptYW5kYXRlJ3MgcmVzZXJ2ZSBzdGF5cyBvdXQgb2YgcmVhY2guCgojIEF1dGgKUmVxdWlyZXMgYXV0aG9yaXphdGlvbiBmcm9tIHRoZSByZWdpc3RlcmVkIGBzdWJzY3JpcHRpb25gIGNvbnRyYWN0LgoKIyBFdmVudHMKRW1pdHMgW2BEZWJpdGBdLgoKIyBFcnJvcnMKQXMgW2BWYXVsdDo6ZGViaXRgXSwgd2l0aCBbYEVycm9yOjpJbnN1ZmZpY2llbnRCYWxhbmNlYF0gbWVhbmluZwpgYW1vdW50YCBl" +
         "eGNlZWRzIHRoZSB1bnJlc2VydmVkIGJhbGFuY2UgcGx1cyB0aGlzIG1hbmRhdGUncyByZXNlcnZlLgAAAAAADWRlYml0X21hbmRhdGUAAAAAAAAFAAAAAAAAAAR1c2VyAAAAEwAAAAAAAAAFdG9rZW4AAAAAAAATAAAAAAAAAAptYW5kYXRlX2lkAAAAAAAGAAAAAAAAAAJ0bwAAAAAAEwAAAAAAAAAGYW1vdW50AAAAAAALAAAAAQAAA+kAAAACAAAH0AAAAAVFcnJvcgAAAA==",
@@ -866,6 +951,9 @@ export class Client extends ContractClient {
         "bmRhdGVzLgpQYXNzIHRoZSBtYW5kYXRlJ3MgZnJvemVuIHBlci1jaGFyZ2UgYW1vdW50LiBUaGlzIHZpZXcgZG9lcyBub3QKY2hhbmdlIHN0YXRlIG9yIGNoZWNrIHRoZSBtYW5kYXRlJ3MgbGlmZWN5Y2xlIG9yIGNoYXJnZSBjYXBzLgoKIyBFcnJvcnMKUmV0dXJucyBbYEVycm9yOjpJbnZhbGlkQW1vdW50YF0gaWYgYGNoYXJnZV9hbW91bnRgIGlzIG5vdCBwb3NpdGl2ZSwKb3IgW2BFcnJvcjo6QW1vdW50T3ZlcmZsb3dg" +
         "XSBpZiB0aGUgdGFyZ2V0IHRvdGFsIG92ZXJmbG93cyBgaTEyOGAuAAAAAA10b3BfdXBfdGFyZ2V0AAAAAAAABQAAAAAAAAAEdXNlcgAAABMAAAAAAAAABXRva2VuAAAAAAAAEwAAAAAAAAAKbWFuZGF0ZV9pZAAAAAAABgAAAAAAAAANY2hhcmdlX2Ftb3VudAAAAAAAAAsAAAAAAAAAB3BlcmlvZHMAAAAABAAAAAEAAAPpAAAACwAAB9AAAAAFRXJyb3IAAAA=",
         "AAAAAAAAADlUb3RhbCByZXNlcnZlZCBieSBgdXNlcmAgaW4gYHRva2VuYCBhY3Jvc3MgZXZlcnkgbWFuZGF0ZS4AAAAAAAAOcmVzZXJ2ZWRfdG90YWwAAAAAAAIAAAAAAAAABHVzZXIAAAATAAAAAAAAAAV0b2tlbgAAAAAAABMAAAABAAAACw==",
+        "AAAAAAAAAWpDYW5jZWwgYSBwZW5kaW5nIHNvY2lhbCByZWNvdmVyeSBkdXJpbmcgaXRzIGRlbGF5ICgjNTA2KS4gT25seSB0aGUKY3VycmVudCB2YXVsdCBvd25lciBtYXkgY2FuY2VsLCBzbyB0aGUgb3duZXIgY2FuIHN0b3AgYSByZWNvdmVyeQp0aGV5IGRpZCBub3QgcmVxdWVzdCB3aGlsZSB0aGVpciBrZXkgaXMgc3RpbGwgYXZhaWxhYmxlLgoKIyBBdXRoClJlcXVpcmVzIGF1dGhvcml6YXRpb24gZnJvbSB0aGUgY3Vy" +
+        "cmVudCB2YXVsdCBvd25lci4KCiMgRXZlbnRzCkVtaXRzIFtgUmVjb3ZlcnlDYW5jZWxsZWRgXS4KCiMgRXJyb3JzClJldHVybnMgW2BFcnJvcjo6Tm9QZW5kaW5nUmVjb3ZlcnlgXSBpZiBubyByZWNvdmVyeSBpcyBwZW5kaW5nLgAAAAAAD2NhbmNlbF9yZWNvdmVyeQAAAAAAAAAAAQAAA+kAAAACAAAH0AAAAAVFcnJvcgAAAA==",
+        "AAAAAAAAAGJUaGUgc29jaWFsLXJlY292ZXJ5IGNvbmZpZ3VyYXRpb24gZml4ZWQgYXQgZGVwbG95bWVudCwgb3IgYE5vbmVgCndoZW4gcmVjb3ZlcnkgaXMgZGlzYWJsZWQgKCM1MDYpLgAAAAAAD3JlY292ZXJ5X2NvbmZpZwAAAAAAAAAAAQAAA+gAAAfQAAAADlJlY292ZXJ5Q29uZmlnAAA=",
         "AAAAAAAAAIBUaGUgbGFyZ2VzdCBzaGFyZSBvZiBhIHN1YnNjcmliZXIncyBiYWxhbmNlIHRoYXQgbWF5IGJlIHJlc2VydmVkLAppbiBiYXNpcyBwb2ludHMsIGFzIGZpeGVkIHdoZW4gdGhpcyB2YXVsdCB3YXMgZGVwbG95ZWQgKCMzNDgpLgAAAA9yZXNlcnZlX2NhcF9icHMAAAAAAAAAAAEAAAAE",
         "AAAAAAAAA21DYXAgaG93IG11Y2ggYSBzdWJzY3JpYmVyIG1heSBob2xkIGZvciBvbmUgdG9rZW4uCgpXaGlsZSB0aGUgcHJvdG9jb2wgaXMgdW5hdWRpdGVkLCB0aGUgY29zdCBvZiBhIGJ1ZyBncm93cyB3aXRoIHRoZQphbW91bnQgb2Ygc3Vic2NyaWJlciBmdW5kcyB0aGUgdmF1bHQgY2FuIGhvbGQsIHNvIHRoZSBhZG1pbiBjYW4gY2FwCnRoZSBiYWxhbmNlIGEgc3Vic2NyaWJlciBtYXkga2VlcCBwZXIgdG9rZW4uIFRo" +
         "ZSBjYXAgaXMgcGVyCih1c2VyLCB0b2tlbik6IG9uZSBzdWJzY3JpYmVyJ3MgY2FwIG5ldmVyIGFmZmVjdHMgYW5vdGhlci4KCkEgY2FwIG9mIDAgbWVhbnMgdW5saW1pdGVkLCB3aGljaCBpcyB0aGUgZGVmYXVsdCBhbmQgd2hhdCBhbgpleGlzdGluZyBkZXBsb3ltZW50IHJ1bnMgd2l0aCB1bnRpbCBhbiBhZG1pbiBzZXRzIGEgY2FwLgoKVGhlIGNhcCBvbmx5IGdhdGVzIG5ldyBkZXBvc2l0cy4gQSBiYWxhbmNlIHRoYXQg" +
@@ -883,9 +971,18 @@ export class Client extends ContractClient {
         "c21gCmFwcGVhciBoZXJlLgAAAA91cGdyYWRlX2hpc3RvcnkAAAAAAAAAAAEAAAPqAAAH0AAAAA1VcGdyYWRlUmVjb3JkAAAA",
         "AAAAAAAAAGhMZWRnZXIgc2VxdWVuY2UgYXQgd2hpY2ggYHVzZXJgJ3MgY3VycmVudCBleGl0IHdpbmRvdyBmb3IgYHRva2VuYApjbG9zZXMgKCM0MzApLCBvciAwIHdoZW4gbm9uZSBpcyBvcGVuLgAAABBjb29sZG93bl9lbmRzX2F0AAAAAgAAAAAAAAAEdXNlcgAAABMAAAAAAAAABXRva2VuAAAAAAAAEwAAAAEAAAAE",
         "AAAAAAAAAF1MZW5ndGggb2YgdGhlIGZlZS1mcmVlIGV4aXQgd2luZG93IGFmdGVyIGEgZGVwb3NpdCwgaW4gbGVkZ2VycwooIzQzMCkuIDAgbWVhbnMgdGhlcmUgaXMgbm9uZS4AAAAAAAAQY29vbGRvd25fbGVkZ2VycwAAAAAAAAABAAAABA==",
+        "AAAAAAAAADpUaGUgcmVjb3ZlcnkgcmVxdWVzdCB3YWl0aW5nIGZvciBpdHMgZGVsYXksIGlmIGFueSAoIzUwNikuAAAAAAAQcGVuZGluZ19yZWNvdmVyeQAAAAAAAAABAAAD6AAAB9AAAAAPUGVuZGluZ1JlY292ZXJ5AA==",
         "AAAAAAAAATxQb2ludCB0aGUgdmF1bHQgYXQgdGhlIHN1YnNjcmlwdGlvbiBjb250cmFjdCBhbGxvd2VkIHRvIGRlYml0IGl0LgoKIyBBdXRoClJlcXVpcmVzIGF1dGhvcml6YXRpb24gZnJvbSB0aGUgY29udHJhY3QgYWRtaW4uCgojIEV2ZW50cwpFbWl0cyBubyBldmVudHMuCgojIEVycm9ycwpSZXR1cm5zIFtgRXJyb3I6Ok5vdEluaXRpYWxpemVkYF0gaWYgbm8gYWRtaW4gaXMgY29uZmlndXJlZCwgb3IKW2BFcnJvcjo6" +
         "SW52YWxpZEFkZHJlc3NgXSBpZiBgc3Vic2NyaXB0aW9uYCBpcyB0aGlzIHZhdWx0IGNvbnRyYWN0LgoKIyBSb2xlCioqYWRtaW4qKiAoIzQyNCkuAAAAEHNldF9zdWJzY3JpcHRpb24AAAABAAAAAAAAAAxzdWJzY3JpcHRpb24AAAATAAAAAQAAA+kAAAACAAAH0AAAAAVFcnJvcgAAAA==",
         "AAAAAAAAAEtXaGV0aGVyIHRoZSB0b2tlbiBhbGxvd2xpc3QgaXMgZW5mb3JjZWQuIE9mZiB1bmxlc3MgdGhlIGFkbWluIHR1cm5lZCBpdApvbi4AAAAAEWFsbG93bGlzdF9lbmFibGVkAAAAAAAAAAAAAAEAAAAB",
+        "AAAAAAAAAktDb21wbGV0ZSBhIHBlbmRpbmcgc29jaWFsIHJlY292ZXJ5IGFmdGVyIGl0cyBkZWxheSBoYXMgZWxhcHNlZAooIzUwNikuIFRyYW5zZmVycyB0aGUgdmF1bHQgb3duZXIgcm9sZSB0byB0aGUgYG5ld19vd25lcmAgcmVjb3JkZWQKYnkgW2BWYXVsdDo6aW5pdGlhdGVfcmVjb3ZlcnlgXSBhbmQgY2xlYXJzIGFueSBwZW5kaW5nIGFkbWluCmhhbmRvdmVyLCBzbyBhbiBvbGQgcHJvcG9zYWwgY2Fubm90IHJlc3Vy" +
+        "ZmFjZSBhZnRlciB0aGUgcmVjb3ZlcnkuCgpQZXJtaXNzaW9ubGVzcyBvbmNlIHRoZSBkZWxheSBoYXMgcGFzc2VkOiB0aGUgTS1vZi1OIHNpZ25hdHVyZXMKd2VyZSBhbHJlYWR5IGNoZWNrZWQgd2hlbiB0aGUgcmVjb3Zlcnkgc3RhcnRlZCwgc28gYW55b25lIGNhbgp0cmlnZ2VyIGNvbXBsZXRpb24uCgojIEV2ZW50cwpFbWl0cyBbYFJlY292ZXJ5Q29tcGxldGVkYF0uCgojIEVycm9ycwpSZXR1cm5zIFtgRXJyb3I6Ok5v" +
+        "UGVuZGluZ1JlY292ZXJ5YF0gaWYgbm8gcmVjb3ZlcnkgaXMgcGVuZGluZywgb3IKW2BFcnJvcjo6UmVjb3ZlcnlEZWxheU5vdEVsYXBzZWRgXSBpZiB0aGUgZGVsYXkgaGFzIG5vdCBwYXNzZWQgeWV0LgAAAAARY29tcGxldGVfcmVjb3ZlcnkAAAAAAAAAAAAAAQAAA+kAAAACAAAH0AAAAAVFcnJvcgAAAA==",
+        "AAAAAAAAA/dTdGFydCBhIHNvY2lhbCByZWNvdmVyeSBvZiB0aGUgdmF1bHQgb3duZXIgcm9sZSAoIzUwNikuCgpgc2lnbmVyc2AgbXVzdCBjb250YWluIGF0IGxlYXN0IHRoZSB0aHJlc2hvbGQgb2YgZGlzdGluY3QgcmVjb3ZlcnkKYWRkcmVzc2VzIGNvbmZpZ3VyZWQgYXQgZGVwbG95bWVudCwgYW5kIGV2ZXJ5IG9uZSBvZiB0aGVtIG11c3QKYXV0aG9yaXplIHRoaXMgY2FsbC4gVGhlIHJlcXVlc3QgcmVjb3JkcyBgbmV3" +
+        "X293bmVyYCBhbmQgdGhlIFVuaXgKdGltZXN0YW1wIGFmdGVyIHdoaWNoIFtgVmF1bHQ6OmNvbXBsZXRlX3JlY292ZXJ5YF0gbWF5IHRyYW5zZmVyCm93bmVyc2hpcC4gQSBuZXcgcmVxdWVzdCByZXBsYWNlcyBhbnkgcGVuZGluZyBvbmUgYW5kIHJlc3RhcnRzIHRoZQpkZWxheS4gVGhlIGN1cnJlbnQgb3duZXIgY2FuIGNhbmNlbCBkdXJpbmcgdGhlIGRlbGF5IHdpdGgKW2BWYXVsdDo6Y2FuY2VsX3JlY292ZXJ5YF0uCgoj" +
+        "IEF1dGgKUmVxdWlyZXMgYXV0aG9yaXphdGlvbiBmcm9tIGV2ZXJ5IGFkZHJlc3MgaW4gYHNpZ25lcnNgLgoKIyBFdmVudHMKRW1pdHMgW2BSZWNvdmVyeUluaXRpYXRlZGBdLgoKIyBFcnJvcnMKUmV0dXJucyBbYEVycm9yOjpSZWNvdmVyeU5vdENvbmZpZ3VyZWRgXSBpZiBubyByZWNvdmVyeSBhZGRyZXNzZXMKd2VyZSBjb25maWd1cmVkIGF0IGRlcGxveW1lbnQsIFtgRXJyb3I6OkludmFsaWRBZGRyZXNzYF0gaWYKYG5l" +
+        "d19vd25lcmAgaXMgdGhlIGN1cnJlbnQgb3duZXIsIHRoaXMgdmF1bHQsIG9yIHRoZSB6ZXJvIGFkZHJlc3MsCltgRXJyb3I6Okluc3VmZmljaWVudFJlY292ZXJ5U2lnbmF0dXJlc2BdIGlmIGBzaWduZXJzYCBoYXMgZmV3ZXIKZW50cmllcyB0aGFuIHRoZSB0aHJlc2hvbGQsIFtgRXJyb3I6OkR1cGxpY2F0ZVJlY292ZXJ5U2lnbmVyYF0gaWYgYQpzaWduZXIgYXBwZWFycyB0d2ljZSwgb3IgW2BFcnJvcjo6Tm90UmVjb3Zl" +
+        "cnlBZGRyZXNzYF0gaWYgYW55CnNpZ25lciBpcyBub3QgYSBjb25maWd1cmVkIHJlY292ZXJ5IGFkZHJlc3MuAAAAABFpbml0aWF0ZV9yZWNvdmVyeQAAAAAAAAIAAAAAAAAAB3NpZ25lcnMAAAAD6gAAABMAAAAAAAAACW5ld19vd25lcgAAAAAAABMAAAABAAAD6QAAAAIAAAfQAAAABUVycm9yAAAA",
         "AAAAAAAAAV9BZGQgb3IgcmVtb3ZlIG9uZSB0b2tlbiBmcm9tIHRoZSBhbGxvd2xpc3QuIFJlbW92aW5nIGEgdG9rZW4gYmxvY2tzCm5ldyBkZXBvc2l0cyBvZiBpdDsgYmFsYW5jZXMgYWxyZWFkeSBoZWxkIGNhbiBzdGlsbCBiZSB3aXRoZHJhd24sIHNvCmFsbG93bGlzdGluZyBjYW4gbmV2ZXIgdHJhcCBmdW5kcy4KCiMgQXV0aApSZXF1aXJlcyBhdXRob3JpemF0aW9uIGZyb20gdGhlIGNvbnRyYWN0IGFkbWluLgoKIyBF" +
         "dmVudHMKRW1pdHMgbm8gZXZlbnRzLgoKIyBFcnJvcnMKUmV0dXJucyBbYEVycm9yOjpOb3RJbml0aWFsaXplZGBdIGlmIG5vIGFkbWluIGlzIGNvbmZpZ3VyZWQuCgojIFJvbGUKKiphZG1pbioqICgjNDI0KS4AAAAAEXNldF90b2tlbl9hbGxvd2VkAAAAAAAAAgAAAAAAAAAFdG9rZW4AAAAAAAATAAAAAAAAAAdhbGxvd2VkAAAAAAEAAAABAAAD6QAAAAIAAAfQAAAABUVycm9yAAAA",
         "AAAAAAAAAfhSZWxlYXNlIGFsbCBwZXItbWFuZGF0ZSByZXNlcnZlcyBoZWxkIGZvciBgc3Vic2NyaWJlcmAgaW4gYHRva2VuYAooIzM0MSksIG1ha2luZyB0aGVpciBmdWxsIHZhdWx0IGJhbGFuY2Ugd2l0aGRyYXdhYmxlIHdoZW4gYSBtZXJjaGFudApiZWNvbWVzIHVucmVzcG9uc2l2ZS4KCk1vdmVzIG5vIHRva2VucyBvdXQgb2YgdGhlIHZhdWx0IOKAlCB0aGUgYWRtaW4gc3RpbGwgaGFzIG5vIHBhdGggdG8KdXNlciBm" +
@@ -923,11 +1020,11 @@ export class Client extends ContractClient {
     );
   }
 
-   static deploy<T = Client>(args: { admin: string | Address; reserve_cap_bps: number; cooldown_ledgers: number }, options: MethodOptions & Omit<ContractClientOptions, 'contractId'> & { salt?: Uint8Array; address?: string; } & ({ wasmHash: Uint8Array | string; format?: "hex" | "base64"; externalRef?: never; } | { externalRef: ExternalExecutableRef; wasmHash?: never; format?: never; })): Promise<AssembledTransaction<T>> {
+   static deploy<T = Client>(args: { admin: string | Address; reserve_cap_bps: number; cooldown_ledgers: number; recovery_addresses: Array<string | Address>; recovery_threshold: number; recovery_delay_secs: bigint }, options: MethodOptions & Omit<ContractClientOptions, 'contractId'> & { salt?: Uint8Array; address?: string; } & ({ wasmHash: Uint8Array | string; format?: "hex" | "base64"; externalRef?: never; } | { externalRef: ExternalExecutableRef; wasmHash?: never; format?: never; })): Promise<AssembledTransaction<T>> {
     return ContractClient.deploy(args, options);
   }
   public readonly fromJson = {
-    admin : this.txFromJson<Result<string, Error>>,  debit : this.txFromJson<Result<null, Error>>,  health : this.txFromJson<ContractHealth>,  balance : this.txFromJson<bigint>,  deposit : this.txFromJson<Result<null, Error>>,  version : this.txFromJson<string>,  balances : this.txFromJson<Result<Array<bigint>, Error>>,  operator : this.txFromJson<string | null>,  reserved : this.txFromJson<bigint>,  withdraw : this.txFromJson<Result<null, Error>>,  can_debit : this.txFromJson<boolean>,  debitable : this.txFromJson<bigint>,  can_deposit : this.txFromJson<boolean>,  debit_split : this.txFromJson<Result<null, Error>>,  deposit_cap : this.txFromJson<bigint>,  deposit_for : this.txFromJson<Result<null, Error>>,  min_balance : this.txFromJson<bigint>,  set_reserve : this.txFromJson<Result<null, Error>>,  spend_limit : this.txFromJson<SpendLimit>,  withdraw_to : this.txFromJson<Result<null, Error>>,  accept_admin : this.txFromJson<Result<null, Error>>,  set_operator : this.txFromJson<Result<null, Error>>,  set_reserves : this.txFromJson<Result<null, Error>>,  subscription : this.txFromJson<Result<string, Error>>,  upgrade_wasm : this.txFromJson<Result<null, Error>>,  withdraw_all : this.txFromJson<Result<bigint, Error>>,  debit_mandate : this.txFromJson<Result<null, Error>>,  propose_admin : this.txFromJson<Result<null, Error>>,  token_allowed : this.txFromJson<boolean>,  top_up_target : this.txFromJson<Result<bigint, Error>>,  reserved_total : this.txFromJson<bigint>,  reserve_cap_bps : this.txFromJson<number>,  set_deposit_cap : this.txFromJson<Result<null, Error>>,  set_min_balance : this.txFromJson<Result<null, Error>>,  set_spend_limit : this.txFromJson<Result<null, Error>>,  upgrade_history : this.txFromJson<Array<UpgradeRecord>>,  cooldown_ends_at : this.txFromJson<number>,  cooldown_ledgers : this.txFromJson<number>,  set_subscription : this.txFromJson<Result<null, Error>>,  allowlist_enabled : this.txFromJson<boolean>,  set_token_allowed : this.txFromJson<Result<null, Error>>,  emergency_withdraw : this.txFromJson<Result<bigint, Error>>,  unreserved_balance : this.txFromJson<bigint>,  debit_multi_mandate : this.txFromJson<Result<null, Error>>,  debit_split_mandate : this.txFromJson<Result<null, Error>>,  withdrawal_cosigner : this.txFromJson<string | null>,  set_allowlist_enabled : this.txFromJson<Result<null, Error>>,  set_withdrawal_cosigner : this.txFromJson<Result<null, Error>>,  large_withdrawal_threshold : this.txFromJson<bigint>,  remove_withdrawal_cosigner : this.txFromJson<Result<null, Error>>,  set_large_withdrawal_threshold : this.txFromJson<Result<null, Error>>
+    admin : this.txFromJson<Result<string, Error>>,  debit : this.txFromJson<Result<null, Error>>,  health : this.txFromJson<ContractHealth>,  balance : this.txFromJson<bigint>,  deposit : this.txFromJson<Result<null, Error>>,  version : this.txFromJson<string>,  balances : this.txFromJson<Result<Array<bigint>, Error>>,  operator : this.txFromJson<string | null>,  reserved : this.txFromJson<bigint>,  withdraw : this.txFromJson<Result<null, Error>>,  can_debit : this.txFromJson<boolean>,  debitable : this.txFromJson<bigint>,  can_deposit : this.txFromJson<boolean>,  debit_split : this.txFromJson<Result<null, Error>>,  deposit_cap : this.txFromJson<bigint>,  deposit_for : this.txFromJson<Result<null, Error>>,  min_balance : this.txFromJson<bigint>,  set_reserve : this.txFromJson<Result<null, Error>>,  spend_limit : this.txFromJson<SpendLimit>,  withdraw_to : this.txFromJson<Result<null, Error>>,  accept_admin : this.txFromJson<Result<null, Error>>,  set_operator : this.txFromJson<Result<null, Error>>,  set_reserves : this.txFromJson<Result<null, Error>>,  subscription : this.txFromJson<Result<string, Error>>,  upgrade_wasm : this.txFromJson<Result<null, Error>>,  withdraw_all : this.txFromJson<Result<bigint, Error>>,  debit_mandate : this.txFromJson<Result<null, Error>>,  propose_admin : this.txFromJson<Result<null, Error>>,  token_allowed : this.txFromJson<boolean>,  top_up_target : this.txFromJson<Result<bigint, Error>>,  reserved_total : this.txFromJson<bigint>,  cancel_recovery : this.txFromJson<Result<null, Error>>,  recovery_config : this.txFromJson<RecoveryConfig | null>,  reserve_cap_bps : this.txFromJson<number>,  set_deposit_cap : this.txFromJson<Result<null, Error>>,  set_min_balance : this.txFromJson<Result<null, Error>>,  set_spend_limit : this.txFromJson<Result<null, Error>>,  upgrade_history : this.txFromJson<Array<UpgradeRecord>>,  cooldown_ends_at : this.txFromJson<number>,  cooldown_ledgers : this.txFromJson<number>,  pending_recovery : this.txFromJson<PendingRecovery | null>,  set_subscription : this.txFromJson<Result<null, Error>>,  allowlist_enabled : this.txFromJson<boolean>,  complete_recovery : this.txFromJson<Result<null, Error>>,  initiate_recovery : this.txFromJson<Result<null, Error>>,  set_token_allowed : this.txFromJson<Result<null, Error>>,  emergency_withdraw : this.txFromJson<Result<bigint, Error>>,  unreserved_balance : this.txFromJson<bigint>,  debit_multi_mandate : this.txFromJson<Result<null, Error>>,  debit_split_mandate : this.txFromJson<Result<null, Error>>,  withdrawal_cosigner : this.txFromJson<string | null>,  set_allowlist_enabled : this.txFromJson<Result<null, Error>>,  set_withdrawal_cosigner : this.txFromJson<Result<null, Error>>,  large_withdrawal_threshold : this.txFromJson<bigint>,  remove_withdrawal_cosigner : this.txFromJson<Result<null, Error>>,  set_large_withdrawal_threshold : this.txFromJson<Result<null, Error>>
   };
 
   /** @deprecated Use fromJson instead. */
@@ -1004,6 +1101,24 @@ export class Client extends ContractClient {
    */
   emergencyWithdrawEventFilter(topicValues?: { subscriber?: string | Address }): string[] {
     return this.spec.eventTopicFilter("EmergencyWithdraw", topicValues);
+  }
+  /**
+   * Build a topics filter row for the "RecoveryCancelled" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.
+   */
+  recoveryCancelledEventFilter(topicValues?: { owner?: string | Address }): string[] {
+    return this.spec.eventTopicFilter("RecoveryCancelled", topicValues);
+  }
+  /**
+   * Build a topics filter row for the "RecoveryCompleted" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.
+   */
+  recoveryCompletedEventFilter(topicValues?: { old_owner?: string | Address; new_owner?: string | Address }): string[] {
+    return this.spec.eventTopicFilter("RecoveryCompleted", topicValues);
+  }
+  /**
+   * Build a topics filter row for the "RecoveryInitiated" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.
+   */
+  recoveryInitiatedEventFilter(topicValues?: { owner?: string | Address; new_owner?: string | Address }): string[] {
+    return this.spec.eventTopicFilter("RecoveryInitiated", topicValues);
   }
   /**
    * Build a topics filter row for the "CooldownWithdrawal" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.

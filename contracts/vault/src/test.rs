@@ -46,6 +46,25 @@ fn setup_with_reserve_cap(reserve_cap_bps: u32) -> Harness<'static> {
 
 fn setup_with(reserve_cap_bps: u32, cooldown_ledgers: u32) -> Harness<'static> {
     let env = Env::default();
+    let recovery_addresses = soroban_sdk::Vec::new(&env);
+    deploy_harness(
+        env,
+        reserve_cap_bps,
+        cooldown_ledgers,
+        recovery_addresses,
+        0,
+        0,
+    )
+}
+
+fn deploy_harness(
+    env: Env,
+    reserve_cap_bps: u32,
+    cooldown_ledgers: u32,
+    recovery_addresses: soroban_sdk::Vec<Address>,
+    recovery_threshold: u32,
+    recovery_delay_secs: u64,
+) -> Harness<'static> {
     env.mock_all_auths();
 
     let admin = Address::generate(&env);
@@ -55,7 +74,17 @@ fn setup_with(reserve_cap_bps: u32, cooldown_ledgers: u32) -> Harness<'static> {
     let sac = env.register_stellar_asset_contract_v2(issuer);
     let token = sac.address();
 
-    let vault_id = env.register(Vault, (admin.clone(), reserve_cap_bps, cooldown_ledgers));
+    let vault_id = env.register(
+        Vault,
+        (
+            admin.clone(),
+            reserve_cap_bps,
+            cooldown_ledgers,
+            recovery_addresses,
+            recovery_threshold,
+            recovery_delay_secs,
+        ),
+    );
     let vault = VaultClient::new(&env, &vault_id);
     vault.set_subscription(&subscription);
 
@@ -1150,7 +1179,11 @@ fn setup_failing_token() -> FailingTokenHarness<'static> {
     let token = env.register(TestToken, (token_admin.clone(),));
     let test_token = TestTokenClient::new(&env, &token);
 
-    let vault_id = env.register(Vault, (admin, BPS_DENOMINATOR, 0u32));
+    let recovery_addresses: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(&env);
+    let vault_id = env.register(
+        Vault,
+        (admin, BPS_DENOMINATOR, 0u32, recovery_addresses, 0u32, 0u64),
+    );
     let vault = VaultClient::new(&env, &vault_id);
     vault.set_subscription(&subscription);
 
@@ -3654,7 +3687,14 @@ fn failing_vault_views_are_side_effect_free_too() {
 
     // An unconfigured vault reports a typed error, still without writing.
     let admin = Address::generate(env);
-    let bare = VaultClient::new(env, &env.register(Vault, (admin, BPS_DENOMINATOR, 0u32)));
+    let recovery_addresses: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(env);
+    let bare = VaultClient::new(
+        env,
+        &env.register(
+            Vault,
+            (admin, BPS_DENOMINATOR, 0u32, recovery_addresses, 0u32, 0u64),
+        ),
+    );
     assert_eq!(
         assert_read_only(env, "subscription (unset)", || bare.try_subscription()),
         Err(Ok(Error::SubscriptionNotSet))
@@ -5009,4 +5049,400 @@ fn debitable_follows_reserves_and_the_spend_limit() {
     h.vault
         .debit(&user, &h.token, &Address::generate(&h.env), &1_000);
     assert_eq!(h.vault.debitable(&user, &h.token, &1), 2_000);
+}
+
+// ---------------------------------------------------------------------------
+// Optional social recovery of vault ownership (#506)
+// ---------------------------------------------------------------------------
+
+const RECOVERY_DELAY_SECS: u64 = 86_400;
+
+fn setup_with_three_guardians(
+    threshold: u32,
+    delay_secs: u64,
+) -> (Harness<'static>, Address, Address, Address) {
+    let env = Env::default();
+    let first = Address::generate(&env);
+    let second = Address::generate(&env);
+    let third = Address::generate(&env);
+    let addresses = soroban_sdk::vec![&env, first.clone(), second.clone(), third.clone()];
+    let h = deploy_harness(env, BPS_DENOMINATOR, 0, addresses, threshold, delay_secs);
+    (h, first, second, third)
+}
+
+fn raw_vault_with_recovery(
+    env: &Env,
+    addresses: soroban_sdk::Vec<Address>,
+    threshold: u32,
+    delay_secs: u64,
+) -> Address {
+    let admin = Address::generate(env);
+    env.register(
+        Vault,
+        (
+            admin,
+            BPS_DENOMINATOR,
+            0u32,
+            addresses,
+            threshold,
+            delay_secs,
+        ),
+    )
+}
+
+#[test]
+fn recovery_config_is_stored_at_deployment() {
+    let (h, first, second, third) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+
+    let config = h.vault.recovery_config().unwrap();
+    assert_eq!(
+        config.addresses,
+        soroban_sdk::vec![&h.env, first, second, third]
+    );
+    assert_eq!(config.threshold, 2);
+    assert_eq!(config.delay_secs, RECOVERY_DELAY_SECS);
+    assert_eq!(h.vault.pending_recovery(), None);
+}
+
+#[test]
+fn recovery_is_disabled_when_deployed_without_recovery_addresses() {
+    let h = setup();
+    let signer = Address::generate(&h.env);
+    let new_owner = Address::generate(&h.env);
+
+    assert_eq!(h.vault.recovery_config(), None);
+    assert_eq!(
+        h.vault
+            .try_initiate_recovery(&soroban_sdk::vec![&h.env, signer], &new_owner),
+        Err(Ok(Error::RecoveryNotConfigured))
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3032)")]
+fn constructor_rejects_recovery_threshold_without_addresses() {
+    let env = Env::default();
+    let addresses = soroban_sdk::Vec::new(&env);
+    let _ = raw_vault_with_recovery(&env, addresses, 1, RECOVERY_DELAY_SECS);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3032)")]
+fn constructor_rejects_recovery_delay_without_addresses() {
+    let env = Env::default();
+    let addresses = soroban_sdk::Vec::new(&env);
+    let _ = raw_vault_with_recovery(&env, addresses, 0, RECOVERY_DELAY_SECS);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3032)")]
+fn constructor_rejects_zero_recovery_threshold() {
+    let env = Env::default();
+    let guardian = Address::generate(&env);
+    let addresses = soroban_sdk::vec![&env, guardian];
+    let _ = raw_vault_with_recovery(&env, addresses, 0, RECOVERY_DELAY_SECS);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3032)")]
+fn constructor_rejects_recovery_threshold_above_address_count() {
+    let env = Env::default();
+    let guardian = Address::generate(&env);
+    let addresses = soroban_sdk::vec![&env, guardian];
+    let _ = raw_vault_with_recovery(&env, addresses, 2, RECOVERY_DELAY_SECS);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3032)")]
+fn constructor_rejects_zero_recovery_delay() {
+    let env = Env::default();
+    let guardian = Address::generate(&env);
+    let addresses = soroban_sdk::vec![&env, guardian];
+    let _ = raw_vault_with_recovery(&env, addresses, 1, 0);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3032)")]
+fn constructor_rejects_duplicate_recovery_addresses() {
+    let env = Env::default();
+    let guardian = Address::generate(&env);
+    let addresses = soroban_sdk::vec![&env, guardian.clone(), guardian];
+    let _ = raw_vault_with_recovery(&env, addresses, 2, RECOVERY_DELAY_SECS);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3022)")]
+fn constructor_rejects_zero_address_as_recovery_address() {
+    let env = Env::default();
+    let zero = Address::from_str(&env, ZERO_ACCOUNT);
+    let addresses = soroban_sdk::vec![&env, zero];
+    let _ = raw_vault_with_recovery(&env, addresses, 1, RECOVERY_DELAY_SECS);
+}
+
+#[test]
+fn initiate_recovery_records_new_owner_and_delay() {
+    let (h, first, second, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    let old_owner = h.vault.admin();
+    let new_owner = Address::generate(&h.env);
+    h.env.ledger().set_timestamp(1_000);
+
+    h.vault
+        .initiate_recovery(&soroban_sdk::vec![&h.env, first, second], &new_owner);
+
+    assert_eq!(h.env.auths().len(), 2);
+    last_event_is(
+        &h,
+        &RecoveryInitiated {
+            owner: old_owner.clone(),
+            new_owner: new_owner.clone(),
+            execute_after: 1_000 + RECOVERY_DELAY_SECS,
+        },
+    );
+    let pending = h.vault.pending_recovery().unwrap();
+    assert_eq!(pending.new_owner, new_owner);
+    assert_eq!(pending.execute_after, 1_000 + RECOVERY_DELAY_SECS);
+    assert_eq!(h.vault.admin(), old_owner);
+}
+
+#[test]
+fn initiate_recovery_rejects_fewer_than_threshold_signatures() {
+    let (h, first, _, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    let new_owner = Address::generate(&h.env);
+
+    assert_eq!(
+        h.vault
+            .try_initiate_recovery(&soroban_sdk::vec![&h.env, first], &new_owner),
+        Err(Ok(Error::InsufficientRecoverySignatures))
+    );
+    assert_eq!(h.vault.pending_recovery(), None);
+}
+
+#[test]
+fn initiate_recovery_rejects_a_non_recovery_address() {
+    let (h, first, _, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    let stranger = Address::generate(&h.env);
+    let new_owner = Address::generate(&h.env);
+
+    assert_eq!(
+        h.vault
+            .try_initiate_recovery(&soroban_sdk::vec![&h.env, first, stranger], &new_owner),
+        Err(Ok(Error::NotRecoveryAddress))
+    );
+    assert_eq!(h.vault.pending_recovery(), None);
+}
+
+#[test]
+fn initiate_recovery_rejects_duplicate_signers() {
+    let (h, first, _, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    let new_owner = Address::generate(&h.env);
+
+    assert_eq!(
+        h.vault
+            .try_initiate_recovery(&soroban_sdk::vec![&h.env, first.clone(), first], &new_owner),
+        Err(Ok(Error::DuplicateRecoverySigner))
+    );
+    assert_eq!(h.vault.pending_recovery(), None);
+}
+
+#[test]
+fn initiate_recovery_rejects_invalid_new_owners() {
+    let (h, first, second, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    let signers = soroban_sdk::vec![&h.env, first, second];
+    let zero = Address::from_str(&h.env, ZERO_ACCOUNT);
+    let owner = h.vault.admin();
+
+    assert_eq!(
+        h.vault.try_initiate_recovery(&signers, &zero),
+        Err(Ok(Error::ZeroAddress))
+    );
+    assert_eq!(
+        h.vault.try_initiate_recovery(&signers, &h.vault_id),
+        Err(Ok(Error::InvalidAddress))
+    );
+    assert_eq!(
+        h.vault.try_initiate_recovery(&signers, &owner),
+        Err(Ok(Error::InvalidAddress))
+    );
+    assert_eq!(h.vault.pending_recovery(), None);
+}
+
+#[test]
+fn initiate_recovery_requires_recovery_auth() {
+    let (h, first, second, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    let new_owner = Address::generate(&h.env);
+    h.env.set_auths(&[]);
+
+    assert!(h
+        .vault
+        .try_initiate_recovery(&soroban_sdk::vec![&h.env, first, second], &new_owner)
+        .is_err());
+    assert_eq!(h.vault.pending_recovery(), None);
+}
+
+#[test]
+fn recovery_cannot_complete_before_the_delay_elapses() {
+    let (h, first, second, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    let old_owner = h.vault.admin();
+    let new_owner = Address::generate(&h.env);
+    h.env.ledger().set_timestamp(1_000);
+    h.vault
+        .initiate_recovery(&soroban_sdk::vec![&h.env, first, second], &new_owner);
+
+    assert_eq!(
+        h.vault.try_complete_recovery(),
+        Err(Ok(Error::RecoveryDelayNotElapsed))
+    );
+    h.env
+        .ledger()
+        .set_timestamp(1_000 + RECOVERY_DELAY_SECS - 1);
+    assert_eq!(
+        h.vault.try_complete_recovery(),
+        Err(Ok(Error::RecoveryDelayNotElapsed))
+    );
+    assert_eq!(h.vault.admin(), old_owner);
+    assert!(h.vault.pending_recovery().is_some());
+}
+
+#[test]
+fn complete_recovery_transfers_ownership_after_the_delay() {
+    let (h, first, second, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    let old_owner = h.vault.admin();
+    let new_owner = Address::generate(&h.env);
+    h.env.ledger().set_timestamp(1_000);
+    h.vault
+        .initiate_recovery(&soroban_sdk::vec![&h.env, first, second], &new_owner);
+
+    h.env.ledger().set_timestamp(1_000 + RECOVERY_DELAY_SECS);
+    h.vault.complete_recovery();
+
+    last_event_is(
+        &h,
+        &RecoveryCompleted {
+            old_owner: old_owner.clone(),
+            new_owner: new_owner.clone(),
+        },
+    );
+    assert_eq!(h.vault.admin(), new_owner);
+    assert_eq!(h.vault.pending_recovery(), None);
+    assert_ne!(old_owner, new_owner);
+    assert_eq!(
+        h.vault.try_complete_recovery(),
+        Err(Ok(Error::NoPendingRecovery))
+    );
+}
+
+#[test]
+fn complete_recovery_clears_a_stale_pending_admin() {
+    let (h, first, second, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    let new_owner = Address::generate(&h.env);
+    let stale_successor = Address::generate(&h.env);
+    h.env.ledger().set_timestamp(1_000);
+    h.vault.propose_admin(&stale_successor);
+    h.vault
+        .initiate_recovery(&soroban_sdk::vec![&h.env, first, second], &new_owner);
+
+    h.env.ledger().set_timestamp(1_000 + RECOVERY_DELAY_SECS);
+    h.vault.complete_recovery();
+
+    assert_eq!(h.vault.admin(), new_owner);
+    assert_eq!(
+        h.vault.try_accept_admin(&stale_successor),
+        Err(Ok(Error::PendingAdminNotFound))
+    );
+}
+
+#[test]
+fn accept_admin_clears_a_pending_recovery() {
+    let (h, first, second, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    let new_owner = Address::generate(&h.env);
+    let successor = Address::generate(&h.env);
+    h.env.ledger().set_timestamp(1_000);
+    h.vault
+        .initiate_recovery(&soroban_sdk::vec![&h.env, first, second], &new_owner);
+    h.vault.propose_admin(&successor);
+    h.vault.accept_admin(&successor);
+
+    assert_eq!(h.vault.pending_recovery(), None);
+    h.env.ledger().set_timestamp(1_000 + RECOVERY_DELAY_SECS);
+    assert_eq!(
+        h.vault.try_complete_recovery(),
+        Err(Ok(Error::NoPendingRecovery))
+    );
+    assert_eq!(h.vault.admin(), successor);
+}
+
+#[test]
+fn owner_can_cancel_a_pending_recovery_during_the_delay() {
+    let (h, first, second, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    let old_owner = h.vault.admin();
+    let new_owner = Address::generate(&h.env);
+    h.env.ledger().set_timestamp(1_000);
+    h.vault
+        .initiate_recovery(&soroban_sdk::vec![&h.env, first, second], &new_owner);
+
+    h.vault.cancel_recovery();
+
+    last_event_is(
+        &h,
+        &RecoveryCancelled {
+            owner: old_owner.clone(),
+        },
+    );
+    assert_eq!(h.vault.pending_recovery(), None);
+    assert_eq!(h.vault.admin(), old_owner);
+    h.env.ledger().set_timestamp(1_000 + RECOVERY_DELAY_SECS);
+    assert_eq!(
+        h.vault.try_complete_recovery(),
+        Err(Ok(Error::NoPendingRecovery))
+    );
+}
+
+#[test]
+fn cancel_recovery_requires_owner_auth() {
+    let (h, first, second, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    let new_owner = Address::generate(&h.env);
+    h.vault
+        .initiate_recovery(&soroban_sdk::vec![&h.env, first, second], &new_owner);
+
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_cancel_recovery().is_err());
+    assert!(h.vault.pending_recovery().is_some());
+}
+
+#[test]
+fn cancel_recovery_without_a_pending_request_is_rejected() {
+    let (h, _, _, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    assert_eq!(
+        h.vault.try_cancel_recovery(),
+        Err(Ok(Error::NoPendingRecovery))
+    );
+}
+
+#[test]
+fn complete_recovery_without_a_pending_request_is_rejected() {
+    let (h, _, _, _) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    assert_eq!(
+        h.vault.try_complete_recovery(),
+        Err(Ok(Error::NoPendingRecovery))
+    );
+}
+
+#[test]
+fn a_new_recovery_replaces_the_pending_one_and_restarts_the_delay() {
+    let (h, first, second, third) = setup_with_three_guardians(2, RECOVERY_DELAY_SECS);
+    let first_target = Address::generate(&h.env);
+    let second_target = Address::generate(&h.env);
+    h.env.ledger().set_timestamp(1_000);
+    h.vault.initiate_recovery(
+        &soroban_sdk::vec![&h.env, first, second.clone()],
+        &first_target,
+    );
+
+    h.env.ledger().set_timestamp(2_000);
+    h.vault
+        .initiate_recovery(&soroban_sdk::vec![&h.env, second, third], &second_target);
+
+    let pending = h.vault.pending_recovery().unwrap();
+    assert_eq!(pending.new_owner, second_target);
+    assert_eq!(pending.execute_after, 2_000 + RECOVERY_DELAY_SECS);
 }

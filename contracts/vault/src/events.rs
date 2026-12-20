@@ -205,6 +205,46 @@ pub struct LargeWithdrawalThresholdSet {
     pub threshold: i128,
 }
 
+/// Emitted when the configured recovery addresses start transferring vault
+/// ownership (#506). The change does not happen yet: `execute_after` is the
+/// Unix timestamp after which `complete_recovery` may apply it, and the
+/// current owner may cancel in the meantime.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecoveryInitiated {
+    /// Current vault owner at the time the recovery started.
+    #[topic]
+    pub owner: Address,
+    /// Address that will become the vault owner when the recovery completes.
+    #[topic]
+    pub new_owner: Address,
+    /// Unix timestamp in seconds after which the recovery can complete.
+    pub execute_after: u64,
+}
+
+/// Emitted when a pending recovery completes its delay and moves vault
+/// ownership to the recovered address (#506).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecoveryCompleted {
+    /// Vault owner before the recovery completed.
+    #[topic]
+    pub old_owner: Address,
+    /// New vault owner after the recovery completed.
+    #[topic]
+    pub new_owner: Address,
+}
+
+/// Emitted when the current vault owner cancels a pending recovery during its
+/// delay (#506).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecoveryCancelled {
+    /// Owner that cancelled the pending recovery.
+    #[topic]
+    pub owner: Address,
+}
+
 /// Emitted alongside `Withdraw` when a subscriber takes their full balance
 /// back within the cooldown that follows a deposit (#430).
 #[contractevent]

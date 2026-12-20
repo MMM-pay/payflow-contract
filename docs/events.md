@@ -714,6 +714,33 @@ Emitted when a subscriber designates, replaces or removes the operator allowed t
 | `subscriber` | `Address` | yes | Subscriber whose operator changed. |
 | `operator` | `Option<Address>` |  | New operator, or `None` when the subscriber removed it. |
 
+### `RecoveryCancelled` (`recovery_cancelled`)
+
+Emitted when the current vault owner cancels a pending recovery during its delay (#506).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `owner` | `Address` | yes | Owner that cancelled the pending recovery. |
+
+### `RecoveryCompleted` (`recovery_completed`)
+
+Emitted when a pending recovery completes its delay and moves vault ownership to the recovered address (#506).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `old_owner` | `Address` | yes | Vault owner before the recovery completed. |
+| `new_owner` | `Address` | yes | New vault owner after the recovery completed. |
+
+### `RecoveryInitiated` (`recovery_initiated`)
+
+Emitted when the configured recovery addresses start transferring vault ownership (#506). The change does not happen yet: `execute_after` is the Unix timestamp after which `complete_recovery` may apply it, and the current owner may cancel in the meantime.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `owner` | `Address` | yes | Current vault owner at the time the recovery started. |
+| `new_owner` | `Address` | yes | Address that will become the vault owner when the recovery completes. |
+| `execute_after` | `u64` |  | Unix timestamp in seconds after which the recovery can complete. |
+
 ### `ReserveSet` (`reserve_set`)
 
 Emitted when a subscriber sets, changes or releases the reserve earmarked for one mandate (#295). `amount` is the mandate's new reserve (0 means released) and `reserved_total` the subscriber's total reserve for the token afterwards, so an indexer can track both without a contract read. A debit that draws a reserve down does not emit this event; its `Debit` already reports the movement, and `reserved` returns the remainder.

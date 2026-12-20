@@ -58,7 +58,7 @@ back without racing expiry.
 
 | Storage | Keys | TTL |
 |---|---|---|
-| Instance | `Admin`, `ReserveCapBps`, `Subscription`, `AllowlistEnabled` | 30 days |
+| Instance | `Admin`, `ReserveCapBps`, `Subscription`, `AllowlistEnabled`, `CooldownLedgers`, `MinBalance`, `LargeWithdrawalThreshold`, `RecoveryConfig`, `PendingRecovery` | 30 days |
 | Persistent | `Balance(user, token)`, `TokenAllowed(token)`, `DepositCap(user, token)`, `SpendLimit(user, token)`, `SpendWindow(user, token)`, `Reserved(user, token, mandate_id)`, `ReservedTotal(user, token)`, `OperationWindow(user, token)`, `UpgradeHistory` | 90 days |
 
 `MandateTombstone` is what keeps a deleted mandate's id from being reused, so

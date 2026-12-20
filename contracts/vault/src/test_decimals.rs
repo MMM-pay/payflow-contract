@@ -43,7 +43,11 @@ fn setup_with_decimals_and_cap(decimals: u32, reserve_cap_bps: u32) -> DecimalHa
     test_token.set_decimals(&decimals);
     assert_eq!(test_token.decimals(), decimals);
 
-    let vault_id = env.register(Vault, (admin, reserve_cap_bps, 0u32));
+    let recovery_addresses: soroban_sdk::Vec<Address> = soroban_sdk::Vec::new(&env);
+    let vault_id = env.register(
+        Vault,
+        (admin, reserve_cap_bps, 0u32, recovery_addresses, 0u32, 0u64),
+    );
     let vault = VaultClient::new(&env, &vault_id);
     vault.set_subscription(&subscription);
 

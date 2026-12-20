@@ -68,4 +68,11 @@ pub enum DataKey {
     /// Ledger sequence at which the (user, token) exit window closes (#430).
     /// Temporary storage: it expires with the window it describes.
     CooldownEndsAt(Address, Address),
+    /// Optional social-recovery configuration fixed at deployment: recovery
+    /// addresses, M-of-N threshold and recovery delay. Absent means recovery
+    /// is disabled (#506).
+    RecoveryConfig,
+    /// Pending recovery request awaiting its time delay (#506). Absent means
+    /// no recovery is in progress.
+    PendingRecovery,
 }
