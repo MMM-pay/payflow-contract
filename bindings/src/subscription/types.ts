@@ -1369,6 +1369,62 @@ export interface SeatsChangedEvent {
 }
 
 /**
+ * Detailed receipt for a successful charge.
+ *
+ * Emitted on every successful `charge` and for each mandate settled by
+ * `charge_batch`, alongside [`Charged`]. The amounts add up exactly:
+ * `gross_amount == protocol_fee + keeper_tip + referral + merchant_net`.
+ */
+export interface ChargeReceiptEvent {
+  name: "ChargeReceipt";
+  data: {
+    /**
+     * ID of the charged mandate.
+     */
+    mandate_id: bigint;
+    /**
+     * Account of the subscriber debited.
+     */
+    subscriber: string;
+    /**
+     * Account of the merchant credited.
+     */
+    merchant: string;
+    /**
+     * SEP-41 token the amounts are denominated in.
+     */
+    token?: string;
+    /**
+     * Total amount debited from the subscriber, including fee, tip and
+     * referral.
+     */
+    gross_amount?: bigint;
+    /**
+     * Protocol fee deducted from `gross_amount`.
+     */
+    protocol_fee?: bigint;
+    /**
+     * Tip paid to the keeper out of the merchant share.
+     */
+    keeper_tip?: bigint;
+    /**
+     * Referral share paid to the referrer out of the merchant share, 0 when
+     * the mandate has no referrer.
+     */
+    referral?: bigint;
+    /**
+     * Net amount the merchant receives: `gross_amount` minus fee, keeper tip
+     * and referral.
+     */
+    merchant_net?: bigint;
+    /**
+     * Subscriber's vault balance in `token` after this charge settled.
+     */
+    vault_balance_remaining?: bigint;
+  };
+}
+
+/**
  * Emitted when a mandate transitions into the `PastDue` state (#34).
  */
 export interface MarkedPastDueEvent {
@@ -1839,5 +1895,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
+    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
     

@@ -138,7 +138,7 @@ mod test_events;
 
 pub use error::Error;
 pub use events::{
-    Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeUpcoming, Charged,
+    Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeReceipt, ChargeUpcoming, Charged,
     CommittedRevenueChanged, ContractUpgraded, DiscountAttached, ExtraChargeCapChanged,
     ExtraCharged, FeeActivated, FeePending, MandateCancelled, MandateCompleted, MandateDeleted,
     MandateEnded, MandateTransferred, MandateUpdated, MarkedPastDue, MaxChargesChanged,
@@ -253,9 +253,9 @@ pub const SECONDS_PER_LEDGER: u64 = 5;
 mod contract {
     use super::{
         contract, contractimpl, token, Address, BatchChargeResult, BytesN, Cancelled,
-        ChargeBatchLimitChanged, ChargeFailed, ChargeQuote, ChargeResult, ChargeSimulation,
-        ChargeUpcoming, Charged, CommittedRevenueChanged, ContractExecutable, ContractHealth,
-        ContractUpgraded, DataKey, DiscountAttached, Env, Error, EstimatedEnd,
+        ChargeBatchLimitChanged, ChargeFailed, ChargeQuote, ChargeReceipt, ChargeResult,
+        ChargeSimulation, ChargeUpcoming, Charged, CommittedRevenueChanged, ContractExecutable,
+        ContractHealth, ContractUpgraded, DataKey, DiscountAttached, Env, Error, EstimatedEnd,
         ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending, LegacyMandate, Mandate,
         MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded, MandateStatus,
         MandateSummary, MandateTerms, MandateTransferred, MandateUpdated, MarkedPastDue,
@@ -843,10 +843,10 @@ mod contract {
         /// Requires authorization from `keeper`.
         ///
         /// # Events
-        /// Emits [`MandateUpdated`] and [`Charged`], then [`PartialCharge`] if
-        /// the vault could not cover the full price and the plan allows
-        /// partial charges (#429). If this charge completes the mandate, also
-        /// emits [`MandateCompleted`].
+        /// Emits [`MandateUpdated`], [`Charged`] and [`ChargeReceipt`], then
+        /// [`PartialCharge`] if the vault could not cover the full price and
+        /// the plan allows partial charges (#429). If this charge completes
+        /// the mandate, also emits [`MandateCompleted`].
         ///
         /// # Errors
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
@@ -1098,6 +1098,21 @@ mod contract {
                 next_charge: mandate.next_charge,
                 referral,
                 referrer: mandate.referrer.clone(),
+            }
+            .publish(env);
+
+            let vault_balance_remaining = vault.balance(&mandate.subscriber, &mandate.token);
+            ChargeReceipt {
+                mandate_id,
+                subscriber: mandate.subscriber.clone(),
+                merchant: mandate.merchant.clone(),
+                token: mandate.token.clone(),
+                gross_amount: charge_amount,
+                protocol_fee: fee,
+                keeper_tip: tip,
+                referral,
+                merchant_net: merchant_amount,
+                vault_balance_remaining,
             }
             .publish(env);
 

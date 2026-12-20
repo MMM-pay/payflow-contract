@@ -73,6 +73,8 @@ mod types;
 #[cfg(test)]
 mod test;
 #[cfg(test)]
+mod test_decimals;
+#[cfg(test)]
 mod test_errors;
 #[cfg(test)]
 mod test_events;

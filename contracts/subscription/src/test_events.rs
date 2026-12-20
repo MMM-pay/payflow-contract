@@ -176,6 +176,29 @@ fn charged_layout() {
     );
 }
 #[test]
+fn charge_receipt_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "charge_receipt",
+        super::ChargeReceipt::spec_xdr(),
+        &super::ChargeReceipt {
+            mandate_id: 11,
+            subscriber: a.clone(),
+            merchant: a.clone(),
+            token: a.clone(),
+            gross_amount: 4_300,
+            protocol_fee: 250,
+            keeper_tip: 50,
+            referral: 0,
+            merchant_net: 4_000,
+            vault_balance_remaining: 95_700,
+        },
+    );
+}
+
+#[test]
 fn cancelled_layout() {
     let env = Env::default();
     let a = address(&env);
