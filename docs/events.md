@@ -225,6 +225,23 @@ Merchant notification hook (#296): emitted the first time a due mandate's charge
 | `failed_at` | `u64` |  | Unix seconds the failure was flagged. |
 | `charges_made` | `u32` |  | Charges settled so far under this mandate. |
 
+### `ChargeReceipt` (`charge_receipt`)
+
+Detailed receipt for a successful charge. Emitted on every successful `charge` and for each mandate settled by `charge_batch`, alongside `Charged`. The amounts add up exactly: `gross_amount == protocol_fee + keeper_tip + referral + merchant_net`.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the charged mandate. |
+| `subscriber` | `Address` | yes | Account of the subscriber debited. |
+| `merchant` | `Address` | yes | Account of the merchant credited. |
+| `token` | `Address` |  | SEP-41 token the amounts are denominated in. |
+| `gross_amount` | `i128` |  | Total amount debited from the subscriber, including fee, tip and referral. |
+| `protocol_fee` | `i128` |  | Protocol fee deducted from `gross_amount`. |
+| `keeper_tip` | `i128` |  | Tip paid to the keeper out of the merchant share. |
+| `referral` | `i128` |  | Referral share paid to the referrer out of the merchant share, 0 when the mandate has no referrer. |
+| `merchant_net` | `i128` |  | Net amount the merchant receives: `gross_amount` minus fee, keeper tip and referral. |
+| `vault_balance_remaining` | `i128` |  | Subscriber's vault balance in `token` after this charge settled. |
+
 ### `ChargeUpcoming` (`charge_upcoming`)
 
 Emitted ahead of a recurring charge, at most once per billing cycle, when the mandate's plan has a pre-charge notice window (#437). The subscription contract cannot run on a timer, so a keeper or indexer triggers it with `notify_upcoming_charge` once the window opens; the backend listens for it to warn the subscriber before the debit. Topics mirror `ChargeFailed` so one filter on `merchant` or `subscriber` catches both the warning and a later failure.

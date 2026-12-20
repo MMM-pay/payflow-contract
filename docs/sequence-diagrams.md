@@ -95,8 +95,10 @@ sequenceDiagram
     V->>T: transfer(vault → referrer, referral), if non-zero
     Note over Sub,V: a vault rejection (insufficient or reserved balance)<br/>fails the call with VaultCallFailed and no state changes
     Note over Sub: advance next_charge by one period, count the charge,<br/>complete the mandate at max_charges / max_total,<br/>clear any flagged failed charge
+    Sub->>V: balance(subscriber, token)
+    V-->>Sub: remaining balance
     Sub-->>K: ChargeResult
-    Note over Sub: events: Charged, MandateUpdated,<br/>MandateCompleted (on the last charge), CommittedRevenueChanged
+    Note over Sub: events: Charged, ChargeReceipt, MandateUpdated,<br/>MandateCompleted (on the last charge), CommittedRevenueChanged
 ```
 
 If the vault cannot cover a due charge, anyone may call `flag_failed_charge`,

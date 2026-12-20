@@ -106,4 +106,7 @@ pub trait VaultInterface {
 
     /// Balance available to a new mandate after existing reserves.
     fn unreserved_balance(env: Env, user: Address, token: Address) -> i128;
+
+    /// Total balance of `user` in `token` held in the vault, reserved or not.
+    fn balance(env: Env, user: Address, token: Address) -> i128;
 }

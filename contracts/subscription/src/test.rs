@@ -5719,6 +5719,124 @@ fn charged_event_carries_the_token() {
 }
 
 // ---------------------------------------------------------------------------
+// ChargeReceipt event: every successful charge emits the full split
+// ---------------------------------------------------------------------------
+
+#[test]
+fn charge_receipt_reports_split_and_remaining_vault_balance() {
+    let w = world();
+    let plan_id = w.plan_with_keeper(KEEPER_BPS);
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    let result = w.sub.charge(&w.keeper, &id);
+
+    let fee = PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR;
+    let merchant_gross = PRICE - fee;
+    let tip = merchant_gross * i128::from(KEEPER_BPS) / BPS_DENOMINATOR;
+    let merchant_net = merchant_gross - tip;
+    let expected = ChargeReceipt {
+        mandate_id: id,
+        subscriber: user.clone(),
+        merchant: w.merchant.clone(),
+        token: w.token.clone(),
+        gross_amount: PRICE,
+        protocol_fee: fee,
+        keeper_tip: tip,
+        referral: 0,
+        merchant_net,
+        vault_balance_remaining: 100_000 - PRICE,
+    }
+    .to_xdr(&w.env, &w.sub_id);
+    assert!(w.env.events().all().events().contains(&expected));
+
+    assert_eq!(
+        PRICE,
+        fee + tip + merchant_net,
+        "receipt amounts must sum to the gross amount"
+    );
+    assert_eq!(result.merchant_amount, merchant_net);
+    assert_eq!(result.fee, fee);
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000 - PRICE);
+}
+
+#[test]
+fn charge_receipt_accounts_for_referral_and_still_sums_to_gross() {
+    let w = world();
+    let plan_id = w.plan_full(KEEPER_BPS, REFERRAL_BPS, None);
+    let referrer = Address::generate(&w.env);
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &Some(referrer));
+
+    let result = w.sub.charge(&w.keeper, &id);
+
+    let fee = PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR;
+    let merchant_gross = PRICE - fee;
+    let tip = merchant_gross * i128::from(KEEPER_BPS) / BPS_DENOMINATOR;
+    let referral = merchant_gross * i128::from(REFERRAL_BPS) / BPS_DENOMINATOR;
+    let merchant_net = merchant_gross - tip - referral;
+    let expected = ChargeReceipt {
+        mandate_id: id,
+        subscriber: user.clone(),
+        merchant: w.merchant.clone(),
+        token: w.token.clone(),
+        gross_amount: PRICE,
+        protocol_fee: fee,
+        keeper_tip: tip,
+        referral,
+        merchant_net,
+        vault_balance_remaining: 100_000 - PRICE,
+    }
+    .to_xdr(&w.env, &w.sub_id);
+    assert!(w.env.events().all().events().contains(&expected));
+
+    assert_eq!(PRICE, fee + tip + referral + merchant_net);
+    assert_eq!(result.merchant_amount, merchant_net);
+}
+
+#[test]
+fn charge_receipt_is_emitted_once_per_successful_batch_charge() {
+    let w = world();
+    let plan_id = w.plan_with_keeper(KEEPER_BPS);
+    let operator = w.appoint_operator();
+    w.sub.set_charge_batch_limit(&operator, &MAX_CHARGE_BATCH);
+    let first = w.open(plan_id, &w.subscriber(100_000));
+    let broke_user = w.subscriber(PRICE);
+    let broke = w.open(plan_id, &broke_user);
+    w.vault.withdraw(&broke_user, &w.token, &PRICE);
+    let last = w.open(plan_id, &w.subscriber(100_000));
+
+    w.sub
+        .charge_batch(&operator, &soroban_sdk::vec![&w.env, first, broke, last]);
+
+    let receipts = w
+        .event_names()
+        .into_iter()
+        .filter(|name| name == "charge_receipt")
+        .count();
+    assert_eq!(receipts, 2, "one receipt for each charge that settled");
+}
+
+#[test]
+fn charge_receipt_is_absent_when_the_charge_fails() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(PRICE);
+    let id = w.open(plan_id, &user);
+    w.vault.withdraw(&user, &w.token, &PRICE);
+
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::VaultCallFailed))
+    );
+    assert!(!w.event_names().iter().any(|name| name == "charge_receipt"));
+}
+
+// ---------------------------------------------------------------------------
 // subscribe_at: choose when billing starts
 // ---------------------------------------------------------------------------
 
