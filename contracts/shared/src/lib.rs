@@ -50,12 +50,18 @@ pub const PLAN_REGISTRY_ERROR_BASE: u32 = 100;
 pub const VAULT_ERROR_BASE: u32 = 200;
 /// First error code reserved for the subscription contract.
 pub const SUBSCRIPTION_ERROR_BASE: u32 = 300;
+/// First error code reserved for the governance contract.
+pub const GOVERNANCE_ERROR_BASE: u32 = 4000;
+/// First error code reserved for the treasury contract.
+pub const TREASURY_ERROR_BASE: u32 = 5000;
 /// Number of codes reserved for each contract. Local error numbers must be
 /// smaller than this so no two contracts can ever return the same code.
 pub const ERROR_RANGE_SIZE: u32 = 100;
 
 const _: () = assert!(PLAN_REGISTRY_ERROR_BASE + ERROR_RANGE_SIZE <= VAULT_ERROR_BASE);
 const _: () = assert!(VAULT_ERROR_BASE + ERROR_RANGE_SIZE <= SUBSCRIPTION_ERROR_BASE);
+const _: () = assert!(SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE <= GOVERNANCE_ERROR_BASE);
+const _: () = assert!(GOVERNANCE_ERROR_BASE + ERROR_RANGE_SIZE <= TREASURY_ERROR_BASE);
 
 /// A Payflow contract family, used to interpret the absolute error codes
 /// returned by the contracts.
@@ -106,6 +112,10 @@ impl ErrorDomain {
             && code < SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE
         {
             Some(Self::Subscription)
+        } else if code >= GOVERNANCE_ERROR_BASE && code < GOVERNANCE_ERROR_BASE + ERROR_RANGE_SIZE {
+            Some(Self::Governance)
+        } else if code >= TREASURY_ERROR_BASE && code < TREASURY_ERROR_BASE + ERROR_RANGE_SIZE {
+            Some(Self::Treasury)
         } else {
             None
         }

@@ -291,6 +291,7 @@ mod contract {
     pub struct Subscription;
 
     #[contractimpl]
+    #[allow(clippy::too_many_arguments)]
     impl Subscription {
         /// This contract's name and version, as `name@semver`, for example
         /// `payflow-subscription@1.0.0`. Both parts come from Cargo at compile
@@ -340,13 +341,15 @@ mod contract {
         /// [`Error::InvalidAddress`] if `plan_registry`, `vault`, `treasury`
         /// or `governance` is this contract, or if `vault` equals
         /// `plan_registry`.
+        #[allow(clippy::too_many_arguments)]
         pub fn __constructor(
             env: Env,
             admin: Address,
             plan_registry: Address,
             vault: Address,
             fee_bps: u32,
-            fee_to: Address,
+            treasury: Address,
+            governance: Address,
             min_fee_delay: u32,
         ) -> Result<(), Error> {
             if fee_bps > MAX_FEE_BPS {
@@ -367,6 +370,7 @@ mod contract {
             s.set(&DataKey::PlanRegistry, &plan_registry);
             s.set(&DataKey::Vault, &vault);
             s.set(&DataKey::FeeBps, &fee_bps);
+            s.set(&DataKey::FeeTo, &treasury);
             s.set(&DataKey::Treasury, &treasury);
             s.set(&DataKey::Governance, &governance);
             s.set(&DataKey::NextMandateId, &1u64);
@@ -936,7 +940,7 @@ mod contract {
 
             // Determine the effective charge amount, applying metering (#35)
             // and discount (#37) before the total-spend cap check.
-            let amount_due = Self::effective_charge_amount(env, &mandate);
+            let amount_due = Self::effective_charge_amount(env, &mandate)?;
 
             // A charge that would cross the total-spend cap is not settled at
             // all: a partial debit would bill the subscriber for something the
@@ -985,7 +989,7 @@ mod contract {
             let completed = (mandate.max_charges != 0 && charges_made >= mandate.max_charges)
                 || (mandate.max_total != 0 && next_total >= mandate.max_total);
 
-            let fee_to: Address = Self::cfg_address(env, DataKey::FeeTo)?;
+            let fee_to: Address = Self::treasury_address(env)?;
 
             // Build all payment legs for a single vault call. This replaces the
             // three separate calls (merchant+fee split, tip, referral) with one
@@ -2373,26 +2377,26 @@ mod contract {
         /// again replaces a change that has not taken effect.
         ///
         /// # Role
-        /// **admin** (#424).
+        /// **governance** (#438).
         ///
         /// # Auth
-        /// Requires authorization from `admin`.
+        /// Requires authorization from the configured governance address.
         ///
         /// # Events
         /// Emits [`FeePending`], preceded by [`FeeActivated`] if an earlier
         /// change had taken effect but was not yet activated.
         ///
         /// # Errors
-        /// Returns [`Error::NotAdmin`] if `admin` does not hold the role,
+        /// Returns [`Error::NotAdmin`] if `governance` is not the configured role,
         /// [`Error::FeeTooHigh`] if `new_bps > MAX_FEE_BPS`, or
         /// [`Error::FeeDelayTooShort`] if `effective_at` is too soon.
         pub fn set_fee_bps(
             env: Env,
-            admin: Address,
+            governance: Address,
             new_bps: u32,
             effective_at: u64,
         ) -> Result<(), Error> {
-            Self::require_admin(&env, &admin)?;
+            Self::require_governance(&env, &governance)?;
             if new_bps > MAX_FEE_BPS {
                 return Err(Error::FeeTooHigh);
             }
@@ -2412,13 +2416,61 @@ mod contract {
             );
             Self::bump_instance(&env);
             FeePending {
-                admin,
+                admin: governance,
                 old_fee_bps,
                 new_fee_bps: new_bps,
                 effective_at,
             }
             .publish(&env);
             Ok(())
+        }
+
+        /// Change the protocol fee treasury with governance authorization.
+        pub fn set_treasury(env: Env, governance: Address, treasury: Address) -> Result<(), Error> {
+            Self::require_governance(&env, &governance)?;
+            if treasury == env.current_contract_address() {
+                return Err(Error::InvalidAddress);
+            }
+            let old_treasury = Self::treasury_address(&env)?;
+            env.storage().instance().set(&DataKey::Treasury, &treasury);
+            Self::bump_instance(&env);
+            TreasuryChanged {
+                governance,
+                old_treasury,
+                new_treasury: treasury,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Read the configured protocol fee treasury.
+        pub fn treasury(env: Env) -> Address {
+            Self::treasury_address(&env).unwrap_or_else(|_| env.current_contract_address())
+        }
+
+        /// Bind governance once on an upgraded deployment.
+        pub fn set_governance(env: Env, admin: Address, governance: Address) -> Result<(), Error> {
+            Self::require_admin(&env, &admin)?;
+            if env.storage().instance().has(&DataKey::Governance) {
+                return Err(Error::AlreadyInitialized);
+            }
+            if governance == env.current_contract_address() {
+                return Err(Error::InvalidAddress);
+            }
+            env.storage()
+                .instance()
+                .set(&DataKey::Governance, &governance);
+            Self::bump_instance(&env);
+            GovernanceSet { admin, governance }.publish(&env);
+            Ok(())
+        }
+
+        /// Read the configured governance address.
+        pub fn governance(env: Env) -> Result<Address, Error> {
+            env.storage()
+                .instance()
+                .get(&DataKey::Governance)
+                .ok_or(Error::NotInitialized)
         }
 
         /// Write a scheduled fee that has reached its ledger as the current fee
@@ -4014,6 +4066,18 @@ mod contract {
             if Self::cfg_address(env, DataKey::Admin)? != *admin {
                 return Err(Error::NotAdmin);
             }
+            Ok(())
+        }
+        fn require_governance(env: &Env, governance: &Address) -> Result<(), Error> {
+            let configured = env
+                .storage()
+                .instance()
+                .get::<_, Address>(&DataKey::Governance)
+                .ok_or(Error::NotInitialized)?;
+            if configured != *governance {
+                return Err(Error::NotAdmin);
+            }
+            governance.require_auth();
             Ok(())
         }
 

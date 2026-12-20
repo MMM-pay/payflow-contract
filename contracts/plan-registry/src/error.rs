@@ -86,6 +86,12 @@ pub enum Error {
     /// `delete_plan` could not cancel the plan's mandates because the call to
     /// the configured subscription contract failed (#428). Nothing is deleted.
     SubscriptionCallFailed = 133,
+    /// The downgrade threshold or fallback-plan relationship is invalid.
+    InvalidDowngradeThreshold = 134,
+    /// The configured fallback plan does not exist.
+    FallbackPlanNotFound = 135,
+    /// The fallback plan is not valid for the current plan.
+    InvalidFallbackPlan = 136,
 }
 
 impl From<Error> for ErrorCode {

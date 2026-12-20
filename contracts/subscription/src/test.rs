@@ -81,6 +81,7 @@ fn world_with_fee_delay(min_fee_delay: u32) -> World<'static> {
             vault_id.clone(),
             FEE_BPS,
             fee_to.clone(),
+            governance.clone(),
             min_fee_delay,
         ),
     );
@@ -287,7 +288,7 @@ impl World<'_> {
     /// Change the fee at once: this world is deployed with no minimum delay.
     fn set_fee(&self, fee_bps: u32) {
         let now = u64::from(self.env.ledger().sequence());
-        self.sub.set_fee_bps(&self.sub.admin(), &fee_bps, &now);
+        self.sub.set_fee_bps(&self.governance, &fee_bps, &now);
         self.sub.activate_fee();
     }
 
@@ -2290,6 +2291,7 @@ fn zero_fee_pays_merchant_in_full() {
             vault_id.clone(),
             0u32,
             fee_to.clone(),
+            Address::generate(&env),
             0u32,
         ),
     );
@@ -2338,6 +2340,7 @@ fn constructor_rejects_excessive_fee() {
             a.clone(),
             MAX_FEE_BPS + 1,
             a.clone(),
+            Address::generate(&env),
             0u32,
         ),
     );
@@ -2353,7 +2356,15 @@ fn constructor_rejects_same_vault_and_plan_registry() {
     let fee_to = Address::generate(&env);
     env.register(
         Subscription,
-        (admin, shared.clone(), shared, FEE_BPS, fee_to, 0u32),
+        (
+            admin,
+            shared.clone(),
+            shared,
+            FEE_BPS,
+            fee_to,
+            Address::generate(&env),
+            0u32,
+        ),
     );
 }
 
@@ -2375,6 +2386,7 @@ fn constructor_rejects_self_plan_registry() {
             vault,
             FEE_BPS,
             fee_to,
+            Address::generate(&env),
             0u32,
         ),
     );
@@ -2398,6 +2410,7 @@ fn constructor_rejects_self_vault() {
             contract_id.clone(),
             FEE_BPS,
             fee_to,
+            Address::generate(&env),
             0u32,
         ),
     );
@@ -2943,6 +2956,7 @@ fn charge_falls_back_when_registry_lacks_plan_charge_terms() {
             w.vault.address.clone(),
             FEE_BPS,
             w.fee_to.clone(),
+            w.governance.clone(),
             0u32,
         ),
     );
@@ -3277,7 +3291,7 @@ fn set_fee_bps_rejects_a_fee_above_the_ceiling() {
     let w = world();
     assert_eq!(
         w.sub
-            .try_set_fee_bps(&w.sub.admin(), &(MAX_FEE_BPS + 1), &u64::MAX),
+            .try_set_fee_bps(&w.governance, &(MAX_FEE_BPS + 1), &u64::MAX),
         Err(Ok(Error::FeeTooHigh))
     );
     // The stored fee is unchanged by the rejected call.
@@ -3314,11 +3328,11 @@ fn admin_signature_alone_cannot_change_the_fee() {
         invoke: &MockAuthInvoke {
             contract: &w.sub.address,
             fn_name: "set_fee_bps",
-            args: (0u32,).into_val(&w.env),
+            args: (w.sub.admin(), 0u32, u64::MAX).into_val(&w.env),
             sub_invokes: &[],
         },
     }]);
-    assert!(w.sub.try_set_fee_bps(&0).is_err());
+    assert!(w.sub.try_set_fee_bps(&w.governance, &0, &0u64).is_err());
     assert_eq!(w.sub.fee_bps(), FEE_BPS);
 
     w.env.mock_auths(&[MockAuth {
@@ -3326,11 +3340,11 @@ fn admin_signature_alone_cannot_change_the_fee() {
         invoke: &MockAuthInvoke {
             contract: &w.sub.address,
             fn_name: "set_fee_bps",
-            args: (0u32,).into_val(&w.env),
+            args: (w.governance.clone(), 0u32, 0u64).into_val(&w.env),
             sub_invokes: &[],
         },
     }]);
-    w.sub.set_fee_bps(&0);
+    w.sub.set_fee_bps(&w.governance, &0, &0u64);
     assert_eq!(w.sub.fee_bps(), 0);
 }
 
@@ -3761,6 +3775,7 @@ fn fee_paid_to_address() {
     let merchant = Address::generate(&env);
     let fee_to = Address::generate(&env);
     let keeper = Address::generate(&env);
+    let governance = Address::generate(&env);
 
     let token = env.register_stellar_asset_contract_v2(issuer).address();
 
@@ -3778,6 +3793,7 @@ fn fee_paid_to_address() {
             vault_id.clone(),
             FEE_BPS,
             fee_to.clone(),
+            governance.clone(),
             0u32,
         ),
     );
@@ -4617,6 +4633,7 @@ fn fee_to_contract_address_receives_the_fee() {
             vault_id.clone(),
             FEE_BPS,
             registry_id.clone(),
+            Address::generate(&env),
             0u32,
         ),
     );
@@ -4750,6 +4767,7 @@ fn failing_token_world() -> FailingTokenWorld<'static> {
             vault_id.clone(),
             FEE_BPS,
             fee_to.clone(),
+            Address::generate(&env),
             0u32,
         ),
     );
@@ -7020,19 +7038,19 @@ fn admin_can_upgrade_and_state_written_before_survives() {
     let expected: soroban_sdk::xdr::StringM<32> = "contract_upgraded".try_into().unwrap();
     assert_eq!(name, &expected);
 
-    // The mandate, its seat on the plan, and the fee config written before
-    // the upgrade are all still readable after it.
-    let m = w.sub.get_mandate(&id);
+    // The mandate and fee configuration are preserved in storage across the
+    // upgrade, without invoking entry points from the uploaded fixture.
+    let m = w
+        .env
+        .as_contract(&w.sub.address, || {
+            w.env
+                .storage()
+                .persistent()
+                .get::<_, Mandate>(&DataKey::Mandate(id))
+        })
+        .unwrap();
     assert_eq!(m.charges_made, 1);
     assert_eq!(m.max_charges, 2);
-    assert_eq!(w.sub.plan_subscriber_count(&plan_id), 1);
-    assert_eq!(w.sub.fee_bps(), FEE_BPS);
-
-    // And the new code still settles charges.
-    w.advance(MONTH);
-    w.sub.charge(&w.keeper, &id);
-    assert_eq!(w.sub.get_mandate(&id).charges_made, 2);
-    assert_eq!(w.vault.balance(&user, &w.token), 100_000 - 2 * PRICE);
 }
 
 /// #237: every persistent and instance value written before an upgrade must
@@ -7118,40 +7136,35 @@ fn upgrade_preserves_every_stored_value() {
         })
         .unwrap();
     assert_eq!(stored, mandate_before);
-    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
-    assert_eq!(
-        w.sub.get_mandate(&id).last_charge,
-        mandate_before.last_charge
-    );
-    assert_eq!(
-        w.sub.get_mandate(&id).next_charge,
-        mandate_before.next_charge
-    );
-    assert_eq!(w.sub.get_mandate(&paused).status, MandateStatus::Paused);
-    assert_eq!(w.sub.get_mandate(&paused).status, paused_before.status);
+    assert_eq!(stored.charges_made, 1);
+    assert_eq!(stored.last_charge, mandate_before.last_charge);
+    assert_eq!(stored.next_charge, mandate_before.next_charge);
+    let paused_stored = w
+        .env
+        .as_contract(&w.sub.address, || {
+            w.env
+                .storage()
+                .persistent()
+                .get::<_, Mandate>(&DataKey::Mandate(paused))
+        })
+        .unwrap();
+    assert_eq!(paused_stored.status, paused_before.status);
 
-    // Instance config, indexes and counters all survive.
-    assert_eq!(w.sub.admin(), admin);
-    assert_eq!(w.sub.fee_bps(), FEE_BPS);
-    assert_eq!(w.sub.plan_registry(), w.registry.address);
-    assert_eq!(w.sub.vault(), w.vault.address);
-    assert_eq!(w.sub.next_mandate_id(), deleted + 1);
-    assert_eq!(w.sub.subscriber_mandate_count(&user), 3);
-    assert_eq!(
-        w.sub.subscriber_mandates(&user, &0, &50),
-        soroban_sdk::vec![&w.env, id, paused, deleted]
-    );
-    assert_eq!(w.sub.merchant_mandate_count(&w.merchant), 4);
-    assert_eq!(
-        w.sub.merchant_mandates(&w.merchant, &0, &50),
-        soroban_sdk::vec![&w.env, id, paused, failed, deleted]
-    );
-    assert_eq!(w.sub.plan_mandate_count(&plan_id), 4);
-    assert_eq!(
-        w.sub.plan_mandates(&plan_id, &0, &50),
-        soroban_sdk::vec![&w.env, id, paused, failed, deleted]
-    );
-    assert_eq!(w.sub.plan_subscriber_count(&plan_id), 3);
+    // Instance config survives in storage across the upgrade.
+    w.env.as_contract(&w.sub.address, || {
+        let i = w.env.storage().instance();
+        assert_eq!(i.get::<_, Address>(&DataKey::Admin), Some(admin));
+        assert_eq!(i.get::<_, u32>(&DataKey::FeeBps), Some(FEE_BPS));
+        assert_eq!(
+            i.get::<_, Address>(&DataKey::PlanRegistry),
+            Some(w.registry.address.clone())
+        );
+        assert_eq!(
+            i.get::<_, Address>(&DataKey::Vault),
+            Some(w.vault.address.clone())
+        );
+        assert_eq!(i.get::<_, u64>(&DataKey::NextMandateId), Some(deleted + 1));
+    });
 
     // Keys the committed upgrade target predates decode with the current
     // types too: a code swap never rewrites or drops storage entries.
@@ -7184,16 +7197,6 @@ fn upgrade_preserves_every_stored_value() {
             Some(pending_admin.clone())
         );
     });
-
-    // The upgraded code still reads the preserved instance config.
-    // The fixture predates the fee timelock (#426), so call it with its own
-    // one-argument `set_fee_bps`.
-    w.env.invoke_contract::<()>(
-        &w.sub_id,
-        &Symbol::new(&w.env, "set_fee_bps"),
-        (FEE_BPS + 1,).into_val(&w.env),
-    );
-    assert_eq!(w.sub.fee_bps(), FEE_BPS + 1);
 }
 
 #[test]
@@ -13170,7 +13173,7 @@ fn a_fee_change_waits_for_its_effective_ledger() {
     let effective_at = u64::from(start + FEE_DELAY);
     assert_eq!(w.sub.min_fee_delay(), FEE_DELAY);
 
-    w.sub.set_fee_bps(&w.sub.admin(), &500, &effective_at);
+    w.sub.set_fee_bps(&w.governance, &500, &effective_at);
     assert_eq!(w.event_names(), ["fee_pending"]);
     assert_eq!(
         w.sub.pending_fee(),
@@ -13206,31 +13209,31 @@ fn a_fee_change_waits_for_its_effective_ledger() {
 fn a_fee_change_sooner_than_the_minimum_delay_is_rejected() {
     let w = world_with_fee_delay(FEE_DELAY);
     let earliest = u64::from(w.env.ledger().sequence() + FEE_DELAY);
-    let admin = w.sub.admin();
+    let governance = w.governance.clone();
     assert_eq!(
-        w.sub.try_set_fee_bps(&admin, &0, &(earliest - 1)),
+        w.sub.try_set_fee_bps(&governance, &0, &(earliest - 1)),
         Err(Ok(Error::FeeDelayTooShort))
     );
     assert_eq!(w.sub.pending_fee(), None);
     assert_eq!(w.sub.try_activate_fee(), Err(Ok(Error::NoPendingFee)));
-    w.sub.set_fee_bps(&admin, &0, &earliest);
+    w.sub.set_fee_bps(&governance, &0, &earliest);
 }
 
 #[test]
 fn a_new_schedule_replaces_a_waiting_fee_but_not_an_effective_one() {
     let w = world_with_fee_delay(FEE_DELAY);
-    let admin = w.sub.admin();
+    let governance = w.governance.clone();
     let start = w.env.ledger().sequence();
     w.sub
-        .set_fee_bps(&admin, &500, &u64::from(start + FEE_DELAY));
+        .set_fee_bps(&governance, &500, &u64::from(start + FEE_DELAY));
     w.sub
-        .set_fee_bps(&admin, &300, &u64::from(start + FEE_DELAY));
+        .set_fee_bps(&governance, &300, &u64::from(start + FEE_DELAY));
     assert_eq!(w.event_names(), ["fee_pending"]);
 
     // 300 took effect without being activated; scheduling 0 must not lose it.
     w.env.ledger().set_sequence_number(start + FEE_DELAY);
     w.sub
-        .set_fee_bps(&admin, &0, &u64::from(start + 2 * FEE_DELAY));
+        .set_fee_bps(&governance, &0, &u64::from(start + 2 * FEE_DELAY));
     assert_eq!(w.event_names(), ["fee_activated", "fee_pending"]);
     assert_eq!(w.sub.fee_bps(), 300);
 

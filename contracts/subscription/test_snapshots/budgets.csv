@@ -1,6 +1,6 @@
 call,cpu_instructions,memory_bytes,write_entries,write_bytes
-subscribe,1340105,467319,11,3060
-charge_success,1478262,514342,8,2292
-charge_missing_auth,35566,28334,0,0
-charge_vault_failure,455021,232937,1,0
-simulate_charge,293644,168511,0,0
+subscribe,1406021,487555,11,3200
+charge_success,1575756,546554,9,2292
+charge_missing_auth,41848,34078,0,0
+charge_vault_failure,467538,242373,1,0
+simulate_charge,310313,177607,0,0
