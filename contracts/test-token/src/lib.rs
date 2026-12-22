@@ -59,6 +59,8 @@ mod types {
         FailTransfersTo(Address),
         /// Transfer fee in basis points, deducted from the received amount.
         TransferFeeBps,
+        /// Number of decimals reported by `decimals()`.
+        Decimals,
     }
 }
 
@@ -296,9 +298,35 @@ mod contract {
             }
         }
 
-        /// Number of decimals for the token (7).
-        pub fn decimals(_env: Env) -> u32 {
-            7
+        /// Set the number of decimals reported by `decimals()`.
+        ///
+        /// Defaults to `7`, matching the Stellar Asset Contract. Tests use
+        /// this to exercise tokens with `0` or `18` decimals.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits no events.
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured.
+        pub fn set_decimals(env: Env, decimals: u32) -> Result<(), Error> {
+            let admin = Self::admin(env.clone())?;
+            admin.require_auth();
+            env.storage().instance().set(&DataKey::Decimals, &decimals);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            Ok(())
+        }
+
+        /// Number of decimals for the token (7 by default).
+        pub fn decimals(env: Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::Decimals)
+                .unwrap_or(7)
         }
 
         /// Human-readable token name.
@@ -446,6 +474,27 @@ mod test {
 
         // Attacker cannot transfer user's tokens
         assert!(client.try_transfer(&user, &attacker, &100).is_err());
+    }
+
+    #[test]
+    fn decimals_defaults_to_seven_and_admin_can_change_it() {
+        let env = Env::default();
+
+        let admin = Address::generate(&env);
+        let contract_id = env.register(TestToken, (admin,));
+        let client = TestTokenClient::new(&env, &contract_id);
+
+        assert_eq!(client.decimals(), 7);
+
+        env.mock_auths(&[]);
+        assert!(client.try_set_decimals(&0).is_err());
+        assert_eq!(client.decimals(), 7);
+
+        env.mock_all_auths();
+        client.set_decimals(&0);
+        assert_eq!(client.decimals(), 0);
+        client.set_decimals(&18);
+        assert_eq!(client.decimals(), 18);
     }
 
     #[test]

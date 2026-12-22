@@ -27,6 +27,7 @@ fn every_address_argument_refuses_the_zero_address() {
             Address::generate(&env),
             100u32,
             Address::generate(&env),
+            51_840u32,
         ),
     );
     let c = SubscriptionClient::new(&env, &id);
@@ -355,7 +356,7 @@ fn every_address_argument_refuses_the_zero_address() {
     }
 }
 #[test]
-#[should_panic(expected = "Error(Contract, #2047)")]
+#[should_panic(expected = "Error(Contract, #347)")]
 fn constructor_refuses_a_zero_admin() {
     let env = Env::default();
     env.mock_all_auths();
@@ -368,11 +369,12 @@ fn constructor_refuses_a_zero_admin() {
             Address::generate(&env),
             100u32,
             Address::generate(&env),
+            51_840u32,
         ),
     );
 }
 #[test]
-#[should_panic(expected = "Error(Contract, #2047)")]
+#[should_panic(expected = "Error(Contract, #347)")]
 fn constructor_refuses_a_zero_plan_registry() {
     let env = Env::default();
     env.mock_all_auths();
@@ -385,11 +387,12 @@ fn constructor_refuses_a_zero_plan_registry() {
             Address::generate(&env),
             100u32,
             Address::generate(&env),
+            51_840u32,
         ),
     );
 }
 #[test]
-#[should_panic(expected = "Error(Contract, #2047)")]
+#[should_panic(expected = "Error(Contract, #347)")]
 fn constructor_refuses_a_zero_vault() {
     let env = Env::default();
     env.mock_all_auths();
@@ -402,11 +405,12 @@ fn constructor_refuses_a_zero_vault() {
             zero.clone(),
             100u32,
             Address::generate(&env),
+            51_840u32,
         ),
     );
 }
 #[test]
-#[should_panic(expected = "Error(Contract, #2047)")]
+#[should_panic(expected = "Error(Contract, #347)")]
 fn constructor_refuses_a_zero_fee_to() {
     let env = Env::default();
     env.mock_all_auths();
@@ -419,6 +423,7 @@ fn constructor_refuses_a_zero_fee_to() {
             Address::generate(&env),
             100u32,
             zero.clone(),
+            51_840u32,
         ),
     );
 }

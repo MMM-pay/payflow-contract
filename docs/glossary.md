@@ -92,7 +92,7 @@ will meet them. They are candidates for the docs glossary.
 | **Upgrade history** | all three | `upgrade_history()`, `UpgradeRecord`, `DataKey::UpgradeHistory` | Append-only log of `upgrade_wasm` calls. The initial deployment is not recorded. |
 | **`MIN_CHARGE_AMOUNT`** | shared | `100` (stroops) | `create_plan` rejects smaller amounts with `AmountTooLow`. |
 | **`MAX_PAGE`** | plan-registry, subscription | `50` | Upper bound on every paged read. See [ADR 0004](adr/0004-per-position-indexes.md). |
-| **Error ranges** | shared | `PLAN_REGISTRY_ERROR_BASE` = 1000, `SUBSCRIPTION_ERROR_BASE` = 2000, `VAULT_ERROR_BASE` = 3000 | Every error code is unique across the three contracts. |
+| **Error ranges** | shared | `PLAN_REGISTRY_ERROR_BASE` = 100, `VAULT_ERROR_BASE` = 200, `SUBSCRIPTION_ERROR_BASE` = 300 | Every error code is unique across the three contracts. |
 
 ## Where the docs site and the contracts differ
 

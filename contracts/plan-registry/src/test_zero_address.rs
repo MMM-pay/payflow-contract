@@ -190,7 +190,7 @@ fn every_address_argument_refuses_the_zero_address() {
     }
 }
 #[test]
-#[should_panic(expected = "Error(Contract, #1027)")]
+#[should_panic(expected = "Error(Contract, #127)")]
 fn constructor_refuses_a_zero_admin() {
     let env = Env::default();
     env.mock_all_auths();

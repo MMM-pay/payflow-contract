@@ -145,7 +145,7 @@ mod test_zero_address;
 
 pub use error::Error;
 pub use events::{
-    Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeUpcoming, Charged,
+    Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeReceipt, ChargeUpcoming, Charged,
     CommittedRevenueChanged, ContractUpgraded, DiscountAttached, ExtraChargeCapChanged,
     ExtraCharged, FeeActivated, FeePending, MandateCancelled, MandateCompleted, MandateDeleted,
     MandateEnded, MandateTransferred, MandateUpdated, MarkedPastDue, MaxChargesChanged,
@@ -155,11 +155,9 @@ pub use events::{
 };
 pub use interfaces::{PlanRegistryClient, VaultClient};
 pub use types::{
-    ChargeQuote, ChargeResult, ChargeSimulation, ContractHealth, DataKey, EstimatedEnd,
-    LegacyMandate, Mandate, MandateStatus, MandateSummary, MandateTerms, PendingMandateTransfer,
     BatchChargeResult, ChargeQuote, ChargeResult, ChargeSimulation, ContractHealth, DataKey,
     EstimatedEnd, LegacyMandate, Mandate, MandateStatus, MandateSummary, MandateTerms, PendingFee,
-    Plan, PlanChargeTerms, PlanSnapshot, ProrationQuote, UpgradeRecord,
+    PendingMandateTransfer, Plan, PlanChargeTerms, PlanSnapshot, ProrationQuote, UpgradeRecord,
 };
 
 use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
@@ -252,29 +250,21 @@ pub const SECONDS_PER_LEDGER: u64 = 5;
 mod contract {
     use super::{
         contract, contractimpl, token, Address, BatchChargeResult, BytesN, Cancelled,
-        ChargeBatchLimitChanged, ChargeFailed, ChargeQuote, ChargeResult, ChargeSimulation,
-        ChargeUpcoming, Charged, CommittedRevenueChanged, ContractExecutable, ContractHealth,
-        ContractUpgraded, DataKey, DiscountAttached, Env, Error, EstimatedEnd,
+        ChargeBatchLimitChanged, ChargeFailed, ChargeQuote, ChargeReceipt, ChargeResult,
+        ChargeSimulation, ChargeUpcoming, Charged, CommittedRevenueChanged, ContractExecutable,
+        ContractHealth, ContractUpgraded, DataKey, DiscountAttached, Env, Error, EstimatedEnd,
         ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending, LegacyMandate, Mandate,
         MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded, MandateStatus,
         MandateSummary, MandateTerms, MandateTransferred, MandateUpdated, MarkedPastDue,
-        MaxChargesChanged, PartialCharge, PastDueExpired, PauseChanged, PendingMandateTransfer,
-        Plan, PlanChargeTerms, PlanRegistryClient, PlanSnapshot, ProrationQuote,
-        ProtocolPauseChanged, ReferralPaid, Refunded, SeatsChanged, String, Subscribed, Symbol,
-        TryFromVal, UpgradeRecord, Upgraded, UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR,
-        CANCELLED_PLAN_DELETED, CANCEL_REASON_NONE, CLOSED_SLOT_WORD_BITS, INSTANCE_BUMP,
-        INSTANCE_THRESHOLD, MAX_CANCEL_REASON, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE,
-        MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET, PERSIST_BUMP, PERSIST_THRESHOLD,
-        SECONDS_PER_LEDGER,
         MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
-        PendingFee, Plan, PlanChargeTerms, PlanRegistryClient, PlanSnapshot, ProrationQuote,
-        ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded,
-        SeatsChanged, String, Subscribed, Symbol, TryFromVal, UpgradeRecord, Upgraded,
-        UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR, CANCELLED_PLAN_DELETED,
-        CANCEL_REASON_NONE, DEFAULT_CHARGE_BATCH, DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP,
-        INSTANCE_THRESHOLD, MAX_CANCEL_REASON, MAX_CHARGE_BATCH, MAX_FEE_BPS, MAX_KEEPER_BPS,
-        MAX_PAGE, MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET, PERSIST_BUMP,
-        PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
+        PendingFee, PendingMandateTransfer, Plan, PlanChargeTerms, PlanRegistryClient,
+        PlanSnapshot, ProrationQuote, ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused,
+        ReferralPaid, Refunded, SeatsChanged, String, Subscribed, Symbol, TryFromVal,
+        UpgradeRecord, Upgraded, UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR,
+        CANCELLED_PLAN_DELETED, CANCEL_REASON_NONE, CLOSED_SLOT_WORD_BITS, DEFAULT_CHARGE_BATCH,
+        DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_CANCEL_REASON,
+        MAX_CHARGE_BATCH, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE, MAX_PLAN_CANCEL_PAGE,
+        MAX_REFERRAL_BPS, MAX_START_OFFSET, PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
     };
     use payflow_common::{
         estimated_last_due, load_instance_or_err, load_or_err, next_due_at, prorated_upgrade,
@@ -884,10 +874,10 @@ mod contract {
         /// Requires authorization from `keeper`.
         ///
         /// # Events
-        /// Emits [`MandateUpdated`] and [`Charged`], then [`PartialCharge`] if
-        /// the vault could not cover the full price and the plan allows
-        /// partial charges (#429). If this charge completes the mandate, also
-        /// emits [`MandateCompleted`].
+        /// Emits [`MandateUpdated`], [`Charged`] and [`ChargeReceipt`], then
+        /// [`PartialCharge`] if the vault could not cover the full price and
+        /// the plan allows partial charges (#429). If this charge completes
+        /// the mandate, also emits [`MandateCompleted`].
         ///
         /// # Errors
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
@@ -1137,6 +1127,21 @@ mod contract {
                 next_charge: mandate.next_charge,
                 referral,
                 referrer: mandate.referrer.clone(),
+            }
+            .publish(env);
+
+            let vault_balance_remaining = vault.balance(&mandate.subscriber, &mandate.token);
+            ChargeReceipt {
+                mandate_id,
+                subscriber: mandate.subscriber.clone(),
+                merchant: mandate.merchant.clone(),
+                token: mandate.token.clone(),
+                gross_amount: charge_amount,
+                protocol_fee: fee,
+                keeper_tip: tip,
+                referral,
+                merchant_net: merchant_amount,
+                vault_balance_remaining,
             }
             .publish(env);
 

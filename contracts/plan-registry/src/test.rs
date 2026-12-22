@@ -6444,3 +6444,311 @@ fn a_zero_payout_in_one_element_refuses_the_whole_create_plans_batch() {
     assert_eq!(client.next_plan_id(), 1);
     assert_eq!(client.merchant_plan_count(&merchant), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Stress: many plans from one merchant
+// ---------------------------------------------------------------------------
+
+/// Price of plan `id` in the stress-creation test below. The first and last
+/// plans come from `create_plan`; the 110 plans between them come from eleven
+/// `create_plans` batches of ten.
+fn stress_plan_amount(id: u64, total_plans: u64) -> i128 {
+    if id == 1 {
+        1_000
+    } else if id == total_plans {
+        5_000
+    } else {
+        let offset = id - 2;
+        let batch = offset / u64::from(MAX_BATCH_PLANS);
+        let position = offset % u64::from(MAX_BATCH_PLANS);
+        2_000 + i128::from(batch) * 1_000 + i128::from(position) * 100
+    }
+}
+
+fn stress_plan_name(id: u64, total_plans: u64) -> std::string::String {
+    if id == 1 {
+        std::string::String::from("First plan")
+    } else if id == total_plans {
+        std::string::String::from("Last plan")
+    } else {
+        let offset = id - 2;
+        let batch = offset / u64::from(MAX_BATCH_PLANS);
+        let position = offset % u64::from(MAX_BATCH_PLANS);
+        std::format!("Batch {batch} plan {position}")
+    }
+}
+
+/// A metric stays bounded when it is no more than `tolerance_bps` above the
+/// baseline (500 bps = 5%, the tolerance the committed resource-budget
+/// snapshots use).
+fn assert_stress_cost_bounded(
+    call: &str,
+    metric: &str,
+    value: u64,
+    baseline: u64,
+    tolerance_bps: u64,
+) {
+    let limit = baseline + (baseline * tolerance_bps / 10_000).max(1);
+    assert!(
+        value <= limit,
+        "{call} {metric} grew from {baseline} to {value} ({tolerance_bps} bps tolerance: {limit})"
+    );
+}
+
+#[test]
+fn stress_many_plans_from_one_merchant_stay_bounded_and_retrievable() {
+    const BATCH_SIZE: u32 = MAX_BATCH_PLANS;
+    const BATCHES: u32 = 11;
+    // One plan before the batches, 110 in batches, one after: 112 plans.
+    const TOTAL_PLANS: u64 = 2 + BATCH_SIZE as u64 * BATCHES as u64;
+    const PERIOD: u64 = 2_592_000;
+    let total_plans_u32 = u32::try_from(TOTAL_PLANS).unwrap();
+
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    // Measure a single plan on an empty registry.
+    env.cost_estimate().budget().reset_default();
+    let first_id = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &stress_plan_amount(1, TOTAL_PLANS),
+        &PERIOD,
+        &String::from_str(&env, &stress_plan_name(1, TOTAL_PLANS)),
+        &String::from_str(&env, ""),
+        &0u32,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    assert_eq!(first_id, 1);
+    let first_single = measure_call(&env, "create_plan_first");
+
+    // Create 110 more plans in eleven batches of ten, measuring every batch.
+    let mut batch_measurements = std::vec::Vec::new();
+    for batch in 0..BATCHES {
+        let mut params = soroban_sdk::Vec::new(&env);
+        for position in 0..BATCH_SIZE {
+            let id = 2 + u64::from(batch) * u64::from(BATCH_SIZE) + u64::from(position);
+            let plan = batch_plan(
+                &env,
+                &token,
+                stress_plan_amount(id, TOTAL_PLANS),
+                &stress_plan_name(id, TOTAL_PLANS),
+            );
+            params.push_back(plan);
+        }
+        env.cost_estimate().budget().reset_default();
+        let ids = client.create_plans(&merchant, &params);
+        batch_measurements.push(measure_call(&env, "create_plans_batch_10"));
+        assert_eq!(ids.len(), BATCH_SIZE);
+        for (position, id) in ids.iter().enumerate() {
+            assert_eq!(
+                id,
+                2 + u64::from(batch) * u64::from(BATCH_SIZE) + position as u64
+            );
+        }
+    }
+
+    // Measure one more single plan once all 111 earlier plans exist.
+    env.cost_estimate().budget().reset_default();
+    let last_id = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &stress_plan_amount(TOTAL_PLANS, TOTAL_PLANS),
+        &PERIOD,
+        &String::from_str(&env, &stress_plan_name(TOTAL_PLANS, TOTAL_PLANS)),
+        &String::from_str(&env, ""),
+        &0u32,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    assert_eq!(last_id, TOTAL_PLANS);
+    let last_single = measure_call(&env, "create_plan_last");
+
+    // Measure reads at the start and at the end of a full merchant page.
+    env.cost_estimate().budget().reset_default();
+    let _ = client.get_plan(&1);
+    let first_read = measure_call(&env, "get_plan_first");
+    env.cost_estimate().budget().reset_default();
+    let _ = client.get_plan(&TOTAL_PLANS);
+    let last_read = measure_call(&env, "get_plan_last");
+
+    env.cost_estimate().budget().reset_default();
+    let _ = client.merchant_plans(&merchant, &0, &MAX_PAGE);
+    let first_page = measure_call(&env, "merchant_plans_first_page");
+    env.cost_estimate().budget().reset_default();
+    let _ = client.merchant_plans(&merchant, &(total_plans_u32 - MAX_PAGE), &MAX_PAGE);
+    let last_page = measure_call(&env, "merchant_plans_last_page");
+
+    std::println!("\n### plan-registry stress: {TOTAL_PLANS} plans from one merchant");
+    std::println!("| Call | CPU instructions | Memory bytes | Write entries | Write bytes |");
+    std::println!("| --- | ---: | ---: | ---: | ---: |");
+    for measurement in std::iter::once(&first_single)
+        .chain(batch_measurements.iter())
+        .chain(std::iter::once(&last_single))
+        .chain(std::iter::once(&first_read))
+        .chain(std::iter::once(&last_read))
+        .chain(std::iter::once(&first_page))
+        .chain(std::iter::once(&last_page))
+    {
+        std::println!(
+            "| {} | {} | {} | {} | {} |",
+            measurement.call,
+            measurement.cpu_instructions,
+            measurement.memory_bytes,
+            measurement.write_entries,
+            measurement.write_bytes
+        );
+    }
+
+    // Storage footprint per plan is constant: every batch and both single
+    // creates write the same number of ledger entries and bytes, however many
+    // plans already exist. This is what Soroban charges fees on, so the fee per
+    // plan does not grow with the catalogue.
+    let baseline_batch = batch_measurements.first().unwrap();
+    for (index, measurement) in batch_measurements.iter().enumerate() {
+        assert_eq!(
+            measurement.write_entries, baseline_batch.write_entries,
+            "batch {index} wrote a different number of ledger entries"
+        );
+        assert_eq!(
+            measurement.write_bytes, baseline_batch.write_bytes,
+            "batch {index} wrote a different number of ledger bytes"
+        );
+    }
+    assert_eq!(last_single.write_entries, first_single.write_entries);
+    assert_eq!(last_single.write_bytes, first_single.write_bytes);
+
+    // CPU and memory as the test host meters them. The test host copies its
+    // whole in-memory ledger snapshot on each write, so this charge rises with
+    // the entries already stored in the test ledger. Check that the rise stays
+    // linear: each batch adds no more than the first batch added, so nothing
+    // in the contract scans the existing catalogue. A linear scan of all plans
+    // would make later batches cost more than earlier ones.
+    let first_cpu_delta =
+        batch_measurements[1].cpu_instructions - batch_measurements[0].cpu_instructions;
+    let first_memory_delta =
+        batch_measurements[1].memory_bytes - batch_measurements[0].memory_bytes;
+    for index in 2..batch_measurements.len() {
+        let cpu_delta = batch_measurements[index].cpu_instructions
+            - batch_measurements[index - 1].cpu_instructions;
+        let memory_delta =
+            batch_measurements[index].memory_bytes - batch_measurements[index - 1].memory_bytes;
+        let cpu_call = std::format!("create_plans batch {index} CPU growth");
+        assert_stress_cost_bounded(&cpu_call, "delta", cpu_delta, first_cpu_delta, 500);
+        let memory_call = std::format!("create_plans batch {index} memory growth");
+        assert_stress_cost_bounded(&memory_call, "delta", memory_delta, first_memory_delta, 500);
+    }
+
+    // Reads touch one plan or one fixed-size page, so their cost stays nearly
+    // flat across the catalogue (small growth is the host's binary search over
+    // a larger ledger snapshot).
+    assert_stress_cost_bounded(
+        "get_plan at the end of the index",
+        "CPU instructions",
+        last_read.cpu_instructions,
+        first_read.cpu_instructions,
+        1_000,
+    );
+    assert_stress_cost_bounded(
+        "get_plan at the end of the index",
+        "memory bytes",
+        last_read.memory_bytes,
+        first_read.memory_bytes,
+        1_000,
+    );
+    assert_stress_cost_bounded(
+        "merchant_plans last full page",
+        "CPU instructions",
+        last_page.cpu_instructions,
+        first_page.cpu_instructions,
+        500,
+    );
+    assert_stress_cost_bounded(
+        "merchant_plans last full page",
+        "memory bytes",
+        last_page.memory_bytes,
+        first_page.memory_bytes,
+        500,
+    );
+
+    // Counters and ID allocation reflect all plans.
+    assert_eq!(client.next_plan_id(), TOTAL_PLANS + 1);
+    assert_eq!(client.merchant_plan_count(&merchant), total_plans_u32);
+    assert_eq!(client.token_plan_count(&token), total_plans_u32);
+
+    // Every plan is retrievable by ID with its own fields unchanged.
+    for id in 1..=TOTAL_PLANS {
+        let plan = client.get_plan(&id);
+        assert_eq!(plan.id, id);
+        assert_eq!(plan.merchant, merchant);
+        assert_eq!(plan.accepted_tokens, soroban_sdk::vec![&env, token.clone()]);
+        assert_eq!(plan.amount, stress_plan_amount(id, TOTAL_PLANS));
+        assert_eq!(plan.period, PERIOD);
+        assert_eq!(
+            plan.name,
+            String::from_str(&env, &stress_plan_name(id, TOTAL_PLANS))
+        );
+        assert!(plan.active);
+    }
+
+    // The merchant index pages through all plans in creation order.
+    let expected_ids: std::vec::Vec<u64> = (1..=TOTAL_PLANS).collect();
+    let mut merchant_ids = std::vec::Vec::new();
+    let mut start = 0u32;
+    loop {
+        let page = client.merchant_plans(&merchant, &start, &MAX_PAGE);
+        assert!(page.len() <= MAX_PAGE);
+        merchant_ids.extend(page.iter());
+        if page.len() < MAX_PAGE {
+            break;
+        }
+        start += page.len();
+    }
+    assert_eq!(merchant_ids, expected_ids);
+    assert_eq!(
+        client
+            .merchant_plans(&merchant, &total_plans_u32, &MAX_PAGE)
+            .len(),
+        0
+    );
+
+    // The token index also pages through all plans in creation order.
+    let mut token_ids = std::vec::Vec::new();
+    let mut start = 0u32;
+    loop {
+        let page = client.token_plans(&token, &start, &MAX_PAGE);
+        assert!(page.len() <= MAX_PAGE);
+        token_ids.extend(page.iter());
+        if page.len() < MAX_PAGE {
+            break;
+        }
+        start += page.len();
+    }
+    assert_eq!(token_ids, expected_ids);
+
+    // The token lookup view pages through all plans in creation order.
+    let mut lookup_ids = std::vec::Vec::new();
+    let mut start = 0u32;
+    loop {
+        let page = client.list_plans_by_token(&token, &start, &MAX_PAGE);
+        assert!(page.len() <= MAX_PAGE);
+        lookup_ids.extend(page.iter());
+        if page.len() < MAX_PAGE {
+            break;
+        }
+        start += page.len();
+    }
+    assert_eq!(lookup_ids, expected_ids);
+}

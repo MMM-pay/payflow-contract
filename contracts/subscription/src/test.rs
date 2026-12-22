@@ -2317,7 +2317,7 @@ fn zero_fee_pays_merchant_in_full() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #2008)")]
+#[should_panic(expected = "Error(Contract, #308)")]
 fn constructor_rejects_excessive_fee() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2336,7 +2336,7 @@ fn constructor_rejects_excessive_fee() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #2047)")]
+#[should_panic(expected = "Error(Contract, #347)")]
 fn constructor_rejects_same_vault_and_plan_registry() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2350,7 +2350,7 @@ fn constructor_rejects_same_vault_and_plan_registry() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #2047)")]
+#[should_panic(expected = "Error(Contract, #347)")]
 fn constructor_rejects_self_plan_registry() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2373,7 +2373,7 @@ fn constructor_rejects_self_plan_registry() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #2047)")]
+#[should_panic(expected = "Error(Contract, #347)")]
 fn constructor_rejects_self_vault() {
     let env = Env::default();
     env.mock_all_auths();
@@ -5731,6 +5731,124 @@ fn charged_event_carries_the_token() {
     let token = event_field_address(&w.env, "charged", "token")
         .expect("Charged event must carry the token on the wire");
     assert_eq!(token, w.token);
+}
+
+// ---------------------------------------------------------------------------
+// ChargeReceipt event: every successful charge emits the full split
+// ---------------------------------------------------------------------------
+
+#[test]
+fn charge_receipt_reports_split_and_remaining_vault_balance() {
+    let w = world();
+    let plan_id = w.plan_with_keeper(KEEPER_BPS);
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    let result = w.sub.charge(&w.keeper, &id);
+
+    let fee = PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR;
+    let merchant_gross = PRICE - fee;
+    let tip = merchant_gross * i128::from(KEEPER_BPS) / BPS_DENOMINATOR;
+    let merchant_net = merchant_gross - tip;
+    let expected = ChargeReceipt {
+        mandate_id: id,
+        subscriber: user.clone(),
+        merchant: w.merchant.clone(),
+        token: w.token.clone(),
+        gross_amount: PRICE,
+        protocol_fee: fee,
+        keeper_tip: tip,
+        referral: 0,
+        merchant_net,
+        vault_balance_remaining: 100_000 - PRICE,
+    }
+    .to_xdr(&w.env, &w.sub_id);
+    assert!(w.env.events().all().events().contains(&expected));
+
+    assert_eq!(
+        PRICE,
+        fee + tip + merchant_net,
+        "receipt amounts must sum to the gross amount"
+    );
+    assert_eq!(result.merchant_amount, merchant_net);
+    assert_eq!(result.fee, fee);
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000 - PRICE);
+}
+
+#[test]
+fn charge_receipt_accounts_for_referral_and_still_sums_to_gross() {
+    let w = world();
+    let plan_id = w.plan_full(KEEPER_BPS, REFERRAL_BPS, None);
+    let referrer = Address::generate(&w.env);
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &Some(referrer));
+
+    let result = w.sub.charge(&w.keeper, &id);
+
+    let fee = PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR;
+    let merchant_gross = PRICE - fee;
+    let tip = merchant_gross * i128::from(KEEPER_BPS) / BPS_DENOMINATOR;
+    let referral = merchant_gross * i128::from(REFERRAL_BPS) / BPS_DENOMINATOR;
+    let merchant_net = merchant_gross - tip - referral;
+    let expected = ChargeReceipt {
+        mandate_id: id,
+        subscriber: user.clone(),
+        merchant: w.merchant.clone(),
+        token: w.token.clone(),
+        gross_amount: PRICE,
+        protocol_fee: fee,
+        keeper_tip: tip,
+        referral,
+        merchant_net,
+        vault_balance_remaining: 100_000 - PRICE,
+    }
+    .to_xdr(&w.env, &w.sub_id);
+    assert!(w.env.events().all().events().contains(&expected));
+
+    assert_eq!(PRICE, fee + tip + referral + merchant_net);
+    assert_eq!(result.merchant_amount, merchant_net);
+}
+
+#[test]
+fn charge_receipt_is_emitted_once_per_successful_batch_charge() {
+    let w = world();
+    let plan_id = w.plan_with_keeper(KEEPER_BPS);
+    let operator = w.appoint_operator();
+    w.sub.set_charge_batch_limit(&operator, &MAX_CHARGE_BATCH);
+    let first = w.open(plan_id, &w.subscriber(100_000));
+    let broke_user = w.subscriber(PRICE);
+    let broke = w.open(plan_id, &broke_user);
+    w.vault.withdraw(&broke_user, &w.token, &PRICE);
+    let last = w.open(plan_id, &w.subscriber(100_000));
+
+    w.sub
+        .charge_batch(&operator, &soroban_sdk::vec![&w.env, first, broke, last]);
+
+    let receipts = w
+        .event_names()
+        .into_iter()
+        .filter(|name| name == "charge_receipt")
+        .count();
+    assert_eq!(receipts, 2, "one receipt for each charge that settled");
+}
+
+#[test]
+fn charge_receipt_is_absent_when_the_charge_fails() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(PRICE);
+    let id = w.open(plan_id, &user);
+    w.vault.withdraw(&user, &w.token, &PRICE);
+
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::VaultCallFailed))
+    );
+    assert!(!w.event_names().iter().any(|name| name == "charge_receipt"));
 }
 
 // ---------------------------------------------------------------------------
@@ -12714,133 +12832,6 @@ fn due_mandates_reads_at_least_ten_percent_fewer_entries_with_cancelled_mandates
     assert!(
         u64::from(reads_after) * 10 <= u64::from(reads_before) * 9,
         "expected >= 10% fewer reads: {reads_before} before, {reads_after} after"
-// ---------------------------------------------------------------- #423-#426
-
-#[test]
-fn version_is_the_crate_name_and_semver() {
-    let w = world();
-    assert_eq!(
-        w.sub.version(),
-        String::from_str(
-            &w.env,
-            concat!("payflow-subscription@", env!("CARGO_PKG_VERSION"))
-        )
-    );
-}
-
-impl World<'_> {
-    fn open(&self, plan_id: u64, user: &Address) -> u64 {
-        self.sub
-            .subscribe(user, &plan_id, &self.token, &0, &0, &None::<Address>)
-    }
-
-    fn appoint_operator(&self) -> Address {
-        let operator = Address::generate(&self.env);
-        self.sub.set_operator(&self.sub.admin(), &operator);
-        operator
-    }
-
-    fn event_names(&self) -> std::vec::Vec<std::string::String> {
-        self.env
-            .events()
-            .all()
-            .filter_by_contract(&self.sub_id)
-            .events()
-            .iter()
-            .map(|event| {
-                let ContractEventBody::V0(body) = &event.body;
-                match &body.topics[0] {
-                    ScVal::Symbol(name) => name.to_utf8_string_lossy(),
-                    other => panic!("unexpected topic {other:?}"),
-                }
-            })
-            .collect()
-    }
-}
-
-#[test]
-fn set_operator_requires_admin_auth() {
-    let w = world();
-    let admin = w.sub.admin();
-    w.env.set_auths(&[]);
-    assert!(w.sub.try_set_operator(&admin, &w.keeper).is_err());
-    assert_eq!(w.sub.operator(), None);
-}
-
-#[test]
-fn remove_operator_requires_admin_auth() {
-    let w = world();
-    let admin = w.sub.admin();
-    let operator = w.appoint_operator();
-    w.env.set_auths(&[]);
-    assert!(w.sub.try_remove_operator(&admin).is_err());
-    assert_eq!(w.sub.operator(), Some(operator));
-}
-
-#[test]
-fn charge_batch_requires_operator_auth() {
-    let w = world();
-    let id = w.open(w.plan(), &w.subscriber(100_000));
-    let operator = w.appoint_operator();
-    w.env.set_auths(&[]);
-    assert!(w
-        .sub
-        .try_charge_batch(&operator, &soroban_sdk::vec![&w.env, id])
-        .is_err());
-    assert_eq!(w.sub.get_mandate(&id).charges_made, 0);
-}
-
-#[test]
-fn set_charge_batch_limit_requires_operator_auth() {
-    let w = world();
-    let operator = w.appoint_operator();
-    w.env.set_auths(&[]);
-    assert!(w.sub.try_set_charge_batch_limit(&operator, &2).is_err());
-    assert_eq!(w.sub.charge_batch_limit(), DEFAULT_CHARGE_BATCH);
-}
-
-#[test]
-fn pause_protocol_requires_admin_auth() {
-    let w = world();
-    let admin = w.sub.admin();
-    w.env.set_auths(&[]);
-    assert!(w.sub.try_pause_protocol(&admin).is_err());
-    assert!(!w.sub.mandate_creation_paused());
-}
-
-#[test]
-fn unpause_protocol_requires_admin_auth() {
-    let w = world();
-    let admin = w.sub.admin();
-    w.sub.pause_protocol(&admin);
-    w.env.set_auths(&[]);
-    assert!(w.sub.try_unpause_protocol(&admin).is_err());
-    assert!(w.sub.mandate_creation_paused());
-}
-
-#[test]
-fn the_operator_cannot_use_admin_entry_points() {
-    let w = world();
-    let operator = w.appoint_operator();
-    assert_eq!(
-        w.sub.try_set_fee_bps(&operator, &0, &u64::MAX),
-        Err(Ok(Error::NotAdmin))
-    );
-    assert_eq!(
-        w.sub.try_pause_protocol(&operator),
-        Err(Ok(Error::NotAdmin))
-    );
-    assert_eq!(
-        w.sub.try_unpause_protocol(&operator),
-        Err(Ok(Error::NotAdmin))
-    );
-    assert_eq!(
-        w.sub.try_set_operator(&operator, &operator),
-        Err(Ok(Error::NotAdmin))
-    );
-    assert_eq!(
-        w.sub.try_remove_operator(&operator),
-        Err(Ok(Error::NotAdmin))
     );
 }
 
@@ -13109,6 +13100,139 @@ fn closed_positions_are_skipped_across_a_bitmask_word_boundary() {
         .collect();
     assert_eq!(due, expected);
     assert_eq!(w.sub.merchant_mandates(&w.merchant, &40, &50).len(), 50);
+}
+
+// ---------------------------------------------------------------- #423-#426
+
+#[test]
+fn version_is_the_crate_name_and_semver() {
+    let w = world();
+    assert_eq!(
+        w.sub.version(),
+        String::from_str(
+            &w.env,
+            concat!("payflow-subscription@", env!("CARGO_PKG_VERSION"))
+        )
+    );
+}
+
+impl World<'_> {
+    fn open(&self, plan_id: u64, user: &Address) -> u64 {
+        self.sub
+            .subscribe(user, &plan_id, &self.token, &0, &0, &None::<Address>)
+    }
+
+    fn appoint_operator(&self) -> Address {
+        let operator = Address::generate(&self.env);
+        self.sub.set_operator(&self.sub.admin(), &operator);
+        operator
+    }
+
+    fn event_names(&self) -> std::vec::Vec<std::string::String> {
+        self.env
+            .events()
+            .all()
+            .filter_by_contract(&self.sub_id)
+            .events()
+            .iter()
+            .map(|event| {
+                let ContractEventBody::V0(body) = &event.body;
+                match &body.topics[0] {
+                    ScVal::Symbol(name) => name.to_utf8_string_lossy(),
+                    other => panic!("unexpected topic {other:?}"),
+                }
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn set_operator_requires_admin_auth() {
+    let w = world();
+    let admin = w.sub.admin();
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_set_operator(&admin, &w.keeper).is_err());
+    assert_eq!(w.sub.operator(), None);
+}
+
+#[test]
+fn remove_operator_requires_admin_auth() {
+    let w = world();
+    let admin = w.sub.admin();
+    let operator = w.appoint_operator();
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_remove_operator(&admin).is_err());
+    assert_eq!(w.sub.operator(), Some(operator));
+}
+
+#[test]
+fn charge_batch_requires_operator_auth() {
+    let w = world();
+    let id = w.open(w.plan(), &w.subscriber(100_000));
+    let operator = w.appoint_operator();
+    w.env.set_auths(&[]);
+    assert!(w
+        .sub
+        .try_charge_batch(&operator, &soroban_sdk::vec![&w.env, id])
+        .is_err());
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 0);
+}
+
+#[test]
+fn set_charge_batch_limit_requires_operator_auth() {
+    let w = world();
+    let operator = w.appoint_operator();
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_set_charge_batch_limit(&operator, &2).is_err());
+    assert_eq!(w.sub.charge_batch_limit(), DEFAULT_CHARGE_BATCH);
+}
+
+#[test]
+fn pause_protocol_requires_admin_auth() {
+    let w = world();
+    let admin = w.sub.admin();
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_pause_protocol(&admin).is_err());
+    assert!(!w.sub.mandate_creation_paused());
+}
+
+#[test]
+fn unpause_protocol_requires_admin_auth() {
+    let w = world();
+    let admin = w.sub.admin();
+    w.sub.pause_protocol(&admin);
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_unpause_protocol(&admin).is_err());
+    assert!(w.sub.mandate_creation_paused());
+}
+
+#[test]
+fn the_operator_cannot_use_admin_entry_points() {
+    let w = world();
+    let operator = w.appoint_operator();
+    assert_eq!(
+        w.sub.try_set_fee_bps(&operator, &0, &u64::MAX),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        w.sub.try_pause_protocol(&operator),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        w.sub.try_unpause_protocol(&operator),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        w.sub.try_set_operator(&operator, &operator),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        w.sub.try_remove_operator(&operator),
+        Err(Ok(Error::NotAdmin))
+    );
+}
+
+#[test]
 fn the_admin_cannot_use_operator_entry_points() {
     let w = world();
     let admin = w.sub.admin();

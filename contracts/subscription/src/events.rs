@@ -94,6 +94,42 @@ pub struct Charged {
     pub referrer: Option<Address>,
 }
 
+/// Detailed receipt for a successful charge.
+///
+/// Emitted on every successful `charge` and for each mandate settled by
+/// `charge_batch`, alongside [`Charged`]. The amounts add up exactly:
+/// `gross_amount == protocol_fee + keeper_tip + referral + merchant_net`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChargeReceipt {
+    /// ID of the charged mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Account of the subscriber debited.
+    #[topic]
+    pub subscriber: Address,
+    /// Account of the merchant credited.
+    #[topic]
+    pub merchant: Address,
+    /// SEP-41 token the amounts are denominated in.
+    pub token: Address,
+    /// Total amount debited from the subscriber, including fee, tip and
+    /// referral.
+    pub gross_amount: i128,
+    /// Protocol fee deducted from `gross_amount`.
+    pub protocol_fee: i128,
+    /// Tip paid to the keeper out of the merchant share.
+    pub keeper_tip: i128,
+    /// Referral share paid to the referrer out of the merchant share, 0 when
+    /// the mandate has no referrer.
+    pub referral: i128,
+    /// Net amount the merchant receives: `gross_amount` minus fee, keeper tip
+    /// and referral.
+    pub merchant_net: i128,
+    /// Subscriber's vault balance in `token` after this charge settled.
+    pub vault_balance_remaining: i128,
+}
+
 /// Merchant notification hook (#296): emitted the first time a due mandate's
 /// charge fails, so off-chain dunning can react promptly.
 ///

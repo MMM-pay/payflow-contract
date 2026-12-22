@@ -96,7 +96,7 @@ These are understood tradeoffs, not undiscovered bugs:
 ### Cancelled mandates are explicitly rejected by charge (#270)
 
 `charge` and `flag_failed_charge` already rejected cancelled or completed
-mandates with `MandateNotActive` (2005) through lifecycle checks. This change
+mandates with `MandateNotActive` (305) through lifecycle checks. This change
 adds explicit terminal-state guards for `MandateStatus::Cancelled` and
 `MandateStatus::Completed` so a cancelled or merchant-ended mandate cannot be
 charged even if lifecycle helpers change in the future. There is no new error
@@ -108,9 +108,9 @@ Regression tests: `cancelled_or_ended_mandate_can_never_be_charged`.
 ### Deployment wiring rejects self-referential addresses (#282)
 
 `subscription::__constructor` now rejects invalid cross-contract wiring with
-`InvalidAddress` (2047) when `plan_registry` or `vault` is the subscription
+`InvalidAddress` (347) when `plan_registry` or `vault` is the subscription
 contract itself, or when `vault == plan_registry`. `vault::set_subscription`
-now rejects `InvalidAddress` (3022) when the configured subscription address is
+now rejects `InvalidAddress` (222) when the configured subscription address is
 the vault contract itself. These checks fail before writing configuration, so a
 miswired deployment cannot leave a contract pointing at itself or confusing
 contract roles. Clients that previously relied on such wiring will now receive a
@@ -136,8 +136,8 @@ Handover now takes two calls:
 2. `accept_admin(new_admin)` — authorized by `new_admin`. The role moves only
    when the proposed address itself accepts, and the pending proposal is
    consumed. Accepting with no proposal fails with `PendingAdminNotFound`
-   (1025 / 2041 / 3020) and accepting from any other address fails with
-   `NotPendingAdmin` (1026 / 2042 / 3021).
+   (125 / 341 / 220) and accepting from any other address fails with
+   `NotPendingAdmin` (126 / 342 / 221).
 
 Clients that call `update_admin` must switch to the two-step flow. The admin
 returned by `admin()` is unchanged until acceptance, and every admin-gated
@@ -158,8 +158,8 @@ at large periods and ledger timestamps. All schedule math was already checked
 or saturating except where noted here:
 
 - `charge` computes the next due date as `now + period` with checked math. When
-  that would exceed `u64::MAX` it now fails with `ScheduleOverflow` (2018)
-  instead of `AmountOverflow` (2012). No state is written either way; only the
+  that would exceed `u64::MAX` it now fails with `ScheduleOverflow` (318)
+  instead of `AmountOverflow` (312). No state is written either way; only the
   error code a client sees changes. Keepers matching on `AmountOverflow` for
   this case should match `ScheduleOverflow` too.
 - The `NextMandateId` increment uses checked math and the per-plan open-seat
@@ -173,7 +173,7 @@ Regression tests: `charge_reports_schedule_overflow_when_next_due_date_exceeds_u
 
 `vault:deposit`, `deposit_for`, `withdraw`, `withdraw_to` and `withdraw_all` now share a
 fixed 60-second window per `(user, token)`. At most 8 operations are accepted
-inside one window; a ninth fails with `RateLimitExceeded` before any balance is
+inside one window; a ninth fails with `RateLimitExceeded` (no code change needed - already correct) before any balance is
 written or any token moves. Windows are aligned to the Unix epoch and reset
 deterministically, so a caller cannot keep extending one. The limit is per user
 and token: other users, and the same user's other tokens, are unaffected.
@@ -188,7 +188,7 @@ a minute. A wallet that hits the limit should wait for the next window.
 ### Withdrawals and payouts reject the zero address (#236)
 
 `vault:withdraw_to` now rejects `to` when it is the all-zero account or
-contract address, with the new typed error `ZeroAddress` (3017). `withdraw` and
+contract address, with the new typed error `ZeroAddress` (217). `withdraw` and
 `withdraw_all` apply the same check to `user`, and every debit path (`debit`,
 `debit_split`, `debit_multi_mandate`) rejects zero-recipient legs, so a plan's
 `payout`, the fee recipient, a keeper tip or a referral share cannot be sent to
@@ -199,7 +199,7 @@ deposit/withdraw window budget.
 This is a behaviour change for clients: a withdrawal to the zero strkey that
 used to succeed (and burn the tokens) now fails with 3017. A charge whose
 mandate carries a zero payout fails at settlement with
-`subscription:VaultCallFailed` (2037), because the vault rejects the leg; no
+`subscription:VaultCallFailed` (337), because the vault rejects the leg; no
 funds move and the mandate stays chargeable once the payout is corrected.
 
 ### Refund cap now accounts for referral fees and keeper tips (PR #301)

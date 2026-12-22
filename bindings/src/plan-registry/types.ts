@@ -7,114 +7,114 @@ export const Error = {
   /**
    * The contract has already been initialized.
    */
-  1001 : { message: "AlreadyInitialized" },
+  101 : { message: "AlreadyInitialized" },
   /**
    * The contract or its subscription address has not been initialized.
    */
-  1002 : { message: "NotInitialized" },
+  102 : { message: "NotInitialized" },
   /**
    * The requested plan ID does not exist in storage.
    */
-  1003 : { message: "PlanNotFound" },
+  103 : { message: "PlanNotFound" },
   /**
    * The caller is not the merchant that owns the plan.
    */
-  1004 : { message: "NotPlanOwner" },
+  104 : { message: "NotPlanOwner" },
   /**
    * The plan amount must be positive.
    */
-  1005 : { message: "InvalidAmount" },
+  105 : { message: "InvalidAmount" },
   /**
    * The billing period must be at least `MIN_PERIOD`.
    */
-  1006 : { message: "InvalidPeriod" },
+  106 : { message: "InvalidPeriod" },
   /**
    * The plan name exceeds `MAX_NAME_LEN` bytes.
    */
-  1007 : { message: "NameTooLong" },
+  107 : { message: "NameTooLong" },
   /**
    * A getter found no profile for the merchant.
    */
-  1008 : { message: "ProfileNotFound" },
+  108 : { message: "ProfileNotFound" },
   /**
    * `set_profile` was given a name longer than `MAX_NAME_LEN` bytes.
    */
-  1009 : { message: "ProfileNameTooLong" },
+  109 : { message: "ProfileNameTooLong" },
   /**
    * `set_profile` was given a URL longer than `MAX_URL_LEN` bytes.
    */
-  1010 : { message: "ProfileUrlTooLong" },
+  110 : { message: "ProfileUrlTooLong" },
   /**
    * `create_plan` was given a keeper tip above `MAX_KEEPER_BPS`.
    */
-  1011 : { message: "KeeperBpsTooHigh" },
+  111 : { message: "KeeperBpsTooHigh" },
   /**
    * `set_successor` was given a plan that does not exist.
    */
-  1012 : { message: "SuccessorNotFound" },
+  112 : { message: "SuccessorNotFound" },
   /**
    * A plan cannot be its own successor.
    */
-  1013 : { message: "SelfSuccessor" },
+  113 : { message: "SelfSuccessor" },
   /**
    * The replacement plan has no accepted token in common with the plan it
    * replaces, so a subscriber cannot carry its mandate token to it.
    */
-  1014 : { message: "SuccessorTokenMismatch" },
+  114 : { message: "SuccessorTokenMismatch" },
   /**
    * `create_plan` was given a description longer than
    * `MAX_DESCRIPTION_LEN` bytes.
    */
-  1015 : { message: "DescriptionTooLong" },
+  115 : { message: "DescriptionTooLong" },
   /**
    * `set_plan_name` was given a name longer than `MAX_NAME_LEN` bytes.
    */
-  1016 : { message: "PlanNameTooLong" },
+  116 : { message: "PlanNameTooLong" },
   /**
    * `create_plan` was given a terms URI longer than `MAX_TERMS_LEN` bytes.
    */
-  1017 : { message: "UriTooLong" },
+  117 : { message: "UriTooLong" },
   /**
    * `create_plan` was given a referral rate above `MAX_REFERRAL_BPS`.
    */
-  1018 : { message: "ReferralBpsTooHigh" },
+  118 : { message: "ReferralBpsTooHigh" },
   /**
    * `create_plan` was given an amount below `MIN_CHARGE_AMOUNT`.
    */
-  1019 : { message: "AmountTooLow" },
+  119 : { message: "AmountTooLow" },
   /**
    * `accept_plan_owner` was called for a plan with no pending ownership
    * proposal, or after the proposal was already accepted.
    */
-  1020 : { message: "PendingOwnershipNotFound" },
+  120 : { message: "PendingOwnershipNotFound" },
   /**
    * The address accepting ownership is not the one the current owner
    * proposed in `propose_plan_owner`.
    */
-  1021 : { message: "NotPendingOwner" },
+  121 : { message: "NotPendingOwner" },
   /**
    * `create_plans` was given no plans.
    */
-  1022 : { message: "EmptyBatch" },
+  122 : { message: "EmptyBatch" },
   /**
    * `create_plans` was given more plans than `MAX_BATCH_PLANS`.
    */
-  1023 : { message: "BatchTooLarge" },
+  123 : { message: "BatchTooLarge" },
   /**
    * The next plan ID cannot be represented: the counter is at `u64::MAX`,
    * or a batch would carry it past `u64::MAX`. No plan is written.
    */
-  1024 : { message: "PlanIdOverflow" },
+  124 : { message: "PlanIdOverflow" },
   /**
    * `accept_admin` was called with no pending admin handover, or after the
    * proposal was already accepted (#238).
    */
-  1025 : { message: "PendingAdminNotFound" },
+  125 : { message: "PendingAdminNotFound" },
   /**
    * The address accepting the admin role is not the one the current admin
    * proposed in `propose_admin` (#238).
    */
-  1026 : { message: "NotPendingAdmin" },
+  126 : { message: "NotPendingAdmin" },
   /**
    * A configured token address is zero/burn or otherwise invalid (#235).
    *
@@ -122,36 +122,36 @@ export const Error = {
    * refuses the zero account and contract addresses with this, as does a
    * plan payout (#442).
    */
-  1027 : { message: "InvalidAddress" },
+  127 : { message: "InvalidAddress" },
   /**
    * The plan token address is a reserved Payflow contract address.
    */
-  1028 : { message: "InvalidToken" },
+  128 : { message: "InvalidToken" },
   /**
    * `create_plan` was given no accepted tokens or listed a token more than
    * once.
    */
-  1029 : { message: "InvalidAcceptedTokens" },
+  129 : { message: "InvalidAcceptedTokens" },
   /**
    * A plan was given more than `MAX_CATEGORIES` category tags (#434).
    */
-  1030 : { message: "TooManyCategories" },
+  130 : { message: "TooManyCategories" },
   /**
    * A category tag is empty, longer than `MAX_CATEGORY_LEN` bytes,
    * contains a character other than an ASCII letter, digit or hyphen, or
    * appears twice on the same plan (#434).
    */
-  1031 : { message: "InvalidCategory" },
+  131 : { message: "InvalidCategory" },
   /**
    * `set_plan_pre_charge_notice` was given more than
    * `MAX_PRE_CHARGE_NOTICE_LEDGERS` (#437).
    */
-  1032 : { message: "PreChargeNoticeTooLong" },
+  132 : { message: "PreChargeNoticeTooLong" },
   /**
    * `delete_plan` could not cancel the plan's mandates because the call to
    * the configured subscription contract failed (#428). Nothing is deleted.
    */
-  1033 : { message: "SubscriptionCallFailed" }
+  133 : { message: "SubscriptionCallFailed" }
 }
 
 /**

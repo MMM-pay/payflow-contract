@@ -4981,7 +4981,7 @@ fn cooldown_of_zero_is_off() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #3031)")]
+#[should_panic(expected = "Error(Contract, #231)")]
 fn constructor_rejects_a_cooldown_above_the_maximum() {
     let _ = setup_with(BPS_DENOMINATOR, MAX_COOLDOWN_LEDGERS + 1);
 }

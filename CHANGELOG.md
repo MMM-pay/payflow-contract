@@ -78,6 +78,12 @@ change the contract interface.
 
 ### Added
 
+- **subscription: `ChargeReceipt` event.** Emitted on every successful `charge`
+  and for each mandate settled by `charge_batch`, alongside `Charged`. Carries
+  the gross amount debited, protocol fee, keeper tip, referral, merchant net
+  and the subscriber's remaining vault balance, so `gross_amount ==
+  protocol_fee + keeper_tip + referral + merchant_net`. Adds a `balance`
+  read to the subscription-to-vault interface. Regenerate bindings.
 - **#424: operator role on the subscription contract.** The admin appoints one
   with `set_operator(admin, operator)` and removes it with
   `remove_operator(admin)`; `operator()` reads it. The operator can call the new
