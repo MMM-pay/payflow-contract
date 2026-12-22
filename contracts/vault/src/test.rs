@@ -5010,3 +5010,128 @@ fn debitable_follows_reserves_and_the_spend_limit() {
         .debit(&user, &h.token, &Address::generate(&h.env), &1_000);
     assert_eq!(h.vault.debitable(&user, &h.token, &1), 2_000);
 }
+
+// ---------------------------------------------------------------- #443
+// Same-transaction deposit -> reserve -> charge -> withdrawal cycles, and the
+// payout invariant: no user can take out more than their own balance.
+
+/// Every token the vault holds belongs to someone's recorded balance, and no
+/// recorded figure is negative.
+fn assert_solvent(h: &Harness, users: &[&Address]) {
+    let mut owed = 0i128;
+    for user in users {
+        let balance = h.vault.balance(user, &h.token);
+        let reserved = h.vault.reserved_total(user, &h.token);
+        assert!(balance >= 0, "negative balance {balance}");
+        assert!(reserved >= 0, "negative reserved_total {reserved}");
+        assert!(
+            reserved <= balance,
+            "reserved {reserved} above balance {balance}"
+        );
+        owed += balance;
+    }
+    assert_eq!(
+        h.token_client.balance(&h.vault_id),
+        owed,
+        "vault holdings differ from the balances it owes"
+    );
+}
+
+/// A reserve stored the way vault builds before #396 stored it: the
+/// per-mandate entry and the running total, but no `ReservedMandates` list
+/// entry naming it. A vault upgraded from such a build can still hold these.
+fn plant_unlisted_reserve(h: &Harness, user: &Address, mandate_id: u64, amount: i128) {
+    h.env.as_contract(&h.vault_id, || {
+        let p = h.env.storage().persistent();
+        p.set(
+            &DataKey::Reserved(user.clone(), h.token.clone(), mandate_id),
+            &amount,
+        );
+        let total: i128 = p
+            .get(&DataKey::ReservedTotal(user.clone(), h.token.clone()))
+            .unwrap_or(0);
+        p.set(
+            &DataKey::ReservedTotal(user.clone(), h.token.clone()),
+            &(total + amount),
+        );
+    });
+}
+
+#[test]
+fn deposit_reserve_charge_and_full_exit_in_one_ledger_keep_the_vault_solvent() {
+    let h = setup_with(9_000, 100);
+    let bystander = funded_user(&h, 50_000);
+    h.vault.deposit(&bystander, &h.token, &50_000);
+    let user = funded_user(&h, 1_000_000);
+    let merchant = Address::generate(&h.env);
+
+    // All in one ledger: a large deposit, a reserve sized against the inflated
+    // balance, a charge that draws it down, then the cooldown's full exit.
+    h.vault.deposit(&user, &h.token, &1_000_000);
+    h.vault.set_reserve(&user, &h.token, &7, &900_000);
+    h.vault
+        .debit_mandate(&user, &h.token, &7, &merchant, &100_000);
+    assert_eq!(h.vault.reserved(&user, &h.token, &7), 800_000);
+    h.vault.withdraw(&user, &h.token, &900_000);
+
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+    assert_eq!(h.vault.reserved(&user, &h.token, &7), 0);
+    assert_eq!(h.vault.reserved_total(&user, &h.token), 0);
+    // The cycle paid the merchant exactly once and returned the rest.
+    assert_eq!(h.token_client.balance(&merchant), 100_000);
+    assert_eq!(h.token_client.balance(&user), 900_000);
+    assert_solvent(&h, &[&bystander, &user]);
+    assert_eq!(h.vault.balance(&bystander, &h.token), 50_000);
+}
+
+#[test]
+fn an_unlisted_reserve_left_by_a_cooldown_exit_cannot_withdraw_other_users_funds() {
+    let h = setup_with(BPS_DENOMINATOR, 100);
+    let bystander = funded_user(&h, 50_000);
+    h.vault.deposit(&bystander, &h.token, &50_000);
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &10_000);
+    plant_unlisted_reserve(&h, &user, 7, 4_000);
+
+    // The cooldown exit clears the reserves it can find through the list and
+    // zeroes the total; the unlisted entry survives it.
+    h.vault.withdraw(&user, &h.token, &10_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+
+    // Releasing the stale reserve must not drive the total negative...
+    h.vault.set_reserve(&user, &h.token, &7, &0);
+    assert!(h.vault.reserved_total(&user, &h.token) >= 0);
+    assert!(h.vault.unreserved_balance(&user, &h.token) <= 0);
+    // ...so nothing is withdrawable from an empty balance.
+    assert_eq!(
+        h.vault.try_withdraw(&user, &h.token, &4_000),
+        Err(Ok(Error::InsufficientBalance))
+    );
+    assert_solvent(&h, &[&bystander, &user]);
+    assert_eq!(h.token_client.balance(&h.vault_id), 50_000);
+}
+
+#[test]
+fn an_unlisted_reserve_cannot_let_a_mandate_debit_beyond_the_balance() {
+    let h = setup_with(BPS_DENOMINATOR, 100);
+    let bystander = funded_user(&h, 50_000);
+    h.vault.deposit(&bystander, &h.token, &50_000);
+    let user = funded_user(&h, 20_000);
+    h.vault.deposit(&user, &h.token, &10_000);
+    plant_unlisted_reserve(&h, &user, 7, 4_000);
+    h.vault.withdraw(&user, &h.token, &10_000);
+
+    // A fresh deposit; the stale reserve must add nothing to what mandate 7
+    // may spend.
+    h.vault.deposit(&user, &h.token, &1_000);
+    let merchant = Address::generate(&h.env);
+    assert_eq!(
+        h.vault
+            .try_debit_mandate(&user, &h.token, &7, &merchant, &1_001),
+        Err(Ok(Error::InsufficientBalance))
+    );
+    h.vault
+        .debit_mandate(&user, &h.token, &7, &merchant, &1_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+    assert_solvent(&h, &[&bystander, &user]);
+}

@@ -38,7 +38,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 124 | `PlanIdOverflow` | The next plan ID would exceed `u64`; no plan is written. |
 | 125 | `PendingAdminNotFound` | No admin handover is pending, or the proposal was already accepted. |
 | 126 | `NotPendingAdmin` | The accepting address is not the one the current admin proposed. |
-| 127 | `InvalidAddress` | A plan token address is the zero/burn account or contract address. |
+| 127 | `InvalidAddress` | An address argument is the zero account or contract address (#442): any entry point's address argument, a plan token, or a plan payout. Also a plan token that is the zero/burn address. |
 | 128 | `InvalidToken` | The token address is the plan-registry or configured subscription contract itself. |
 | 129 | `InvalidAcceptedTokens` | A plan has no accepted tokens or lists the same token more than once. |
 | 133 | `SubscriptionCallFailed` | `delete_plan` could not cancel the plan's mandates through the subscription contract; nothing is deleted. |
@@ -93,7 +93,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 344 | `MandateAlreadyExists` | The requested mandate ID is already assigned to an existing mandate. |
 | 345 | `InvalidMandateId` | The requested mandate ID is invalid (mandate IDs start at 1). |
 | 346 | `MandateStillActive` | An active or paused mandate cannot be deleted until it is cancelled or completed. |
-| 347 | `InvalidAddress` | A configured address is the contract itself or invalid for the required role (for example, vault equals plan registry). |
+| 347 | `InvalidAddress` | An address argument is the zero account or contract address (#442), including an optional `referrer`; or a configured address is the contract itself or invalid for the required role (for example, vault equals plan registry). |
 | 348 | `RetryWindowActive` | `flag_failed_charge` was called inside the mandate's frozen retry window (#343); the charge may still succeed. |
 | 349 | `InvalidDiscount` | A discount of 10,000 basis points or more would make the charge amount zero or negative (#37). |
 | 350 | `MandatePastDue` | The mandate is in the `PastDue` state: it missed a charge and the vault balance is too low to settle it (#34). |
@@ -135,7 +135,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 214 | `ReserveExceedsBalance` | The requested reserve is greater than the available balance. |
 | 215 | `RateLimitExceeded` | The operation exceeds the configured rate limit. |
 | 216 | `UnexpectedTransferAmount` | A token transfer did not move the exact amount (for example a fee-on-transfer token); the operation is rolled back. |
-| 217 | `ZeroAddress` | A withdrawal or payout destination is the zero/unset account or contract address. |
+| 217 | `ZeroAddress` | An address argument is the zero/unset account or contract address (#442): a user, token, operator, co-signer, admin, or a withdrawal or payout destination. `set_token_allowed` keeps returning `InvalidAddress` (222) for a zero token. |
 | 218 | `ReserveCapExceeded` | A reserve would take the subscriber's total reserve above the vault's configured reserve cap. |
 | 219 | `InvalidReserveCap` | The constructor was given a reserve cap above 10,000 basis points. |
 | 220 | `PendingAdminNotFound` | No admin handover is pending, or the proposal was already accepted. |

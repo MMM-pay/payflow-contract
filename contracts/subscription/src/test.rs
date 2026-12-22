@@ -26,7 +26,6 @@ const FEE_BPS: u32 = 100; // 1%
 const KEEPER_BPS: u32 = 200; // 2% of the merchant share
 const REFERRAL_BPS: u32 = 1_000; // 10% of the merchant share (from #136)
 /// The all-zero contract strkey (#236).
-const ZERO_CONTRACT: &str = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
 /// A valid subscription wasm used as the `upgrade_wasm` target (#158).
 const UPGRADE_WASM: &[u8] = include_bytes!("../testdata/payflow_subscription.wasm");
 
@@ -3069,24 +3068,40 @@ fn quote_and_charge_agree_on_not_due() {
     assert_eq!(w.sub.try_charge(&w.keeper, &id), Err(Ok(Error::NotDue)));
 }
 
+/// A zero payout used to be accepted at plan creation and only fail at the
+/// first charge, after the subscriber had signed up (#442 moves the check to
+/// the earliest point): the plan is refused, so no mandate can ever be opened
+/// whose merchant share would be burned.
 #[test]
-fn charge_with_a_zero_payout_address_fails_at_settlement() {
+fn a_zero_payout_address_is_refused_when_the_plan_is_created() {
     let w = world();
-    let zero = Address::from_str(&w.env, ZERO_CONTRACT);
-    let plan_id = w.plan_full(0, 0, Some(zero.clone()));
-    let user = w.subscriber(100_000);
-    let id = w
-        .sub
-        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
-
-    assert!(w.sub.quote_charge(&id).chargeable);
-    assert_eq!(
-        w.sub.try_charge(&w.keeper, &id),
-        Err(Ok(Error::VaultCallFailed))
-    );
-    assert_eq!(w.vault.balance(&user, &w.token), 100_000);
-    assert_eq!(w.token_client.balance(&zero), 0);
-    assert_eq!(w.sub.get_mandate(&id).charges_made, 0);
+    for zero in [
+        payflow_common::ZERO_CONTRACT_STRKEY,
+        payflow_common::ZERO_ACCOUNT_STRKEY,
+    ] {
+        let zero = Address::from_str(&w.env, zero);
+        let refused = w.registry.try_create_plan(
+            &w.merchant,
+            &soroban_sdk::vec![&w.env, w.token.clone()],
+            &PRICE,
+            &MONTH,
+            &String::from_str(&w.env, "Demo Plan"),
+            &String::from_str(&w.env, ""),
+            &0,
+            &Symbol::new(&w.env, ""),
+            &String::from_str(&w.env, ""),
+            &0u64,
+            &0,
+            &Some(zero.clone()),
+            &0u32,
+            &None::<u32>,
+        );
+        assert_eq!(
+            refused,
+            Err(Ok(payflow_plan_registry::Error::InvalidAddress))
+        );
+    }
+    assert_eq!(w.registry.merchant_plan_count(&w.merchant), 0);
 }
 
 /// Quote chargeable=true but charge fails with `VaultCallFailed` when insufficient balance.
@@ -12783,6 +12798,370 @@ fn refunds_after_a_partial_charge_stop_at_what_the_merchant_received() {
         Err(Ok(Error::RefundExceedsReceived))
     );
     w.sub.refund(&w.merchant, &id, &3_960);
+}
+
+// ---------------------------------------------------------------- #444
+// `due_mandates` skips cancelled mandates without reading them.
+
+/// Opens `active + cancelled` mandates for one subscriber and cancels the last
+/// `cancelled` of them, alternating the subscriber's `cancel` with the
+/// merchant's `end_mandate` so both paths are covered.
+fn mixed_mandates(
+    w: &World,
+    active: u32,
+    cancelled: u32,
+) -> (std::vec::Vec<u64>, std::vec::Vec<u64>) {
+    let plan_id = w.plan();
+    let user = w.subscriber(10_000_000);
+    let mut ids = std::vec::Vec::new();
+    for _ in 0..(active + cancelled) {
+        ids.push(
+            w.sub
+                .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>),
+        );
+    }
+    let gone = ids.split_off(active as usize);
+    for (i, id) in gone.iter().enumerate() {
+        if i % 2 == 0 {
+            w.sub.cancel(&user, id);
+        } else {
+            w.sub.end_mandate(&w.merchant, id);
+        }
+    }
+    (ids, gone)
+}
+
+/// Storage entries the last top-level call read.
+fn last_call_reads(w: &World) -> u32 {
+    w.env.cost_estimate().resources().memory_read_entries
+}
+
+#[test]
+fn cancelled_mandates_never_appear_in_due_mandates() {
+    let w = world();
+    let (active, cancelled) = mixed_mandates(&w, 6, 6);
+    let due = w.sub.due_mandates(&w.merchant, &0, &50);
+
+    let due: std::vec::Vec<u64> = due.iter().collect();
+    assert_eq!(due, active);
+    for id in &cancelled {
+        assert!(!due.contains(id), "cancelled mandate {id} reported due");
+        assert_eq!(w.sub.get_mandate(id).status, MandateStatus::Cancelled);
+        // The slot is closed and the position it was found by is gone.
+        w.env.as_contract(&w.sub.address, || {
+            assert!(!w
+                .env
+                .storage()
+                .persistent()
+                .has(&DataKey::MandateMerchantSlot(*id)));
+        });
+    }
+}
+
+#[test]
+fn due_mandates_reads_at_least_ten_percent_fewer_entries_with_cancelled_mandates_skipped() {
+    const ACTIVE: u32 = 10;
+    const CANCELLED: u32 = 10;
+    let w = world();
+    mixed_mandates(&w, ACTIVE, CANCELLED);
+    let total = ACTIVE + CANCELLED;
+
+    w.env.cost_estimate().budget().reset_default();
+    let answer_after = w.sub.due_mandates(&w.merchant, &0, &total);
+    let reads_after = last_call_reads(&w);
+
+    // The same mandates as a build before #444 left them: no closed bitmask,
+    // so each cancelled mandate's slot and record are read to learn it is
+    // not due.
+    w.env.as_contract(&w.sub.address, || {
+        w.env
+            .storage()
+            .persistent()
+            .remove(&DataKey::MerchantClosedSlots(w.merchant.clone(), 0));
+    });
+    w.env.cost_estimate().budget().reset_default();
+    let answer_before = w.sub.due_mandates(&w.merchant, &0, &total);
+    let reads_before = last_call_reads(&w);
+
+    std::println!(
+        "#444 due_mandates over {ACTIVE} active + {CANCELLED} cancelled: \
+         {reads_before} storage reads before, {reads_after} after"
+    );
+    assert_eq!(
+        answer_after, answer_before,
+        "skipping must not change the answer"
+    );
+    assert!(
+        u64::from(reads_after) * 10 <= u64::from(reads_before) * 9,
+        "expected >= 10% fewer reads: {reads_before} before, {reads_after} after"
+    );
+}
+
+#[test]
+fn merchant_mandates_still_lists_cancelled_mandates() {
+    let w = world();
+    let (active, cancelled) = mixed_mandates(&w, 3, 3);
+    let listed: std::vec::Vec<u64> = w
+        .sub
+        .merchant_mandates(&w.merchant, &0, &50)
+        .iter()
+        .collect();
+    let mut all = active.clone();
+    all.extend(cancelled.iter());
+    assert_eq!(listed, all);
+    assert_eq!(w.sub.merchant_mandate_count(&w.merchant), 6);
+    assert_eq!(w.sub.extend_merchant_mandates_ttl(&w.merchant, &0, &50), 3);
+}
+
+#[test]
+fn a_mandate_opened_before_444_is_still_excluded_once_cancelled() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(1_000_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    // A build before #444 recorded no merchant position.
+    w.env.as_contract(&w.sub.address, || {
+        w.env
+            .storage()
+            .persistent()
+            .remove(&DataKey::MandateMerchantSlot(id));
+    });
+    w.sub.cancel(&user, &id);
+
+    assert!(w.sub.due_mandates(&w.merchant, &0, &50).is_empty());
+    assert_eq!(w.sub.merchant_mandates(&w.merchant, &0, &50).len(), 1);
+    // Its slot was left as the old code wrote it.
+    w.env.as_contract(&w.sub.address, || {
+        let slot: u64 = w
+            .env
+            .storage()
+            .persistent()
+            .get(&DataKey::MerchantMandate(w.merchant.clone(), 0))
+            .unwrap();
+        assert_eq!(slot, id);
+    });
+}
+
+#[test]
+fn mandates_cancelled_in_bulk_are_still_excluded_from_due_mandates() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(1_000_000);
+    for _ in 0..4 {
+        w.sub
+            .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    }
+    assert_eq!(w.sub.cancel_page(&user, &0, &10), 4);
+    assert!(w.sub.due_mandates(&w.merchant, &0, &50).is_empty());
+    assert_eq!(w.sub.merchant_mandates(&w.merchant, &0, &50).len(), 4);
+}
+
+// ---------------------------------------------------------------- #445
+// A pending ownership transfer is one storage entry, not two.
+
+fn has_key(w: &World, key: &DataKey) -> bool {
+    w.env
+        .as_contract(&w.sub.address, || w.env.storage().persistent().has(key))
+}
+
+#[test]
+fn a_pending_transfer_is_stored_as_one_entry_and_accepted_from_it() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(1_000_000);
+    let next = Address::generate(&w.env);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    w.sub.propose_mandate_owner(&user, &id, &next, &0);
+
+    let stored: PendingMandateTransfer = w.env.as_contract(&w.sub.address, || {
+        w.env
+            .storage()
+            .persistent()
+            .get(&DataKey::PendingMandateOwner(id))
+            .unwrap()
+    });
+    assert_eq!(
+        stored,
+        PendingMandateTransfer {
+            new_subscriber: next.clone(),
+            subscriber_position: 0
+        }
+    );
+    assert!(!has_key(&w, &DataKey::PendingSubscriberPosition(id)));
+
+    w.sub.accept_mandate_owner(&next, &id);
+    assert_eq!(w.sub.get_mandate(&id).subscriber, next);
+    assert!(!has_key(&w, &DataKey::PendingMandateOwner(id)));
+}
+
+#[test]
+fn a_transfer_proposed_before_445_is_still_accepted_and_fully_removed() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(1_000_000);
+    let next = Address::generate(&w.env);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    // The two-entry form a build before #445 wrote.
+    w.env.as_contract(&w.sub.address, || {
+        let p = w.env.storage().persistent();
+        p.set(&DataKey::PendingMandateOwner(id), &next);
+        p.set(&DataKey::PendingSubscriberPosition(id), &0u32);
+    });
+
+    assert_eq!(
+        w.sub
+            .try_accept_mandate_owner(&Address::generate(&w.env), &id),
+        Err(Ok(Error::NotProposedOwner))
+    );
+    w.sub.accept_mandate_owner(&next, &id);
+    assert_eq!(w.sub.get_mandate(&id).subscriber, next);
+    assert!(!has_key(&w, &DataKey::PendingMandateOwner(id)));
+    assert!(!has_key(&w, &DataKey::PendingSubscriberPosition(id)));
+}
+
+#[test]
+fn a_packed_proposal_follows_its_mandate_when_the_index_is_reshuffled() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(1_000_000);
+    let first_owner = Address::generate(&w.env);
+    let second_owner = Address::generate(&w.env);
+    let a = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let b = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    // B sits at position 1; moving A out swaps B into position 0.
+    w.sub.propose_mandate_owner(&user, &b, &second_owner, &1);
+    w.sub.propose_mandate_owner(&user, &a, &first_owner, &0);
+    w.sub.accept_mandate_owner(&first_owner, &a);
+
+    let stored: PendingMandateTransfer = w.env.as_contract(&w.sub.address, || {
+        w.env
+            .storage()
+            .persistent()
+            .get(&DataKey::PendingMandateOwner(b))
+            .unwrap()
+    });
+    assert_eq!(stored.subscriber_position, 0);
+    w.sub.accept_mandate_owner(&second_owner, &b);
+    assert_eq!(w.sub.get_mandate(&b).subscriber, second_owner);
+    assert_eq!(w.sub.subscriber_mandate_count(&user), 0);
+}
+
+#[test]
+fn deleting_a_mandate_removes_a_proposal_in_either_form() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(1_000_000);
+    let packed = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let legacy = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let next = Address::generate(&w.env);
+    w.sub.propose_mandate_owner(&user, &packed, &next, &0);
+    w.env.as_contract(&w.sub.address, || {
+        let p = w.env.storage().persistent();
+        p.set(&DataKey::PendingMandateOwner(legacy), &next);
+        p.set(&DataKey::PendingSubscriberPosition(legacy), &1u32);
+    });
+    for id in [packed, legacy] {
+        w.sub.cancel(&user, &id);
+        w.sub.delete_mandate(&user, &id);
+        assert!(!has_key(&w, &DataKey::PendingMandateOwner(id)));
+        assert!(!has_key(&w, &DataKey::PendingSubscriberPosition(id)));
+        assert!(!has_key(&w, &DataKey::MandateMerchantSlot(id)));
+    }
+}
+
+#[test]
+fn accepting_a_packed_proposal_touches_fewer_entries_than_the_two_entry_form() {
+    // Two identical worlds; the only difference is how the proposal is stored.
+    let accept_cost = |packed: bool| {
+        let w = world();
+        let plan_id = w.plan();
+        let user = w.subscriber(1_000_000);
+        let next = Address::generate(&w.env);
+        let id = w
+            .sub
+            .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+        if packed {
+            w.sub.propose_mandate_owner(&user, &id, &next, &0);
+        } else {
+            w.env.as_contract(&w.sub.address, || {
+                let p = w.env.storage().persistent();
+                p.set(&DataKey::PendingMandateOwner(id), &next);
+                p.set(&DataKey::PendingSubscriberPosition(id), &0u32);
+            });
+        }
+        w.env.cost_estimate().budget().reset_default();
+        w.sub.accept_mandate_owner(&next, &id);
+        let r = w.env.cost_estimate().resources();
+        (r.memory_read_entries, r.write_entries)
+    };
+    let (legacy_reads, legacy_writes) = accept_cost(false);
+    let (packed_reads, packed_writes) = accept_cost(true);
+    std::println!(
+        "#445 accept_mandate_owner: two-entry proposal {legacy_reads} reads / \
+         {legacy_writes} writes, packed {packed_reads} reads / {packed_writes} writes"
+    );
+    assert_eq!(packed_reads + 1, legacy_reads);
+    assert_eq!(packed_writes + 1, legacy_writes);
+}
+
+#[test]
+fn cancelled_slots_keep_the_bare_id_older_code_reads() {
+    let w = world();
+    let (_, cancelled) = mixed_mandates(&w, 2, 2);
+    w.env.as_contract(&w.sub.address, || {
+        let p = w.env.storage().persistent();
+        for (position, id) in (2u32..).zip(cancelled.iter()) {
+            let slot: u64 = p
+                .get(&DataKey::MerchantMandate(w.merchant.clone(), position))
+                .unwrap();
+            assert_eq!(slot, *id);
+        }
+        let mask: u64 = p
+            .get(&DataKey::MerchantClosedSlots(w.merchant.clone(), 0))
+            .unwrap();
+        assert_eq!(mask, 0b1100);
+    });
+}
+
+#[test]
+fn closed_positions_are_skipped_across_a_bitmask_word_boundary() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000_000);
+    let mut ids = std::vec::Vec::new();
+    for _ in 0..90 {
+        ids.push(
+            w.sub
+                .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>),
+        );
+    }
+    // Positions 63 and 64 sit in different words.
+    for position in [10usize, 63, 64, 80] {
+        w.sub.cancel(&user, &ids[position]);
+    }
+    let due: std::vec::Vec<u64> = w.sub.due_mandates(&w.merchant, &40, &50).iter().collect();
+    let expected: std::vec::Vec<u64> = (40..90)
+        .filter(|p| ![63usize, 64, 80].contains(p))
+        .map(|p| ids[p])
+        .collect();
+    assert_eq!(due, expected);
+    assert_eq!(w.sub.merchant_mandates(&w.merchant, &40, &50).len(), 50);
 }
 
 // ---------------------------------------------------------------- #423-#426

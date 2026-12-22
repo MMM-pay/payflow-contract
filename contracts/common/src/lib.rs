@@ -9,7 +9,7 @@
 #![no_std]
 #![deny(missing_docs)]
 
-use soroban_sdk::{Env, IntoVal, TryFromVal, Val};
+use soroban_sdk::{Address, Env, IntoVal, TryFromVal, Val, Vec};
 
 /// Number of ledgers in a day, assuming ~5 second close times.
 pub const DAY_IN_LEDGERS: u32 = 17_280;
@@ -258,18 +258,139 @@ where
     env.storage().instance().get::<K, V>(key).ok_or(error)
 }
 
+/// The all-zero account strkey: a well-formed Stellar address that no key can
+/// ever sign for (#236, #442).
+pub const ZERO_ACCOUNT_STRKEY: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+
+/// The all-zero contract strkey: a well-formed address at which no contract
+/// can ever be deployed (#236, #442).
+pub const ZERO_CONTRACT_STRKEY: &str = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
+
+/// The two zero addresses, built once so a check over several arguments
+/// converts each strkey a single time.
+struct ZeroAddresses {
+    account: Address,
+    contract: Address,
+}
+
+impl ZeroAddresses {
+    fn new(env: &Env) -> Self {
+        Self {
+            account: Address::from_str(env, ZERO_ACCOUNT_STRKEY),
+            contract: Address::from_str(env, ZERO_CONTRACT_STRKEY),
+        }
+    }
+
+    fn contains(&self, address: &Address) -> bool {
+        *address == self.account || *address == self.contract
+    }
+}
+
+/// Whether `address` is the all-zero account or contract address.
+///
+/// Neither can sign or hold code, so a role, recipient or token set to one of
+/// them is a mistake: funds sent there are burned, and a role held by one can
+/// never act. See [`validate_address`].
+pub fn is_zero_address(env: &Env, address: &Address) -> bool {
+    ZeroAddresses::new(env).contains(address)
+}
+
+/// Reject the zero address (#442): `Err(error)` if `address` is the all-zero
+/// account or contract address, `Ok(())` otherwise.
+///
+/// Every contract entry point that takes an `Address` and can return an error
+/// calls this (or [`validate_addresses`]) before anything else, so a zero
+/// merchant, subscriber, token, recipient or role is refused with the
+/// contract's own typed error instead of failing later, or silently burning
+/// funds. Each contract passes its own error variant, so the code a client
+/// sees stays inside that contract's reserved range.
+///
+/// ```
+/// use payflow_common::{validate_address, ZERO_ACCOUNT_STRKEY};
+/// use soroban_sdk::{Address, Env};
+///
+/// let env = Env::default();
+/// let zero = Address::from_str(&env, ZERO_ACCOUNT_STRKEY);
+/// assert_eq!(validate_address(&env, &zero, "zero"), Err("zero"));
+/// ```
+pub fn validate_address<E>(env: &Env, address: &Address, error: E) -> Result<(), E> {
+    if is_zero_address(env, address) {
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// [`validate_address`] over several arguments at once, building the zero
+/// addresses only once. Returns `error` for the first zero address found.
+pub fn validate_addresses<E>(env: &Env, addresses: &[&Address], error: E) -> Result<(), E> {
+    let zero = ZeroAddresses::new(env);
+    if addresses.iter().any(|address| zero.contains(address)) {
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// [`validate_address`] for an optional argument: `None` is accepted, and a
+/// `Some` is checked like any other address.
+pub fn validate_optional_address<E>(
+    env: &Env,
+    address: Option<&Address>,
+    error: E,
+) -> Result<(), E> {
+    match address {
+        Some(address) => validate_address(env, address, error),
+        None => Ok(()),
+    }
+}
+
+/// [`validate_address`] for every element of a list argument.
+pub fn validate_address_list<E>(env: &Env, addresses: &Vec<Address>, error: E) -> Result<(), E> {
+    if addresses.is_empty() {
+        return Ok(());
+    }
+    let zero = ZeroAddresses::new(env);
+    if addresses.iter().any(|address| zero.contains(&address)) {
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// Returns `true` if `token` is not an obviously invalid, zero/burn, or
 /// self-referential address.
-pub fn is_valid_token_address(env: &soroban_sdk::Env, token: &soroban_sdk::Address) -> bool {
-    let zero_contract = soroban_sdk::Address::from_str(
-        env,
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
-    );
-    let zero_account = soroban_sdk::Address::from_str(
-        env,
-        "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
-    );
-    *token != zero_contract && *token != zero_account && *token != env.current_contract_address()
+pub fn is_valid_token_address(env: &Env, token: &Address) -> bool {
+    !is_zero_address(env, token) && *token != env.current_contract_address()
+}
+
+#[cfg(test)]
+mod zero_address_tests {
+    use super::*;
+
+    #[test]
+    fn both_zero_strkeys_are_rejected_and_real_addresses_pass() {
+        use soroban_sdk::testutils::Address as _;
+        let env = Env::default();
+        let account = Address::from_str(&env, ZERO_ACCOUNT_STRKEY);
+        let contract = Address::from_str(&env, ZERO_CONTRACT_STRKEY);
+        let real = Address::generate(&env);
+
+        assert!(is_zero_address(&env, &account));
+        assert!(is_zero_address(&env, &contract));
+        assert!(!is_zero_address(&env, &real));
+
+        assert_eq!(validate_address(&env, &account, 7), Err(7));
+        assert_eq!(validate_address(&env, &real, 7), Ok(()));
+        assert_eq!(validate_addresses(&env, &[&real, &contract], 7), Err(7));
+        assert_eq!(validate_addresses(&env, &[&real, &real], 7), Ok(()));
+        assert_eq!(validate_optional_address(&env, None, 7), Ok(()));
+        assert_eq!(validate_optional_address(&env, Some(&account), 7), Err(7));
+
+        let mut list = Vec::new(&env);
+        assert_eq!(validate_address_list(&env, &list, 7), Ok(()));
+        list.push_back(real.clone());
+        assert_eq!(validate_address_list(&env, &list, 7), Ok(()));
+        list.push_back(contract);
+        assert_eq!(validate_address_list(&env, &list, 7), Err(7));
+    }
 }
 
 #[cfg(test)]

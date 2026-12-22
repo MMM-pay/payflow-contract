@@ -133,6 +133,10 @@ pub enum Error {
     MandateStillActive = 346,
     /// A configured address is the contract itself or otherwise invalid for
     /// this role (#282).
+    ///
+    /// Every entry point that takes an `Address` and returns a `Result`
+    /// refuses the zero account and contract addresses with this, including
+    /// an optional `referrer` (#442).
     InvalidAddress = 347,
     /// `flag_failed_charge` was called inside the plan's frozen retry window
     /// (#343). The charge may still succeed, so no failure is recorded until

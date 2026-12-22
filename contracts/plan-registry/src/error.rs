@@ -68,6 +68,10 @@ pub enum Error {
     /// proposed in `propose_admin` (#238).
     NotPendingAdmin = 126,
     /// A configured token address is zero/burn or otherwise invalid (#235).
+    ///
+    /// Every entry point that takes an `Address` and returns a `Result`
+    /// refuses the zero account and contract addresses with this, as does a
+    /// plan payout (#442).
     InvalidAddress = 127,
     /// The plan token address is a reserved Payflow contract address.
     InvalidToken = 128,
