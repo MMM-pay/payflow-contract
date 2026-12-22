@@ -13594,3 +13594,555 @@ fn due_mandates_and_is_due_agree_across_states() {
     assert!(!w.sub.is_due(&id2));
     assert!(!w.sub.due_mandates(&w.merchant, &0, &u32::MAX).contains(id2));
 }
+
+// ---------------------------------------------------------------------------
+// #196: a pause that spans several due dates skips those periods
+// ---------------------------------------------------------------------------
+
+#[test]
+fn long_scheduled_pause_skips_due_periods_without_back_billing() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(200_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    // Settle the first period on schedule.
+    w.sub.charge(&w.keeper, &id);
+    let after_first = w.sub.get_mandate(&id);
+    assert_eq!(after_first.charges_made, 1);
+    assert_eq!(after_first.next_charge, 1_000_000 + MONTH);
+    let merchant_after_first = w.token_client.balance(&w.merchant);
+
+    // Pause across five due dates. The next charge is pushed to the resume
+    // date, not left at the first skipped due date.
+    let resume_at = w.env.ledger().timestamp() + 5 * MONTH + 3 * 86_400;
+    w.sub.pause_until(&user, &id, &resume_at);
+    let paused = w.sub.get_mandate(&id);
+    assert_eq!(paused.status, MandateStatus::Paused);
+    assert_eq!(paused.paused_until, resume_at);
+    assert_eq!(paused.next_charge, resume_at);
+
+    // Each skipped due date is rejected while the pause holds.
+    for _ in 0..5 {
+        w.advance(MONTH);
+        assert_eq!(
+            w.sub.try_charge(&w.keeper, &id),
+            Err(Ok(Error::MandateNotActive))
+        );
+    }
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+    assert!(!w.sub.is_due(&id));
+
+    // At the resume date exactly one period is billed. The five skipped
+    // periods are neither charged now nor queued for later.
+    w.env.ledger().set_timestamp(resume_at);
+    assert!(w.sub.is_due(&id));
+    w.sub.charge(&w.keeper, &id);
+
+    let after_resume = w.sub.get_mandate(&id);
+    assert_eq!(after_resume.status, MandateStatus::Active);
+    assert_eq!(after_resume.paused_until, 0);
+    assert_eq!(after_resume.charges_made, 2);
+    assert_eq!(after_resume.total_spent, 2 * PRICE);
+    assert_eq!(after_resume.next_charge, resume_at + MONTH);
+
+    let expected_fee = PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR;
+    assert_eq!(
+        w.token_client.balance(&w.merchant),
+        merchant_after_first + (PRICE - expected_fee)
+    );
+    assert_eq!(w.token_client.balance(&w.fee_to), 2 * expected_fee);
+
+    // No immediate backlog: the next charge is a full period away.
+    assert!(!w.sub.is_due(&id));
+    assert_eq!(w.sub.try_charge(&w.keeper, &id), Err(Ok(Error::NotDue)));
+    w.advance(MONTH);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 3);
+}
+
+#[test]
+fn manual_pause_spanning_several_due_dates_back_bills_none() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(200_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+    let first_next = w.sub.get_mandate(&id).next_charge;
+
+    w.sub.set_paused(&user, &id, &true);
+    // Four due dates pass while billing is paused.
+    w.advance(4 * MONTH);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::MandateNotActive))
+    );
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+
+    w.sub.set_paused(&user, &id, &false);
+    let resumed = w.sub.get_mandate(&id);
+    assert_eq!(resumed.status, MandateStatus::Active);
+    // The old due date is kept, so one charge is immediately due.
+    assert_eq!(resumed.next_charge, first_next);
+    assert!(w.sub.is_due(&id));
+
+    w.sub.charge(&w.keeper, &id);
+    let after_charge = w.sub.get_mandate(&id);
+    assert_eq!(after_charge.charges_made, 2, "only one period is billed");
+    assert_eq!(after_charge.total_spent, 2 * PRICE);
+    assert_eq!(after_charge.next_charge, w.env.ledger().timestamp() + MONTH);
+    assert_eq!(w.sub.try_charge(&w.keeper, &id), Err(Ok(Error::NotDue)));
+
+    w.advance(MONTH);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 3);
+}
+
+#[test]
+fn long_pause_requires_subscriber_authorization_on_pause_and_resume() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let attacker = Address::generate(&w.env);
+    let until = w.env.ledger().timestamp() + 3 * MONTH;
+
+    // A wrong signer cannot start a scheduled pause.
+    w.env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "pause_until",
+            args: (&user, &id, &until).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(w.sub.try_pause_until(&user, &id, &until).is_err());
+    w.env.mock_all_auths();
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Active);
+
+    // Pause properly, then a wrong signer cannot resume either.
+    w.sub.pause_until(&user, &id, &until);
+    w.env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "set_paused",
+            args: (&user, &id, &false).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(w.sub.try_set_paused(&user, &id, &false).is_err());
+    w.env.mock_all_auths();
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Paused);
+
+    // A non-subscriber also cannot resume, and charging while paused fails.
+    assert_eq!(
+        w.sub.try_set_paused(&attacker, &id, &false),
+        Err(Ok(Error::NotSubscriber))
+    );
+    w.advance(2 * MONTH);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::MandateNotActive))
+    );
+    w.advance(MONTH);
+    w.sub.set_paused(&user, &id, &false);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+}
+
+// ---------------------------------------------------------------------------
+// #197: upgrade and cancel in the same period
+// ---------------------------------------------------------------------------
+
+#[test]
+fn upgrade_then_cancel_in_same_period_settles_proration_and_final_state() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    w.sub.charge(&w.keeper, &id);
+    let next_charge = w.sub.get_mandate(&id).next_charge;
+    w.advance(MONTH / 2);
+
+    let dearer = w.plan_amount(PRICE * 2, MONTH);
+    w.sub.upgrade(&user, &id, &dearer);
+
+    // Half a period remains, so 5_000 is prorated, with 50 protocol fee.
+    let after_upgrade = w.sub.get_mandate(&id);
+    assert_eq!(after_upgrade.plan_id, dearer);
+    assert_eq!(after_upgrade.amount, PRICE * 2);
+    assert_eq!(after_upgrade.next_charge, next_charge);
+    assert_eq!(after_upgrade.status, MandateStatus::Active);
+    // `total_spent` tracks settled charges and extra charges only; the
+    // prorated upgrade difference is settled separately.
+    assert_eq!(after_upgrade.total_spent, PRICE);
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000 - PRICE - 5_000);
+    assert_eq!(w.token_client.balance(&w.merchant), 9_900 + 4_950);
+    assert_eq!(w.token_client.balance(&w.fee_to), 100 + 50);
+
+    let merchant_before_cancel = w.token_client.balance(&w.merchant);
+    let fee_before_cancel = w.token_client.balance(&w.fee_to);
+    let vault_before_cancel = w.vault.balance(&user, &w.token);
+
+    // Cancel in the same period. Cancellation must not refund or debit the
+    // prorated upgrade, and must keep the upgraded mandate terms.
+    w.sub.cancel(&user, &id);
+    let cancelled = w.sub.get_mandate(&id);
+    assert_eq!(cancelled.status, MandateStatus::Cancelled);
+    assert_eq!(cancelled.plan_id, dearer);
+    assert_eq!(cancelled.amount, PRICE * 2);
+    assert_eq!(cancelled.next_charge, next_charge);
+    assert_eq!(cancelled.total_spent, PRICE);
+    assert_eq!(w.token_client.balance(&w.merchant), merchant_before_cancel);
+    assert_eq!(w.token_client.balance(&w.fee_to), fee_before_cancel);
+    assert_eq!(w.vault.balance(&user, &w.token), vault_before_cancel);
+
+    // The seat was moved to the new plan by the upgrade, then released by
+    // the cancellation.
+    assert_eq!(w.sub.plan_subscriber_count(&plan_id), 0);
+    assert_eq!(w.sub.plan_subscriber_count(&dearer), 0);
+
+    // Neither a later charge nor a second cancel or upgrade can act on it.
+    w.advance(MONTH);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::MandateNotActive))
+    );
+    assert_eq!(
+        w.sub.try_cancel(&user, &id),
+        Err(Ok(Error::MandateNotActive))
+    );
+    assert_eq!(
+        w.sub.try_upgrade(&user, &id, &plan_id),
+        Err(Ok(Error::MandateNotActive))
+    );
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+}
+
+#[test]
+fn upgrade_then_cancel_rejects_unauthorized_callers_and_failed_upgrade() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(PRICE);
+    let attacker = Address::generate(&w.env);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+    w.advance(MONTH / 2);
+    let dearer = w.plan_amount(PRICE * 2, MONTH);
+
+    // A non-subscriber cannot upgrade.
+    assert_eq!(
+        w.sub.try_upgrade(&attacker, &id, &dearer),
+        Err(Ok(Error::NotSubscriber))
+    );
+    // A wrong signer cannot upgrade on the subscriber's behalf.
+    w.env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "upgrade",
+            args: (&user, &id, &dearer).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(w.sub.try_upgrade(&user, &id, &dearer).is_err());
+    w.env.mock_all_auths();
+
+    // The vault is empty after the first charge, so the prorated upgrade
+    // fails cleanly and leaves the original terms untouched.
+    assert_eq!(
+        w.sub.try_upgrade(&user, &id, &dearer),
+        Err(Ok(Error::VaultCallFailed))
+    );
+    let failed = w.sub.get_mandate(&id);
+    assert_eq!(failed.plan_id, plan_id);
+    assert_eq!(failed.amount, PRICE);
+    assert_eq!(failed.status, MandateStatus::Active);
+    assert_eq!(failed.total_spent, PRICE);
+
+    // Cancellation still requires the subscriber: wrong signer and stranger
+    // are rejected, and the mandate remains active for the real subscriber.
+    w.env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "cancel",
+            args: (&user, &id).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(w.sub.try_cancel(&user, &id).is_err());
+    w.env.mock_all_auths();
+    assert_eq!(
+        w.sub.try_cancel(&attacker, &id),
+        Err(Ok(Error::NotSubscriber))
+    );
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Active);
+    w.sub.cancel(&user, &id);
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Cancelled);
+}
+
+// ---------------------------------------------------------------------------
+// #198: only the proposed owner can accept; stale proposals cannot
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mandate_owner_transfer_rejects_unauthorized_and_stale_accepts() {
+    let w = world();
+    let plan_id = w.plan();
+    let owner = w.subscriber(100_000);
+    let first_owner = w.subscriber(100_000);
+    let second_owner = w.subscriber(100_000);
+    let stranger = Address::generate(&w.env);
+    let id = w
+        .sub
+        .subscribe(&owner, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    w.sub.propose_mandate_owner(&owner, &id, &first_owner, &0);
+
+    // Only the proposed new owner may accept: a stranger and the current
+    // owner are both rejected, and the proposal remains pending.
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&stranger, &id),
+        Err(Ok(Error::NotProposedOwner))
+    );
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&owner, &id),
+        Err(Ok(Error::NotProposedOwner))
+    );
+    assert_eq!(w.sub.get_mandate(&id).subscriber, owner);
+
+    // Even a call with the right address must carry the new owner's signature.
+    w.env.mock_auths(&[MockAuth {
+        address: &stranger,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "accept_mandate_owner",
+            args: (&first_owner, &id).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(w.sub.try_accept_mandate_owner(&first_owner, &id).is_err());
+    w.env.mock_all_auths();
+    assert_eq!(w.sub.get_mandate(&id).subscriber, owner);
+
+    // Replace the proposal with a different owner.
+    w.sub.propose_mandate_owner(&owner, &id, &second_owner, &0);
+
+    // The replaced (stale) proposal can no longer be accepted.
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&first_owner, &id),
+        Err(Ok(Error::NotProposedOwner))
+    );
+    assert_eq!(w.sub.get_mandate(&id).subscriber, owner);
+
+    // The current proposal is accepted once, by the proposed owner.
+    w.sub.accept_mandate_owner(&second_owner, &id);
+    assert_eq!(w.sub.get_mandate(&id).subscriber, second_owner);
+    assert_eq!(w.sub.subscriber_mandate_count(&owner), 0);
+    assert_eq!(
+        w.sub.subscriber_mandates(&second_owner, &0, &50),
+        soroban_sdk::vec![&w.env, id]
+    );
+
+    // After acceptance there is no proposal left for either old candidate.
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&first_owner, &id),
+        Err(Ok(Error::NoPendingTransfer))
+    );
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&second_owner, &id),
+        Err(Ok(Error::NoPendingTransfer))
+    );
+}
+
+#[test]
+fn mandate_owner_transfer_accept_rejects_missing_proposal_and_cancelled_mandate() {
+    let w = world();
+    let plan_id = w.plan();
+    let owner = w.subscriber(100_000);
+    let next_owner = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&owner, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    // No proposal exists yet.
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&next_owner, &id),
+        Err(Ok(Error::NoPendingTransfer))
+    );
+
+    w.sub.propose_mandate_owner(&owner, &id, &next_owner, &0);
+    // A cancelled mandate cannot complete the transfer.
+    w.sub.cancel(&owner, &id);
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&next_owner, &id),
+        Err(Ok(Error::MandateNotActive))
+    );
+    assert_eq!(w.sub.get_mandate(&id).subscriber, owner);
+    // Nor can a new proposal be started on a terminal mandate.
+    assert_eq!(
+        w.sub
+            .try_propose_mandate_owner(&owner, &id, &next_owner, &0),
+        Err(Ok(Error::MandateNotActive))
+    );
+}
+
+// ---------------------------------------------------------------------------
+// #199: fee rounding never exceeds the charge amount
+// ---------------------------------------------------------------------------
+
+#[test]
+fn property_fee_split_conserves_every_stroop_for_all_fee_rates_and_amounts() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let mut mandate = w.sub.get_mandate(&id);
+    // Isolate the protocol fee from tip and referral, so fee + merchant
+    // amount must equal the gross charge exactly.
+    mandate.keeper_bps = 0;
+    mandate.referrer = None;
+    mandate.referral_bps = 0;
+
+    let mut amounts: std::vec::Vec<i128> = std::vec![
+        1,
+        2,
+        99,
+        100,
+        101,
+        999,
+        1_000,
+        1_001,
+        9_999,
+        10_000,
+        10_001,
+        99_999,
+        100_000,
+        1_000_000,
+        1_000_001,
+        i128::from(u32::MAX),
+        1_000_000_000_000_000_000_i128,
+    ];
+    // Deterministic pseudo-random amounts, so the test is repeatable.
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    for _ in 0..300 {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        amounts.push(i128::from((state >> 1) % 10_000_000_000) + 1);
+    }
+
+    for fee_bps in 0..=MAX_FEE_BPS {
+        mandate.fee_bps = fee_bps;
+        for &amount in &amounts {
+            let (fee, tip, referral, merchant_amount) =
+                super::charge::split_amount(&mandate, amount).unwrap();
+            let expected_fee = amount * i128::from(fee_bps) / BPS_DENOMINATOR;
+
+            assert_eq!(
+                fee, expected_fee,
+                "fee rounding at {fee_bps} bps on {amount}"
+            );
+            assert!(fee >= 0, "fee must never be negative");
+            assert!(
+                fee <= amount,
+                "fee {fee} exceeds gross charge {amount} at {fee_bps} bps"
+            );
+            assert_eq!(tip, 0);
+            assert_eq!(referral, 0);
+            assert!(
+                merchant_amount >= 0,
+                "merchant amount must never be negative"
+            );
+            assert_eq!(
+                fee + merchant_amount,
+                amount,
+                "fee {fee} + merchant {merchant_amount} must equal gross {amount} at {fee_bps} bps"
+            );
+        }
+    }
+}
+
+#[test]
+fn property_full_charge_split_conserves_gross_with_tip_and_referral() {
+    let w = world();
+    let referrer = Address::generate(&w.env);
+    let plan_id = w.plan_full(KEEPER_BPS, REFERRAL_BPS, None);
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &Some(referrer));
+    let mut mandate = w.sub.get_mandate(&id);
+
+    for fee_bps in [0u32, 1, 3, 99, 100, 333, 777, 999, MAX_FEE_BPS] {
+        mandate.fee_bps = fee_bps;
+        for amount in [100_i128, 101, 999, 10_003, 99_999, 1_000_000] {
+            let (fee, tip, referral, merchant_amount) =
+                super::charge::split_amount(&mandate, amount).unwrap();
+            assert!(fee >= 0 && tip >= 0 && referral >= 0 && merchant_amount >= 0);
+            assert_eq!(
+                fee + tip + referral + merchant_amount,
+                amount,
+                "split must conserve gross {amount} at {fee_bps} bps"
+            );
+            assert!(fee <= amount);
+        }
+    }
+}
+
+#[test]
+fn charge_fee_never_exceeds_gross_at_rounding_boundaries() {
+    // A fee above the hard ceiling is rejected, so the split can never take
+    // more than the hard cap allows.
+    let reject = world();
+    assert_eq!(
+        reject
+            .sub
+            .try_set_fee_bps(&reject.sub.admin(), &(MAX_FEE_BPS + 1), &u64::MAX),
+        Err(Ok(Error::FeeTooHigh))
+    );
+
+    let fee_rates = [0u32, 1, 333, 999, MAX_FEE_BPS];
+    let amounts = [100_i128, 101, 999, 10_003];
+    for fee_bps in fee_rates {
+        for amount in amounts {
+            let w = world();
+            w.set_fee(fee_bps);
+            let plan_id = w.plan_amount(amount, MONTH);
+            let user = w.subscriber(amount);
+            let id = w
+                .sub
+                .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+            let result = w.sub.charge(&w.keeper, &id);
+            let expected_fee = amount * i128::from(fee_bps) / BPS_DENOMINATOR;
+
+            assert_eq!(result.fee, expected_fee);
+            assert!(result.fee >= 0 && result.fee <= amount);
+            assert_eq!(
+                result.fee + result.merchant_amount,
+                amount,
+                "result split at {fee_bps} bps on {amount}"
+            );
+            assert_eq!(w.token_client.balance(&w.merchant), result.merchant_amount);
+            assert_eq!(w.token_client.balance(&w.fee_to), result.fee);
+            assert_eq!(w.vault.balance(&user, &w.token), 0);
+        }
+    }
+}
