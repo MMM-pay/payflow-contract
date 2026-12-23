@@ -5459,3 +5459,193 @@ fn snapshot_history_is_capped_at_the_maximum() {
         assert_eq!(snapshots.len(), MAX_BALANCE_SNAPSHOTS);
     });
 }
+
+// ---------------------------------------------------------------------------
+// #421: configurable token allowlist via set_allowed_tokens
+// ---------------------------------------------------------------------------
+
+/// Whether the most recent invocation emitted an event with this name.
+fn emitted_event(h: &Harness, expected: &str) -> bool {
+    for event in h.env.events().all().events() {
+        let ContractEventBody::V0(body) = &event.body;
+        if let Some(ScVal::Symbol(ScSymbol(name))) = body.topics.first() {
+            if name.to_utf8_string_lossy() == expected {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[test]
+fn set_allowed_tokens_restricts_deposits_and_empty_list_reopens_them() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let user = funded_user(&h, 10_000);
+    let other_token = h
+        .env
+        .register_stellar_asset_contract_v2(Address::generate(&h.env))
+        .address();
+    let other_client = StellarAssetClient::new(&h.env, &other_token);
+    other_client.mint(&user, &5_000);
+
+    let allowed = soroban_sdk::vec![&h.env, h.token.clone()];
+    h.vault.set_allowed_tokens(&admin, &allowed);
+
+    assert_eq!(h.vault.allowed_tokens(), allowed);
+    assert!(h.vault.allowlist_enabled());
+    assert!(h.vault.token_allowed(&h.token));
+    assert!(!h.vault.token_allowed(&other_token));
+    assert_eq!(
+        h.vault.try_deposit(&user, &other_token, &1_000),
+        Err(Ok(Error::TokenNotAllowed))
+    );
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert!(emitted_event(&h, "deposit"));
+    assert_eq!(h.vault.balance(&user, &h.token), 1_000);
+
+    // The list change itself emits TokenAllowlistUpdated.
+    h.vault.set_allowed_tokens(&admin, &allowed);
+    assert!(emitted_event(&h, "token_allowlist_updated"));
+
+    // Empty list means every token is allowed again (the default).
+    let empty: soroban_sdk::Vec<Address> = soroban_sdk::vec![&h.env];
+    h.vault.set_allowed_tokens(&admin, &empty);
+    assert!(h.vault.allowed_tokens().is_empty());
+    assert!(!h.vault.allowlist_enabled());
+    h.vault.deposit(&user, &other_token, &1_000);
+    assert_eq!(h.vault.balance(&user, &other_token), 1_000);
+}
+
+#[test]
+fn set_allowed_tokens_requires_the_configured_admin() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let stranger = Address::generate(&h.env);
+    let allowed = soroban_sdk::vec![&h.env, h.token.clone()];
+
+    assert_eq!(
+        h.vault.try_set_allowed_tokens(&stranger, &allowed),
+        Err(Ok(Error::NotAdmin))
+    );
+
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_set_allowed_tokens(&admin, &allowed).is_err());
+    assert!(h.vault.allowed_tokens().is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// #485: cross-vault transfer for the same owner
+// ---------------------------------------------------------------------------
+
+fn setup_peer_vault(h: &Harness, admin: &Address) -> (Address, VaultClient<'static>) {
+    let id = h
+        .env
+        .register(Vault, (admin.clone(), BPS_DENOMINATOR, 0u32));
+    let client = VaultClient::new(&h.env, &id);
+    (id, client)
+}
+
+#[test]
+fn transfer_between_vaults_moves_funds_atomically_for_the_same_owner() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let (peer_id, peer) = setup_peer_vault(&h, &admin);
+    let user = funded_user(&h, 10_000);
+    h.vault.set_trusted_vault(&peer_id, &true);
+    peer.set_trusted_vault(&h.vault_id, &true);
+    h.vault.deposit(&user, &h.token, &5_000);
+
+    h.vault
+        .transfer_between_vaults(&user, &h.token, &peer_id, &2_000);
+    assert!(emitted_event(&h, "vault_transfer"));
+
+    assert_eq!(h.vault.balance(&user, &h.token), 3_000);
+    assert_eq!(peer.balance(&user, &h.token), 2_000);
+    assert_eq!(h.token_client.balance(&h.vault_id), 3_000);
+    assert_eq!(h.token_client.balance(&peer_id), 2_000);
+}
+
+#[test]
+fn transfer_between_vaults_rejects_a_different_owner() {
+    let h = setup();
+    let other_admin = Address::generate(&h.env);
+    let (peer_id, _peer) = setup_peer_vault(&h, &other_admin);
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &5_000);
+
+    assert_eq!(
+        h.vault
+            .try_transfer_between_vaults(&user, &h.token, &peer_id, &2_000),
+        Err(Ok(Error::VaultOwnerMismatch))
+    );
+    assert_eq!(h.vault.balance(&user, &h.token), 5_000);
+    assert_eq!(h.token_client.balance(&peer_id), 0);
+}
+
+#[test]
+fn transfer_between_vaults_reverts_when_the_destination_does_not_credit() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let (peer_id, peer) = setup_peer_vault(&h, &admin);
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &5_000);
+
+    // Same owner, but the destination has not trusted the source vault.
+    assert!(h
+        .vault
+        .try_transfer_between_vaults(&user, &h.token, &peer_id, &2_000)
+        .is_err());
+    assert_eq!(h.vault.balance(&user, &h.token), 5_000);
+    assert_eq!(peer.balance(&user, &h.token), 0);
+    assert_eq!(h.token_client.balance(&h.vault_id), 5_000);
+
+    // A destination deposit cap that rejects the credit also rolls everything back.
+    peer.set_trusted_vault(&h.vault_id, &true);
+    peer.set_deposit_cap(&user, &h.token, &1_000);
+    assert!(h
+        .vault
+        .try_transfer_between_vaults(&user, &h.token, &peer_id, &2_000)
+        .is_err());
+    assert_eq!(h.vault.balance(&user, &h.token), 5_000);
+    assert_eq!(peer.balance(&user, &h.token), 0);
+    assert_eq!(h.token_client.balance(&h.vault_id), 5_000);
+}
+
+#[test]
+fn transfer_between_vaults_validates_inputs_and_auth() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let (peer_id, peer) = setup_peer_vault(&h, &admin);
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &5_000);
+
+    assert_eq!(
+        h.vault
+            .try_transfer_between_vaults(&user, &h.token, &h.vault_id, &100),
+        Err(Ok(Error::InvalidAddress))
+    );
+    assert_eq!(
+        h.vault
+            .try_transfer_between_vaults(&user, &h.token, &peer_id, &0),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert_eq!(
+        h.vault
+            .try_transfer_between_vaults(&user, &h.token, &peer_id, &5_001),
+        Err(Ok(Error::InsufficientBalance))
+    );
+
+    h.env.set_auths(&[]);
+    assert!(h
+        .vault
+        .try_transfer_between_vaults(&user, &h.token, &peer_id, &100)
+        .is_err());
+    assert_eq!(h.vault.balance(&user, &h.token), 5_000);
+    assert_eq!(peer.balance(&user, &h.token), 0);
+
+    // A caller without the vault's admin authorization cannot trust a peer.
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_set_trusted_vault(&peer_id, &true).is_err());
+    assert!(!h.vault.trusted_vault(&peer_id));
+}

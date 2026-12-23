@@ -83,7 +83,7 @@ change the contract interface.
   `snapshot_interval()` ledgers (default 17,280, about a day) have passed
   since that pair's last one; the admin retunes or disables it with
   `set_snapshot_interval(admin, interval_ledgers)` (event
-  `SnapshotIntervalSet`, `InvalidSnapshotInterval` 232 above 30 days).
+  `SnapshotIntervalSet`, `InvalidSnapshotInterval` 234 above 30 days).
   `get_balance_at(user, token, ledger)` returns the newest snapshot at or
   before a ledger, and `balance_snapshot_at` also reports when it was
   taken; both return `None` when no snapshot reaches that far back.

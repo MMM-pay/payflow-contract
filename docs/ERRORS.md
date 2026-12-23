@@ -118,7 +118,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 372 | `NotYetActive` | `charge`, `charge_extra`, `flag_failed_charge` or `mark_past_due` ran before the mandate's `start_ledger` (#508). |
 | 373 | `PlanExpired` | A new subscription was rejected because the plan's expiry ledger has been reached (#479); existing mandates keep charging. |
 
-## Vault (201–232)
+## Vault (201–234)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -150,6 +150,8 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 226 | `DuplicateReserve` | A bulk reserve update contains a mandate more than once. |
 | 230 | `CosignerNotSet` | `remove_withdrawal_cosigner` was called for a subscriber who has no co-signer. |
 | 231 | `InvalidCooldown` | The constructor was given a cooldown longer than 30 days of ledgers. |
-| 232 | `InvalidSnapshotInterval` | `set_snapshot_interval` was given an interval longer than 30 days of ledgers (#481). |
+| 232 | `VaultOwnerMismatch` | A cross-vault transfer or trust registration was attempted between vaults with different admins/owners. |
+| 233 | `VaultNotTrusted` | `credit_from_vault` was called by a vault that the destination's admin has not registered as a trusted peer. |
+| 234 | `InvalidSnapshotInterval` | `set_snapshot_interval` was given an interval longer than 30 days of ledgers (#481). |
 
 When adding a new error, append it to the relevant enum and update this catalog in the same change. Clients should match on the numeric code and handle unknown future codes gracefully.

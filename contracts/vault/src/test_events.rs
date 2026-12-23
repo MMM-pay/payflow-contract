@@ -211,6 +211,41 @@ fn min_balance_set_layout() {
 }
 
 #[test]
+fn token_allowlist_updated_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "token_allowlist_updated",
+        super::TokenAllowlistUpdated::spec_xdr(),
+        &super::TokenAllowlistUpdated {
+            admin: a.clone(),
+            tokens: soroban_sdk::vec![&env, a],
+        },
+    );
+}
+
+#[test]
+fn vault_transfer_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "vault_transfer",
+        super::VaultTransfer::spec_xdr(),
+        &super::VaultTransfer {
+            user: a.clone(),
+            token: a.clone(),
+            from_vault: a.clone(),
+            to_vault: a.clone(),
+            amount: 1_000,
+            from_balance: 4_000,
+            to_balance: 1_000,
+        },
+    );
+}
+
+#[test]
 fn cooldown_withdrawal_layout() {
     let env = Env::default();
     let a = address(&env);

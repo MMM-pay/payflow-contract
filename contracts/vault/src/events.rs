@@ -1,6 +1,6 @@
 //! Events emitted by the vault contract.
 
-use soroban_sdk::{contractevent, Address, BytesN};
+use soroban_sdk::{contractevent, Address, BytesN, Vec};
 
 /// Emitted when a subscriber funds their vault balance.
 #[contractevent]
@@ -16,6 +16,18 @@ pub struct Deposit {
     pub amount: i128,
     /// Updated spendable balance of the subscriber for this token.
     pub balance: i128,
+}
+
+/// Emitted when the admin replaces the vault's token allowlist (#421). An
+/// empty `tokens` list means every token is allowed.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TokenAllowlistUpdated {
+    /// Admin that updated the allowlist.
+    #[topic]
+    pub admin: Address,
+    /// Complete list of approved token addresses. Empty allows every token.
+    pub tokens: Vec<Address>,
 }
 
 /// Emitted when a subscriber's designated operator (for example a custody
@@ -203,6 +215,32 @@ pub struct LargeWithdrawalThresholdSet {
     pub admin: Address,
     /// The new threshold in each token's smallest unit; 0 disables it.
     pub threshold: i128,
+}
+
+/// Emitted when an owner moves funds between two vault contracts that share
+/// the same admin/owner (#485). The move is one atomic operation authorized
+/// once by `user`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VaultTransfer {
+    /// Owner whose balance moved; also the account that authorized the call.
+    #[topic]
+    pub user: Address,
+    /// Token contract address of the transferred asset.
+    #[topic]
+    pub token: Address,
+    /// Vault contract the funds came from.
+    #[topic]
+    pub from_vault: Address,
+    /// Vault contract that received and credited the funds.
+    #[topic]
+    pub to_vault: Address,
+    /// Amount of tokens moved.
+    pub amount: i128,
+    /// Remaining balance of `user` in the source vault.
+    pub from_balance: i128,
+    /// Updated balance of `user` in the destination vault.
+    pub to_balance: i128,
 }
 
 /// Emitted alongside `Withdraw` when a subscriber takes their full balance

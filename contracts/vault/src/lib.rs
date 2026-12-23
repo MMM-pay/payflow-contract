@@ -19,6 +19,12 @@
 //! | `set_subscription` | 1 (Admin) | 1 (Subscription) | 0 | 0 | Admin only, extends instance TTL |
 //! | `set_allowlist_enabled` | 1 (Admin) | 1 (AllowlistEnabled) | 0 | 0 | Admin only, extends instance TTL |
 //! | `set_token_allowed` | 1 (Admin) | 0 | 0 | 1 (TokenAllowed) | Admin only, extends persistent TTL |
+//! | `set_allowed_tokens` | 1 (Admin) | 0 | 0 | 1 (AllowedTokens) | Admin only (#421), extends persistent TTL |
+//! | `allowed_tokens` | 0 | 0 | 1 (AllowedTokens) | 0 | |
+//! | `set_trusted_vault` | 1 (Admin) | 0 | 0 | 1 (TrustedVault) | Admin only (#485), extends persistent TTL |
+//! | `trusted_vault` | 0 | 0 | 1 (TrustedVault) | 0 | |
+//! | `transfer_between_vaults` | 1 (Admin) | 0 | 2 (Balance, PeerAdmin) | 2 (Balance, OperationWindow) | Owner auth, single atomic cross-vault move (#485) |
+//! | `credit_from_vault` | 1 (Admin) | 0 | 2 (TrustedVault, Balance) | 1 (Balance) | Peer vault only, same-owner check (#485) |
 //! | `set_deposit_cap` | 1 (Admin) | 0 | 0 | 1 (DepositCap) | Admin only, extends persistent TTL |
 //! | `deposit` | 0 | 0 | 2 (Balance, DepositCap) | 1 (Balance) | Extends persistent TTL; token transfer |
 //! | `deposit_for` | 0 | 0 | 3 (Operator, Balance, DepositCap) | 1 (Balance) | Designated operator only (#431); extends persistent TTL; token transfer |
@@ -88,7 +94,8 @@ pub use error::Error;
 pub use events::{
     ContractUpgraded, CooldownWithdrawal, Debit, DelegatedDeposit, Deposit, DepositCapSet,
     EmergencyWithdraw, LargeWithdrawalThresholdSet, MinBalanceSet, OperatorSet, ReserveSet,
-    SnapshotIntervalSet, Withdraw, WithdrawTo, WithdrawalCosignerSet,
+    SnapshotIntervalSet, TokenAllowlistUpdated, VaultTransfer, Withdraw, WithdrawTo,
+    WithdrawalCosignerSet,
 };
 pub use payflow_shared::ContractHealth;
 pub use types::{
@@ -172,12 +179,13 @@ mod contract {
         ContractHealth, ContractUpgraded, CooldownWithdrawal, DataKey, Debit, DelegatedDeposit,
         Deposit, DepositCapSet, EmergencyWithdraw, Env, Error, LargeWithdrawalThresholdSet,
         MinBalanceSet, OperationWindow, OperatorSet, ReserveSet, ReserveUpdate,
-        SnapshotIntervalSet, SpendLimit, SpendWindow, String, UpgradeRecord, Vec, Withdraw,
-        WithdrawTo, WithdrawalCosignerSet, BPS_DENOMINATOR, DEFAULT_COOLDOWN_LEDGERS,
-        DEFAULT_RESERVE_CAP_BPS, DEFAULT_SNAPSHOT_INTERVAL_LEDGERS, INSTANCE_BUMP,
-        INSTANCE_THRESHOLD, MAX_BALANCES_PER_CALL, MAX_BALANCE_SNAPSHOTS, MAX_COOLDOWN_LEDGERS,
-        MAX_RESERVE_UPDATES, MAX_SNAPSHOT_INTERVAL_LEDGERS, MAX_VAULT_OPERATIONS_PER_WINDOW,
-        PERSIST_BUMP, PERSIST_THRESHOLD, SNAPSHOT_RETENTION_LEDGERS, VAULT_OPERATION_WINDOW_SECS,
+        SnapshotIntervalSet, SpendLimit, SpendWindow, String, TokenAllowlistUpdated, UpgradeRecord,
+        VaultTransfer, Vec, Withdraw, WithdrawTo, WithdrawalCosignerSet, BPS_DENOMINATOR,
+        DEFAULT_COOLDOWN_LEDGERS, DEFAULT_RESERVE_CAP_BPS, DEFAULT_SNAPSHOT_INTERVAL_LEDGERS,
+        INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_BALANCES_PER_CALL, MAX_BALANCE_SNAPSHOTS,
+        MAX_COOLDOWN_LEDGERS, MAX_RESERVE_UPDATES, MAX_SNAPSHOT_INTERVAL_LEDGERS,
+        MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP, PERSIST_THRESHOLD,
+        SNAPSHOT_RETENTION_LEDGERS, VAULT_OPERATION_WINDOW_SECS,
     };
     use payflow_common::load_instance_or_err;
 
@@ -349,6 +357,68 @@ mod contract {
             Ok(())
         }
 
+        /// Replace the complete list of approved SEP-41 token addresses
+        /// (#421). Deposits and `deposit_for` reject any token not in the
+        /// list with [`Error::TokenNotAllowed`]. Withdrawals are never gated,
+        /// so removing a token cannot trap existing balances.
+        ///
+        /// An empty list removes the restriction: every token is allowed,
+        /// which is also the default before this entry point is called.
+        ///
+        /// # Auth
+        /// Requires authorization from `admin`, which must be the configured
+        /// admin.
+        ///
+        /// # Events
+        /// Emits [`TokenAllowlistUpdated`] with the new list.
+        ///
+        /// # Errors
+        /// Returns [`Error::ZeroAddress`] if `admin` or any token is the zero
+        /// address, [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
+        /// [`Error::InvalidAddress`] if a token is this vault contract.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        pub fn set_allowed_tokens(
+            env: Env,
+            admin: Address,
+            tokens: Vec<Address>,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
+            payflow_common::validate_address_list(&env, &tokens, Error::ZeroAddress)?;
+            admin.require_auth();
+            let configured: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            if admin != configured {
+                return Err(Error::NotAdmin);
+            }
+            let me = env.current_contract_address();
+            for token in tokens.iter() {
+                if token == me {
+                    return Err(Error::InvalidAddress);
+                }
+            }
+
+            let key = DataKey::AllowedTokens;
+            let p = env.storage().persistent();
+            if tokens.is_empty() {
+                p.remove(&key);
+            } else {
+                p.set(&key, &tokens);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            }
+
+            TokenAllowlistUpdated { admin, tokens }.publish(&env);
+            Ok(())
+        }
+
+        /// The current token allowlist (#421). An empty list means every token
+        /// is allowed.
+        pub fn allowed_tokens(env: Env) -> Vec<Address> {
+            Self::read_allowed_tokens(&env)
+        }
+
         /// Cap how much a subscriber may hold for one token.
         ///
         /// While the protocol is unaudited, the cost of a bug grows with the
@@ -435,7 +505,7 @@ mod contract {
             // indexers and UIs show as real balances. When the allowlist is on,
             // only tokens the admin vouched for may add such events. Withdrawals
             // are deliberately not checked: allowlisting must not trap funds.
-            if Self::allowlist_on(&env) && !Self::token_on(&env, &token) {
+            if !Self::token_permitted(&env, &token) {
                 return Err(Error::TokenNotAllowed);
             }
 
@@ -575,7 +645,7 @@ mod contract {
                 return Err(Error::InvalidAmount);
             }
 
-            if Self::allowlist_on(&env) && !Self::token_on(&env, &token) {
+            if !Self::token_permitted(&env, &token) {
                 return Err(Error::TokenNotAllowed);
             }
 
@@ -1579,27 +1649,212 @@ mod contract {
             Ok(target.saturating_sub(available).max(0))
         }
 
-        /// Whether the token allowlist is enforced. Off unless the admin turned it
-        /// on.
+        /// Whether the token allowlist is enforced. True while a non-empty
+        /// allowlist (#421) is configured, or while the legacy per-token
+        /// allowlist switch is on. Off by default.
         pub fn allowlist_enabled(env: Env) -> bool {
-            Self::allowlist_on(&env)
+            Self::allowlist_on(&env) || !Self::read_allowed_tokens(&env).is_empty()
         }
 
-        /// Whether `token` is on the allowlist. Only meaningful while the
-        /// allowlist is enabled; absent means not allowed.
+        /// Whether `token` is on the allowlist. When a non-empty allowlist
+        /// (#421) is configured it is authoritative; otherwise the legacy
+        /// per-token flag is read (absent means not allowed).
         pub fn token_allowed(env: Env, token: Address) -> bool {
+            let list = Self::read_allowed_tokens(&env);
+            if !list.is_empty() {
+                return Self::list_contains(&list, &token);
+            }
             Self::token_on(&env, &token)
         }
 
         /// Whether `user` may deposit `token` into the vault. Returns `true`
-        /// when the allowlist is disabled, or when it is enabled and `token`
-        /// is explicitly allowed. This is a convenience view so callers do not
+        /// when no allowlist restricts deposits, or when `token` is on the
+        /// active allowlist. This is a convenience view so callers do not
         /// need to read both `allowlist_enabled` and `token_allowed`.
         pub fn can_deposit(env: Env, user: Address, token: Address) -> bool {
             // The user parameter is accepted for API symmetry with `deposit`
             // and `deposit_cap`; the allowlist does not gate by user.
             let _ = user;
-            !Self::allowlist_on(&env) || Self::token_on(&env, &token)
+            Self::token_permitted(&env, &token)
+        }
+
+        /// Register or unregister a peer vault contract that may call
+        /// `credit_from_vault` on this vault (#485). The destination vault
+        /// only accepts credits from peer vaults its own admin has trusted,
+        /// and registration enforces the same-owner rule: the peer's admin
+        /// must match this vault's admin.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits no events.
+        ///
+        /// # Errors
+        /// Returns [`Error::ZeroAddress`] if `vault` is the zero address,
+        /// [`Error::InvalidAddress`] if `vault` is this vault contract, or
+        /// [`Error::VaultOwnerMismatch`] if `vault` has a different admin.
+        pub fn set_trusted_vault(env: Env, vault: Address, trusted: bool) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &vault, Error::ZeroAddress)?;
+            if vault == env.current_contract_address() {
+                return Err(Error::InvalidAddress);
+            }
+            let admin = Self::require_admin(&env)?;
+
+            let key = DataKey::TrustedVault(vault.clone());
+            let p = env.storage().persistent();
+            if trusted {
+                // Read the peer's admin now, while there is no call stack
+                // between the two vaults. Re-entry is not allowed on Soroban.
+                if crate::VaultClient::new(&env, &vault).admin() != admin {
+                    return Err(Error::VaultOwnerMismatch);
+                }
+                p.set(&key, &admin);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            } else {
+                p.remove(&key);
+            }
+            Ok(())
+        }
+
+        /// Whether `vault` is trusted to credit balances in this vault (#485).
+        pub fn trusted_vault(env: Env, vault: Address) -> bool {
+            Self::is_trusted_vault(&env, &vault)
+        }
+
+        /// Move `user`'s funds from this vault contract to another vault
+        /// contract owned by the same admin, in one atomic call (#485).
+        ///
+        /// The owner authorizes once: this entry point debits the balance,
+        /// transfers the tokens to `to_vault`, and calls `credit_from_vault`
+        /// on the destination to credit `user` there. If any step fails the
+        /// whole invocation reverts, so funds never leave without being
+        /// credited. The destination must trust this vault through
+        /// [`Vault::set_trusted_vault`].
+        ///
+        /// # Auth
+        /// Requires authorization from `user`. Above the large-withdrawal
+        /// threshold, a `user` with a co-signer also needs the co-signer's
+        /// authorization for this exact call (#433).
+        ///
+        /// # Events
+        /// Emits [`VaultTransfer`].
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidAmount`] if `amount <= 0`,
+        /// [`Error::InsufficientBalance`] if `amount` exceeds the user's
+        /// unreserved balance, [`Error::BelowMinBalance`] if the transfer
+        /// would leave less than [`Vault::min_balance`],
+        /// [`Error::VaultOwnerMismatch`] if `to_vault` has a different admin,
+        /// or [`Error::InvalidAddress`] if `to_vault` is this vault.
+        pub fn transfer_between_vaults(
+            env: Env,
+            user: Address,
+            token: Address,
+            to_vault: Address,
+            amount: i128,
+        ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&user, &token, &to_vault],
+                Error::ZeroAddress,
+            )?;
+            user.require_auth();
+            if to_vault == env.current_contract_address() {
+                return Err(Error::InvalidAddress);
+            }
+            if amount <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+
+            let own_admin: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            let dest = crate::VaultClient::new(&env, &to_vault);
+            if dest.admin() != own_admin {
+                return Err(Error::VaultOwnerMismatch);
+            }
+
+            Self::require_cosigner_for(&env, &user, amount);
+            let balance = Self::read_balance(&env, &user, &token);
+            let new_balance = Self::do_withdraw(&env, &user, &token, balance, amount)?;
+
+            Self::transfer_out(&env, &token, &to_vault, amount)?;
+
+            let to_balance =
+                dest.credit_from_vault(&env.current_contract_address(), &user, &token, &amount);
+
+            VaultTransfer {
+                user,
+                token,
+                from_vault: env.current_contract_address(),
+                to_vault,
+                amount,
+                from_balance: new_balance,
+                to_balance,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Credit `user`'s balance in this vault for tokens sent by a trusted
+        /// peer vault (#485). Called by the source vault inside
+        /// [`Vault::transfer_between_vaults`]; requires the caller to be a
+        /// registered peer vault with the same admin/owner as this vault.
+        ///
+        /// # Auth
+        /// Requires authorization from `from_vault`, which must be a trusted
+        /// vault contract sharing this vault's admin.
+        ///
+        /// # Events
+        /// Emits no events; the source vault emits [`VaultTransfer`].
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidAmount`] if `amount <= 0`,
+        /// [`Error::VaultOwnerMismatch`] if `from_vault` has a different
+        /// admin, [`Error::VaultNotTrusted`] if `from_vault` was not trusted
+        /// with [`Vault::set_trusted_vault`], [`Error::DepositCapExceeded`] if
+        /// the credit would exceed the subscriber's cap, or
+        /// [`Error::AmountOverflow`] if the balance would overflow.
+        pub fn credit_from_vault(
+            env: Env,
+            from_vault: Address,
+            user: Address,
+            token: Address,
+            amount: i128,
+        ) -> Result<i128, Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&from_vault, &user, &token],
+                Error::ZeroAddress,
+            )?;
+            from_vault.require_auth();
+            if from_vault == env.current_contract_address() {
+                return Err(Error::InvalidAddress);
+            }
+            if amount <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+
+            let own_admin: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            let Some(trusted_owner) = Self::trusted_vault_owner(&env, &from_vault) else {
+                return Err(Error::VaultNotTrusted);
+            };
+            if trusted_owner != own_admin {
+                return Err(Error::VaultOwnerMismatch);
+            }
+
+            let new_balance = Self::read_balance(&env, &user, &token)
+                .checked_add(amount)
+                .ok_or(Error::AmountOverflow)?;
+            let cap = Self::read_deposit_cap(&env, &user, &token);
+            if cap > 0 && new_balance > cap {
+                return Err(Error::DepositCapExceeded);
+            }
+
+            Self::write_balance(&env, &user, &token, new_balance);
+            Self::start_cooldown(&env, &user, &token);
+            Ok(new_balance)
         }
 
         /// Address of the subscription contract currently allowed to debit funds.
@@ -2377,6 +2632,43 @@ mod contract {
                 .persistent()
                 .get(&DataKey::TokenAllowed(token.clone()))
                 .unwrap_or(false)
+        }
+
+        fn read_allowed_tokens(env: &Env) -> Vec<Address> {
+            env.storage()
+                .persistent()
+                .get(&DataKey::AllowedTokens)
+                .unwrap_or_else(|| Vec::new(env))
+        }
+
+        fn list_contains(list: &Vec<Address>, token: &Address) -> bool {
+            for entry in list.iter() {
+                if &entry == token {
+                    return true;
+                }
+            }
+            false
+        }
+
+        /// Whether `token` may be deposited. A non-empty `set_allowed_tokens`
+        /// list (#421) is authoritative; an empty list falls back to the
+        /// legacy allowlist switch and per-token flags.
+        fn token_permitted(env: &Env, token: &Address) -> bool {
+            let list = Self::read_allowed_tokens(env);
+            if !list.is_empty() {
+                return Self::list_contains(&list, token);
+            }
+            !Self::allowlist_on(env) || Self::token_on(env, token)
+        }
+
+        fn trusted_vault_owner(env: &Env, vault: &Address) -> Option<Address> {
+            env.storage()
+                .persistent()
+                .get(&DataKey::TrustedVault(vault.clone()))
+        }
+
+        fn is_trusted_vault(env: &Env, vault: &Address) -> bool {
+            Self::trusted_vault_owner(env, vault).is_some()
         }
 
         /// The deposit cap for (user, token). Absent means unlimited.

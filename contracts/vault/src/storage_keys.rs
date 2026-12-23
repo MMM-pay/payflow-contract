@@ -68,6 +68,12 @@ pub enum DataKey {
     /// Ledger sequence at which the (user, token) exit window closes (#430).
     /// Temporary storage: it expires with the window it describes.
     CooldownEndsAt(Address, Address),
+    /// Complete list of tokens approved for deposit (#421). Absent or empty
+    /// means every token is allowed.
+    AllowedTokens,
+    /// Whether another vault contract is trusted to credit balances in this
+    /// vault through `credit_from_vault` (#485).
+    TrustedVault(Address),
     /// Ledgers between balance snapshots (#481). Instance storage; absent
     /// means `DEFAULT_SNAPSHOT_INTERVAL_LEDGERS`, and a stored 0 disables
     /// snapshots.
