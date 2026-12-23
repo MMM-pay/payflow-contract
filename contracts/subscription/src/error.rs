@@ -65,9 +65,10 @@ pub enum Error {
     /// The pause has exceeded its maximum length and must be expired with
     /// `expire_pause`, not resumed or extended.
     PauseExpired = 324,
-    /// A batch subscription was given more plans than `MAX_BATCH_PLANS`.
+    /// `subscribe_batch` was given more subscribers than
+    /// `MAX_SUBSCRIBE_BATCH` (#473).
     BatchTooLarge = 325,
-    /// A batch subscription was given no plans.
+    /// `subscribe_batch` was given no subscribers (#473).
     EmptyBatch = 326,
     /// `subscribe_at` was given a `start` before the current ledger timestamp
     /// or more than `MAX_START_OFFSET` (one year) after it, or a `start_ledger`
@@ -205,6 +206,8 @@ pub enum Error {
     FeeNotEffective = 371,
     /// `charge` was attempted before the mandate's activation ledger (#508).
     NotYetActive = 372,
+    /// `subscribe_batch` was given the same subscriber more than once (#473).
+    DuplicateSubscriber = 373,
 }
 
 impl From<Error> for ErrorCode {

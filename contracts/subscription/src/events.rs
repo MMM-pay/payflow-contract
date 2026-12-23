@@ -293,9 +293,11 @@ pub struct Refunded {
 }
 
 /// Emitted when a mandate's ownership moves from one subscriber to another via
-/// `propose_mandate_owner` / `accept_mandate_owner`. Future charges are debited
-/// from the new subscriber's vault; all frozen mandate terms and the merchant
-/// index are unchanged.
+/// `propose_mandate_owner` / `accept_mandate_owner`, or in one call via
+/// `transfer_mandate` (#471). Future charges are debited from the new
+/// subscriber's vault; the mandate's history, its frozen terms and the merchant
+/// index are unchanged. An unused one-off charge authorization does not carry
+/// over. Preceded by a `MandateUpdated` with the full mandate.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MandateTransferred {

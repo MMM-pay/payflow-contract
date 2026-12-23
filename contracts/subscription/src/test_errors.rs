@@ -79,6 +79,7 @@ fn every_error_code_is_in_the_subscription_range() {
         (Error::NoPendingFee, 70),
         (Error::FeeNotEffective, 71),
         (Error::NotYetActive, 72),
+        (Error::DuplicateSubscriber, 73),
     ];
 
     let mut seen = std::vec::Vec::new();
