@@ -10676,6 +10676,8 @@ mod deterministic_ids {
                 max_subscribers,
                 retry_window_ledgers: None,
                 allow_partial_charge: false,
+                trial_period_secs: 0,
+                setup_fee: 0,
             }
         }
 
@@ -14145,4 +14147,116 @@ fn charge_fee_never_exceeds_gross_at_rounding_boundaries() {
             assert_eq!(w.vault.balance(&user, &w.token), 0);
         }
     }
+}
+
+// Per-plan trial and setup fee configuration (#217).
+
+#[test]
+fn trial_delays_first_charge_and_setup_fee_bills_once() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_trial_period(&w.merchant, &plan_id, &WEEK);
+    w.registry.set_plan_setup_fee(&w.merchant, &plan_id, &5_000);
+    let user = w.subscriber(100_000);
+    let now = w.env.ledger().timestamp();
+
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(w.sub.mandate_trial_period(&id), WEEK);
+    assert_eq!(w.sub.mandate_setup_fee(&id), 5_000);
+    assert_eq!(mandate.next_charge, now + WEEK);
+
+    // Changing the plan after sign-up affects only new mandates.
+    w.registry
+        .set_plan_trial_period(&w.merchant, &plan_id, &(WEEK * 2));
+    w.registry.set_plan_setup_fee(&w.merchant, &plan_id, &9_000);
+    let unchanged = w.sub.get_mandate(&id);
+    assert_eq!(w.sub.mandate_trial_period(&id), WEEK);
+    assert_eq!(w.sub.mandate_setup_fee(&id), 5_000);
+    assert_eq!(unchanged.next_charge, now + WEEK);
+
+    let quote = w.sub.quote_charge(&id);
+    assert_eq!(quote.amount, PRICE + 5_000);
+    assert!(!quote.chargeable);
+
+    // Nothing is due during the trial.
+    assert_eq!(w.sub.try_charge(&w.keeper, &id), Err(Ok(Error::NotDue)));
+
+    w.env.ledger().set_timestamp(now + WEEK);
+    let first = w.sub.charge(&w.keeper, &id);
+    assert_eq!(first.merchant_amount + first.fee, PRICE + 5_000);
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(w.sub.mandate_setup_fee(&id), 0);
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000 - PRICE - 5_000);
+
+    // The setup fee is not charged a second time; the next cycle is the
+    // normal price only.
+    assert_eq!(w.sub.quote_charge(&id).amount, PRICE);
+    w.env.ledger().set_timestamp(mandate.next_charge);
+    let second = w.sub.charge(&w.keeper, &id);
+    assert_eq!(second.merchant_amount + second.fee, PRICE);
+    assert_eq!(
+        w.vault.balance(&user, &w.token),
+        100_000 - PRICE * 2 - 5_000
+    );
+}
+
+#[test]
+fn setup_fee_only_is_due_on_the_first_charge() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry.set_plan_setup_fee(&w.merchant, &plan_id, &2_500);
+    let user = w.subscriber(100_000);
+    let now = w.env.ledger().timestamp();
+
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(w.sub.mandate_trial_period(&id), 0);
+    assert_eq!(mandate.next_charge, now);
+    assert_eq!(w.sub.quote_charge(&id).amount, PRICE + 2_500);
+
+    let first = w.sub.charge(&w.keeper, &id);
+    assert_eq!(first.merchant_amount + first.fee, PRICE + 2_500);
+    assert_eq!(w.sub.mandate_setup_fee(&id), 0);
+}
+
+#[test]
+fn trial_and_setup_fee_default_to_zero() {
+    let w = world();
+    let plan_id = w.plan();
+    let plan = w.registry.get_plan(&plan_id);
+    assert_eq!(plan.trial_period_secs, 0);
+    assert_eq!(plan.setup_fee, 0);
+
+    let user = w.subscriber(100_000);
+    let now = w.env.ledger().timestamp();
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(w.sub.mandate_trial_period(&id), 0);
+    assert_eq!(w.sub.mandate_setup_fee(&id), 0);
+    assert_eq!(mandate.next_charge, now);
+}
+
+#[test]
+fn trial_length_that_overflows_the_schedule_is_rejected() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_trial_period(&w.merchant, &plan_id, &u64::MAX);
+    let user = w.subscriber(100_000);
+    let now = w.env.ledger().timestamp();
+
+    assert_eq!(
+        w.sub
+            .try_subscribe_at(&user, &plan_id, &w.token, &0, &0, &now, &None::<Address>,),
+        Err(Ok(Error::ScheduleOverflow))
+    );
+    assert_eq!(w.sub.subscriber_mandate_count(&user), 0);
 }

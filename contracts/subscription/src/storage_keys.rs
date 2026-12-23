@@ -116,4 +116,11 @@ pub enum DataKey {
     /// Fewest ledgers between scheduling a fee change and it taking effect,
     /// set at deploy time (#426). Missing means `DEFAULT_MIN_FEE_DELAY`.
     MinFeeDelay,
+    /// Free trial length in seconds frozen into a mandate at sign-up (#217).
+    /// Missing means zero. Appended last so earlier variants keep their
+    /// serialized indices.
+    MandateTrialPeriod(u64),
+    /// One-time setup fee frozen into a mandate at sign-up (#217), in the
+    /// token's smallest unit. Missing means zero or already paid.
+    MandateSetupFee(u64),
 }

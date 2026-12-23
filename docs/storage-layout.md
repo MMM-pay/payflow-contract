@@ -24,7 +24,7 @@ Measured with `to_xdr` on the test fixtures' default plan and mandate:
 | Struct | Fields | Serialized size | Stored as |
 |---|---:|---:|---|
 | `Mandate` (subscription) | 32 | 1268 bytes | one entry, `Mandate(id)` |
-| `Plan` (`payflow-shared`, stored by the registry) | 19 | 680 bytes | one entry, `Plan(id)` |
+| `Plan` (`payflow-shared`, stored by the registry) | 21 | 760 bytes | one entry, `Plan(id)` |
 
 Each struct body is already a single entry. The packable slots are the
 **satellite entries** stored beside it, keyed by the same id.
@@ -40,6 +40,8 @@ Subscription contract, for one mandate:
 | `MandateMerchantSlot(id)`, merchant-index position (#444) | from sign-up until cancelled | – | 1 |
 | `MandateGracePeriod(id)` | plan had a grace period at sign-up | 0–1 | 0–1 |
 | `MandateRetryWindow(id)` | plan had a retry window at sign-up | 0–1 | 0–1 |
+| `MandateTrialPeriod(id)` | plan had a trial at sign-up (#217) | 0–1 | 0–1 |
+| `MandateSetupFee(id)` | plan had a setup fee at sign-up, until first charge settles it (#217) | 0–1 | 0–1 |
 | `PendingMandateOwner(id)` + `PendingSubscriberPosition(id)` | while an ownership transfer is pending | **0–2** | **0–1** |
 | `FirstFailedCharge`, `PastDueSince`, `PendingUsage`, `ChargeNoticeSent`, `PartialShortfall` | while that state applies | 0–5 | 0–5 |
 | `MandateTombstone(id)` | after `delete_mandate` | 0–1 | 0–1 |

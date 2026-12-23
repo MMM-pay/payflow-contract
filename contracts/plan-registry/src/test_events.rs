@@ -93,6 +93,8 @@ fn plan_created_layout() {
             payout: a.clone(),
             max_subscribers: 0,
             retry_window_ledgers: None,
+            trial_period_secs: 0,
+            setup_fee: 0,
         },
     );
 }
@@ -314,6 +316,36 @@ fn plan_deleted_layout() {
             merchant: address(&env),
             plan_id: 7,
             remaining: 3,
+        },
+    );
+}
+
+#[test]
+fn plan_trial_period_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_trial_period_set",
+        super::PlanTrialPeriodSet::spec_xdr(),
+        &super::PlanTrialPeriodSet {
+            merchant: address(&env),
+            plan_id: 7,
+            trial_period_secs: 604_800,
+        },
+    );
+}
+
+#[test]
+fn plan_setup_fee_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_setup_fee_set",
+        super::PlanSetupFeeSet::spec_xdr(),
+        &super::PlanSetupFeeSet {
+            merchant: address(&env),
+            plan_id: 7,
+            setup_fee: 2_500,
         },
     );
 }

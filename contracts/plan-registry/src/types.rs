@@ -60,6 +60,10 @@ pub struct PlanParams {
     /// Whether a charge may bill what the vault holds when it cannot cover
     /// the full price (#429).
     pub allow_partial_charge: bool,
+    /// Free trial length in seconds (#217). `0` means no trial.
+    pub trial_period_secs: u64,
+    /// One-time setup fee added to the first charge (#217). `0` means none.
+    pub setup_fee: i128,
 }
 
 /// A merchant's self-declared profile, shown to subscribers alongside the

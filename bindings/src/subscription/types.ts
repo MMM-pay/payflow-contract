@@ -1137,6 +1137,16 @@ export interface SubscribedEvent {
      * Minimum number of billing periods frozen into this mandate.
      */
     minimum_commitment?: number;
+    /**
+     * Free trial length in seconds frozen from the plan (#217). `0` means no
+     * trial, so `next_charge` equals the start time.
+     */
+    trial_period_secs?: bigint;
+    /**
+     * One-time setup fee frozen from the plan (#217), added to the first
+     * charge. `0` means none.
+     */
+    setup_fee?: bigint;
   };
 }
 

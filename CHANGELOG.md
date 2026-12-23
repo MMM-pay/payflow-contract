@@ -7,6 +7,19 @@ change the contract interface.
 
 ## Unreleased
 
+### Added
+
+- **#217: per-plan trial length and setup fee.** `Plan` and `PlanParams` gain
+  `trial_period_secs` and `setup_fee` (appended, defaults `0`). New merchant
+  entry points `set_plan_trial_period`, `set_plan_setup_fee`,
+  `plan_trial_period` and `plan_setup_fee`, with events `PlanTrialPeriodSet`
+  and `PlanSetupFeeSet`; `PlanCreated` now carries both fields. A negative or
+  overflow-inducing setup fee returns `InvalidSetupFee` (134). The
+  subscription contract freezes both into each mandate at sign-up: the trial
+  delays the first charge, and the setup fee is added to that first charge
+  once. `Subscribed` carries both fields, and `mandate_trial_period` /
+  `mandate_setup_fee` read the frozen values. Regenerate bindings.
+
 ### Security
 
 - **#442: every entry point that takes an `Address` and returns a `Result`

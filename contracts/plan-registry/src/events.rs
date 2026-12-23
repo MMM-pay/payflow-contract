@@ -44,6 +44,10 @@ pub struct PlanCreated {
     /// Ledgers after a charge falls due during which a failure may be retried
     /// before it is flagged (#343). `None` means the plan has no retry window.
     pub retry_window_ledgers: Option<u32>,
+    /// Free trial length in seconds (#217). `0` means no trial.
+    pub trial_period_secs: u64,
+    /// One-time setup fee added to the first charge (#217). `0` means none.
+    pub setup_fee: i128,
 }
 
 /// Emitted once after a successful `create_plans` batch. Individual
@@ -247,4 +251,34 @@ pub struct PlanDeleted {
     /// Mandate index positions not yet scanned for cancellation; 0 means every
     /// mandate on the plan is cancelled.
     pub remaining: u32,
+}
+
+/// Emitted when a merchant changes a plan's free trial length (#217). Only
+/// mandates opened after the change get the new trial.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTrialPeriodSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose trial length changed.
+    #[topic]
+    pub plan_id: u64,
+    /// New free trial length in seconds. `0` disables the trial.
+    pub trial_period_secs: u64,
+}
+
+/// Emitted when a merchant changes a plan's one-time setup fee (#217). Only
+/// mandates opened after the change get the new fee.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanSetupFeeSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose setup fee changed.
+    #[topic]
+    pub plan_id: u64,
+    /// New one-time setup fee in the token's smallest unit. `0` disables it.
+    pub setup_fee: i128,
 }

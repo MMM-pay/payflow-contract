@@ -8,7 +8,7 @@ This page is the integration reference for the errors returned by the contracts 
 
 The Rust enums remain the source of truth: [plan-registry errors](../contracts/plan-registry/src/error.rs), [subscription errors](../contracts/subscription/src/error.rs), and [vault errors](../contracts/vault/src/error.rs). Error variants are append-only so existing client mappings remain stable.
 
-## Plan registry (101–133)
+## Plan registry (101–134)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -42,6 +42,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 128 | `InvalidToken` | The token address is the plan-registry or configured subscription contract itself. |
 | 129 | `InvalidAcceptedTokens` | A plan has no accepted tokens or lists the same token more than once. |
 | 133 | `SubscriptionCallFailed` | `delete_plan` could not cancel the plan's mandates through the subscription contract; nothing is deleted. |
+| 134 | `InvalidSetupFee` | A plan setup fee is negative, or adding it to the plan amount would overflow `i128` (#217). |
 
 ## Subscription (301–371)
 

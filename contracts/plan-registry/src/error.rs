@@ -90,6 +90,9 @@ pub enum Error {
     /// `delete_plan` could not cancel the plan's mandates because the call to
     /// the configured subscription contract failed (#428). Nothing is deleted.
     SubscriptionCallFailed = 133,
+    /// A plan setup fee is negative, or adding it to the plan amount would
+    /// overflow `i128` (#217).
+    InvalidSetupFee = 134,
 }
 
 impl From<Error> for ErrorCode {
