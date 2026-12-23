@@ -520,6 +520,31 @@ export interface PendingFee {
 }
 
 /**
+ * Why `charge_batch` skipped a due mandate, carried by `ChargeSkipped` (#229).
+ * Encoded as its number. Codes are append-only: never renumber or reuse one.
+ */
+export enum SkipReason {
+  /**
+   * The vault balance this mandate may spend does not cover the charge.
+   */
+  InsufficientFunds = 1,
+  /**
+   * The subscriber paused the mandate, or the merchant paused charging for
+   * its plan.
+   */
+  Paused = 2,
+  /**
+   * The charge would cross the mandate's charge or spend cap, or the
+   * subscriber's vault spend limit.
+   */
+  Capped = 3,
+  /**
+   * Anything else; `ChargeSkipped.error_code` has the detail.
+   */
+  Other = 4
+}
+
+/**
  * Read-only preview of what `charge` would pay right now.
  *
  * Clients use this instead of recomputing the merchant/fee split, so a quote
@@ -928,6 +953,10 @@ export interface ChargedEvent {
      * Account paid the referral share, if any.
      */
     referrer?: string | null;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -960,6 +989,10 @@ export interface RefundedEvent {
      * Cumulative amount refunded on this mandate so far.
      */
     refunded_total?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1016,6 +1049,10 @@ export interface UpgradedEvent {
      * When the next charge falls due. The upgrade does not move it.
      */
     next_charge?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1044,6 +1081,10 @@ export interface CancelledEvent {
      * churn without a contract read per cancellation.
      */
     reason?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1070,6 +1111,10 @@ export interface FeePendingEvent {
      * First ledger sequence at which the new fee applies.
      */
     effective_at?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1137,6 +1182,10 @@ export interface SubscribedEvent {
      * Minimum number of billing periods frozen into this mandate.
      */
     minimum_commitment?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1192,6 +1241,10 @@ export interface ChargeFailedEvent {
      * Charges settled so far under this mandate.
      */
     charges_made?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1245,6 +1298,10 @@ export interface ExtraChargedEvent {
      * Account paid the referral share, if any.
      */
     referrer?: string | null;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1268,6 +1325,10 @@ export interface FeeActivatedEvent {
      * Ledger sequence from which the new fee applies.
      */
     effective_at?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1295,6 +1356,10 @@ export interface MandateEndedEvent {
      * Total number of charges completed before ending.
      */
     charges_made?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1316,6 +1381,10 @@ export interface PauseChangedEvent {
      * Whether the mandate is now paused (`true`) or resumed (`false`).
      */
     paused?: boolean;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1341,6 +1410,10 @@ export interface ReferralPaidEvent {
      * Amount paid to the referrer out of the merchant share.
      */
     amount?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1369,6 +1442,10 @@ export interface SeatsChangedEvent {
      * Seat count after the change, effective from the next charge.
      */
     new_seats?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1425,6 +1502,68 @@ export interface ChargeReceiptEvent {
      * Subscriber's vault balance in `token` after this charge settled.
      */
     vault_balance_remaining?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
+  };
+}
+
+/**
+ * Emitted by `charge_batch` for each due mandate it could not settle (#229),
+ * so a dashboard can tell why revenue did not arrive.
+ *
+ * A failed `charge` returns an error, which rolls back every event it would
+ * emit, so only the batch, which carries on past a failure, can report one. A
+ * mandate that is not due, has ended or does not exist is not reported.
+ *
+ * Topics mirror [`ChargeFailed`], so one filter on `merchant` or
+ * `subscriber` catches both.
+ */
+export interface ChargeSkippedEvent {
+  name: "ChargeSkipped";
+  data: {
+    /**
+     * ID of the due mandate that was not charged.
+     */
+    mandate_id: bigint;
+    /**
+     * Merchant owed the charge.
+     */
+    merchant: string;
+    /**
+     * Subscriber who would have been debited.
+     */
+    subscriber: string;
+    /**
+     * Plan the mandate bills against.
+     */
+    plan_id?: bigint;
+    /**
+     * Token the charge is denominated in.
+     */
+    token?: string;
+    /**
+     * Amount the charge would have debited, with any discount or reported
+     * usage applied.
+     */
+    amount?: bigint;
+    /**
+     * Unix seconds the charge fell due (`next_charge`).
+     */
+    due_at?: bigint;
+    /**
+     * Why the charge was skipped.
+     */
+    reason?: SkipReason;
+    /**
+     * The `Error` code `charge_batch` returns for this mandate.
+     */
+    error_code?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1450,6 +1589,10 @@ export interface MarkedPastDueEvent {
      * Unix seconds when the mandate was marked past due.
      */
     past_due_since?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1484,6 +1627,10 @@ export interface PartialChargeEvent {
      * Amount actually debited from the subscriber, fee and tips included.
      */
     amount_billed?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1505,6 +1652,10 @@ export interface UsageReportedEvent {
      * Amount of usage reported for the current billing period.
      */
     amount?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1556,6 +1707,10 @@ export interface ChargeUpcomingEvent {
      * The plan's notice window, in ledgers, when the notice was emitted.
      */
     notice_ledgers?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1574,6 +1729,10 @@ export interface MandateDeletedEvent {
      * Account of the subscriber who deleted the mandate.
      */
     subscriber: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1593,6 +1752,10 @@ export interface MandateUpdatedEvent {
      * Complete snapshot of the mandate after update.
      */
     mandate?: Mandate;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1614,6 +1777,10 @@ export interface PastDueExpiredEvent {
      * Unix seconds when the mandate was first marked past due.
      */
     past_due_since?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1628,6 +1795,10 @@ export interface ProtocolPausedEvent {
      * Admin account that paused mandate creation.
      */
     admin: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1645,6 +1816,10 @@ export interface OperatorChangedEvent {
      * New operator, or `None` when the role was removed.
      */
     operator?: string | null;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1659,6 +1834,10 @@ export interface ContractUpgradedEvent {
   data: {
     admin: string;
     new_wasm_hash?: Uint8Array;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1684,6 +1863,10 @@ export interface DiscountAttachedEvent {
      * Number of charges for which the discount applies.
      */
     discount_charges?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1710,6 +1893,10 @@ export interface MandateCancelledEvent {
      * Why it was cancelled. Always `plan_deleted` today.
      */
     reason?: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1731,6 +1918,10 @@ export interface MandateCompletedEvent {
      * Total number of charges executed.
      */
     charges_made?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1744,6 +1935,10 @@ export interface ProtocolUnpausedEvent {
      * Admin account that resumed mandate creation.
      */
     admin: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1760,6 +1955,10 @@ export interface MaxChargesChangedEvent {
      * New cap. 0 means the mandate is now open-ended.
      */
     max_charges?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1784,6 +1983,10 @@ export interface MandateTransferredEvent {
      * Subscriber the mandate moved to.
      */
     new_subscriber?: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1803,6 +2006,10 @@ export interface ProtocolPauseChangedEvent {
      * `true` when the protocol is now paused, `false` when it resumed.
      */
     paused?: boolean;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1824,6 +2031,10 @@ export interface ExtraChargeCapChangedEvent {
      * Maximum amount authorized, or 0 when revoked.
      */
     cap?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1841,6 +2052,10 @@ export interface ChargeBatchLimitChangedEvent {
      * Most mandates one `charge_batch` may now take.
      */
     limit?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1871,6 +2086,10 @@ export interface CommittedRevenueChangedEvent {
      * Billing period in seconds.
      */
     period?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1899,5 +2118,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
+    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | ChargeSkippedEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
     

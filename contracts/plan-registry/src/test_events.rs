@@ -93,6 +93,7 @@ fn plan_created_layout() {
             payout: a.clone(),
             max_subscribers: 0,
             retry_window_ledgers: None,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -108,6 +109,7 @@ fn plans_created_layout() {
         &super::PlansCreated {
             merchant: address(&env),
             plan_ids: soroban_sdk::vec![&env, 7, 8, 9],
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -124,6 +126,7 @@ fn plan_status_changed_layout() {
             merchant: address(&env),
             plan_id: 7,
             active: true,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -140,6 +143,7 @@ fn plan_charges_paused_changed_layout() {
             merchant: address(&env),
             plan_id: 7,
             paused: true,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -156,6 +160,7 @@ fn plan_grace_period_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             grace_period_secs: 172_800,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -172,6 +177,7 @@ fn plan_renamed_layout() {
             merchant: address(&env),
             plan_id: 7,
             name: String::from_str(&env, "Renamed plan"),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -187,6 +193,7 @@ fn plan_minimum_commitment_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             minimum_periods: 3,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -202,6 +209,7 @@ fn profile_updated_layout() {
             merchant: address(&env),
             name: String::from_str(&env, "Sample Merchant"),
             url: String::from_str(&env, "https://example.test"),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -218,6 +226,7 @@ fn plan_successor_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             successor_id: 8,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -234,6 +243,7 @@ fn plan_ownership_proposed_layout() {
             merchant: address(&env),
             plan_id: 7,
             new_owner: address(&env),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -250,6 +260,7 @@ fn plan_transferred_layout() {
             merchant: address(&env),
             plan_id: 7,
             new_owner: address(&env),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -269,6 +280,7 @@ fn plan_categories_set_layout() {
                 String::from_str(&env, "saas"),
                 String::from_str(&env, "media")
             ],
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -284,6 +296,7 @@ fn plan_pre_charge_notice_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             pre_charge_notice_ledgers: 17_280,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -299,6 +312,7 @@ fn plan_partial_charge_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             allow_partial_charge: true,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -314,6 +328,7 @@ fn plan_deleted_layout() {
             merchant: address(&env),
             plan_id: 7,
             remaining: 3,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }

@@ -381,6 +381,10 @@ export interface PlanCreatedEvent {
      * before it is flagged (#343). `None` means the plan has no retry window.
      */
     retry_window_ledgers?: number | null;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -404,6 +408,10 @@ export interface PlanDeletedEvent {
      * mandate on the plan is cancelled.
      */
     remaining?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -416,6 +424,10 @@ export interface PlanRenamedEvent {
     merchant: string;
     plan_id: bigint;
     name?: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -435,6 +447,10 @@ export interface PlansCreatedEvent {
      * IDs of the created plans, in request order.
      */
     plan_ids?: Array<bigint>;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -457,6 +473,10 @@ export interface ProfileUpdatedEvent {
      * Website or terms URL of the merchant.
      */
     url?: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -470,6 +490,10 @@ export interface PlanTransferredEvent {
     merchant: string;
     plan_id: bigint;
     new_owner?: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -482,6 +506,10 @@ export interface ContractUpgradedEvent {
   data: {
     admin: string;
     new_wasm_hash?: Uint8Array;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -503,6 +531,10 @@ export interface PlanSuccessorSetEvent {
      * ID of the successor replacement plan.
      */
     successor_id?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -526,6 +558,10 @@ export interface PlanCategoriesSetEvent {
      * The plan's complete new tag list.
      */
     categories?: Array<string>;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -547,6 +583,10 @@ export interface PlanStatusChangedEvent {
      * Whether the plan is active and accepting new subscriptions.
      */
     active?: boolean;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -569,6 +609,10 @@ export interface PlanGracePeriodSetEvent {
      * Grace window in seconds. `0` disables the grace view.
      */
     grace_period_secs?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -590,6 +634,10 @@ export interface PlanPartialChargeSetEvent {
      * Whether a charge may settle for less than the full price.
      */
     allow_partial_charge?: boolean;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -603,6 +651,10 @@ export interface PlanOwnershipProposedEvent {
     merchant: string;
     plan_id: bigint;
     new_owner?: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -625,6 +677,10 @@ export interface PlanPreChargeNoticeSetEvent {
      * New notice window in ledgers (about 5 seconds each).
      */
     pre_charge_notice_ledgers?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -648,6 +704,10 @@ export interface PlanChargesPausedChangedEvent {
      * Whether charging is now paused (`true`) or resumed (`false`).
      */
     paused?: boolean;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -660,6 +720,10 @@ export interface PlanMinimumCommitmentSetEvent {
     merchant: string;
     plan_id: bigint;
     minimum_periods?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 

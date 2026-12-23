@@ -78,6 +78,7 @@ fn deposit_layout() {
             token: a,
             amount: 1_250,
             balance: 9_750,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -94,6 +95,7 @@ fn withdraw_layout() {
             token: a,
             amount: 250,
             balance: 9_500,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -111,6 +113,7 @@ fn withdraw_to_layout() {
             token: a,
             amount: 250,
             balance: 9_500,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -128,6 +131,7 @@ fn debit_layout() {
             to: a,
             amount: 500,
             balance: 9_000,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -145,6 +149,7 @@ fn reserve_set_layout() {
             mandate_id: 7,
             amount: 3_000,
             reserved_total: 4_500,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -159,6 +164,7 @@ fn emergency_withdraw_layout() {
         &super::EmergencyWithdraw {
             subscriber: a,
             amount: 4_500,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -177,6 +183,7 @@ fn delegated_deposit_layout() {
             token: a,
             amount: 1_250,
             balance: 9_750,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -192,6 +199,7 @@ fn operator_set_layout() {
         &super::OperatorSet {
             subscriber: a.clone(),
             operator: Some(a),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -206,6 +214,7 @@ fn min_balance_set_layout() {
         &super::MinBalanceSet {
             admin: address(&env),
             min: 10_000,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -224,6 +233,7 @@ fn cooldown_withdrawal_layout() {
             amount: 10_000,
             released_reserves: 4_000,
             cooldown_ends_at: 17_290,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }

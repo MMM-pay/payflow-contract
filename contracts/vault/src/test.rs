@@ -4385,6 +4385,7 @@ fn set_withdrawal_cosigner_stores_and_reports_the_cosigner() {
         &WithdrawalCosignerSet {
             subscriber: user.clone(),
             cosigner: Some(cosigner.clone()),
+            version: EVENT_SCHEMA_VERSION,
         },
     );
     assert_eq!(h.vault.withdrawal_cosigner(&user), Some(cosigner));
@@ -4493,6 +4494,7 @@ fn remove_withdrawal_cosigner_requires_subscriber_auth() {
         &WithdrawalCosignerSet {
             subscriber: user.clone(),
             cosigner: None,
+            version: EVENT_SCHEMA_VERSION,
         },
     );
     assert_eq!(h.vault.withdrawal_cosigner(&user), None);
@@ -4530,6 +4532,7 @@ fn set_large_withdrawal_threshold_stores_validates_and_emits() {
         &LargeWithdrawalThresholdSet {
             admin: admin.clone(),
             threshold: LARGE,
+            version: EVENT_SCHEMA_VERSION,
         },
     );
     assert_eq!(h.vault.large_withdrawal_threshold(), LARGE);
@@ -4887,6 +4890,7 @@ fn cooldown_returns_the_full_balance_and_releases_reserves() {
                 amount: 10_000,
                 released_reserves: 4_000,
                 cooldown_ends_at: ends_at,
+                version: EVENT_SCHEMA_VERSION
             }
             .to_xdr(&h.env, &h.vault_id),
             Withdraw {
@@ -4894,6 +4898,7 @@ fn cooldown_returns_the_full_balance_and_releases_reserves() {
                 token: h.token.clone(),
                 amount: 10_000,
                 balance: 0,
+                version: EVENT_SCHEMA_VERSION
             }
             .to_xdr(&h.env, &h.vault_id),
         ]

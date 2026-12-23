@@ -31,6 +31,24 @@ pub struct BatchChargeResult {
     pub error_code: u32,
 }
 
+/// Why `charge_batch` skipped a due mandate, carried by `ChargeSkipped` (#229).
+/// Encoded as its number. Codes are append-only: never renumber or reuse one.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum SkipReason {
+    /// The vault balance this mandate may spend does not cover the charge.
+    InsufficientFunds = 1,
+    /// The subscriber paused the mandate, or the merchant paused charging for
+    /// its plan.
+    Paused = 2,
+    /// The charge would cross the mandate's charge or spend cap, or the
+    /// subscriber's vault spend limit.
+    Capped = 3,
+    /// Anything else; `ChargeSkipped.error_code` has the detail.
+    Other = 4,
+}
+
 /// A fee change waiting for its effective ledger (#426).
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]

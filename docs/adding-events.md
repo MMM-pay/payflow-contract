@@ -18,8 +18,21 @@ pub struct ExampleChanged {
     pub entity_id: u64,
     /// New value recorded by the event.
     pub value: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 ```
+
+Every event ends with `version`, set to `EVENT_SCHEMA_VERSION` when it is
+published (#227). The version belongs to the event. When you change the topics
+or data of an existing event, give that event its own constant with the next
+number (for example `EXAMPLE_CHANGED_SCHEMA_VERSION: u32 = 2`) and leave the
+others alone.
+
+`version` is data, not a topic: Stellar RPC accepts at most four topic
+segments in a filter, and events such as `Charged` already use all four. Event
+size matters too: a transaction may publish 16 KiB of events, which is what
+limits `charge_batch`.
 
 Treat topic and field order as an API decision. Prefer carrying the data
 indexers need over requiring one contract read per event.
@@ -47,6 +60,10 @@ Use the corresponding package name for `plan-registry` or `vault`. Review each
 changed file under `contracts/<contract>/test_snapshots/events/`, then rerun
 the same test command without `UPDATE_SNAPSHOTS` to verify the committed
 snapshot.
+
+Then cover the entry point in `src/test_event_matrix.rs` (#228): add a row that
+lists every event the call emits, in order. The matrix fails for an entry point
+or an event that has no row.
 
 ## 4. Update the event reference
 

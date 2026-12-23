@@ -2,6 +2,14 @@
 
 use soroban_sdk::{contractevent, Address, BytesN, String, Symbol, Vec};
 
+/// Layout version carried by every event in its `version` data field
+/// (#227), so an indexer can pick a decoder without guessing.
+///
+/// The version belongs to the event, not to the contract. When one event's
+/// topics or data change, give that event its own constant with the next
+/// number and leave the others alone. See `docs/adding-events.md`.
+pub const EVENT_SCHEMA_VERSION: u32 = 1;
+
 /// Emitted when a merchant publishes a new plan.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -44,6 +52,8 @@ pub struct PlanCreated {
     /// Ledgers after a charge falls due during which a failure may be retried
     /// before it is flagged (#343). `None` means the plan has no retry window.
     pub retry_window_ledgers: Option<u32>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted once after a successful `create_plans` batch. Individual
@@ -57,6 +67,8 @@ pub struct PlansCreated {
     pub merchant: Address,
     /// IDs of the created plans, in request order.
     pub plan_ids: Vec<u64>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a plan's current owner proposes transferring it to a new owner.
@@ -69,6 +81,8 @@ pub struct PlanOwnershipProposed {
     #[topic]
     pub plan_id: u64,
     pub new_owner: Address,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the proposed owner accepts and the plan becomes theirs. The
@@ -81,6 +95,8 @@ pub struct PlanTransferred {
     #[topic]
     pub plan_id: u64,
     pub new_owner: Address,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant activates or deactivates a plan.
@@ -95,6 +111,8 @@ pub struct PlanStatusChanged {
     pub plan_id: u64,
     /// Whether the plan is active and accepting new subscriptions.
     pub active: bool,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant pauses or resumes charging for one plan (#315).
@@ -111,6 +129,8 @@ pub struct PlanChargesPausedChanged {
     pub plan_id: u64,
     /// Whether charging is now paused (`true`) or resumed (`false`).
     pub paused: bool,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant changes a plan's grace window (#312). Only new
@@ -126,6 +146,8 @@ pub struct PlanGracePeriodSet {
     pub plan_id: u64,
     /// Grace window in seconds. `0` disables the grace view.
     pub grace_period_secs: u64,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant points a plan at the plan that replaces it, if any.
@@ -140,6 +162,8 @@ pub struct PlanSuccessorSet {
     pub plan_id: u64,
     /// ID of the successor replacement plan.
     pub successor_id: u64,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant sets or updates its self-declared profile. The
@@ -154,6 +178,8 @@ pub struct ProfileUpdated {
     pub name: String,
     /// Website or terms URL of the merchant.
     pub url: String,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant renames a plan.
@@ -165,6 +191,8 @@ pub struct PlanRenamed {
     #[topic]
     pub plan_id: u64,
     pub name: String,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant sets or replaces a plan's category tags (#434),
@@ -181,6 +209,8 @@ pub struct PlanCategoriesSet {
     pub plan_id: u64,
     /// The plan's complete new tag list.
     pub categories: Vec<String>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant changes how many ledgers before a charge falls due
@@ -196,6 +226,8 @@ pub struct PlanPreChargeNoticeSet {
     pub plan_id: u64,
     /// New notice window in ledgers (about 5 seconds each).
     pub pre_charge_notice_ledgers: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a plan's minimum commitment is changed.
@@ -207,6 +239,8 @@ pub struct PlanMinimumCommitmentSet {
     #[topic]
     pub plan_id: u64,
     pub minimum_periods: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin replaces this contract's wasm. Persistent state is
@@ -217,6 +251,8 @@ pub struct ContractUpgraded {
     #[topic]
     pub admin: Address,
     pub new_wasm_hash: BytesN<32>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant allows or forbids partial charges on a plan (#429).
@@ -231,6 +267,8 @@ pub struct PlanPartialChargeSet {
     pub plan_id: u64,
     /// Whether a charge may settle for less than the full price.
     pub allow_partial_charge: bool,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant permanently deletes a plan (#428). The subscription
@@ -247,4 +285,6 @@ pub struct PlanDeleted {
     /// Mandate index positions not yet scanned for cancellation; 0 means every
     /// mandate on the plan is cancelled.
     pub remaining: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }

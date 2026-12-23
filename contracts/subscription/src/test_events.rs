@@ -95,6 +95,7 @@ fn subscribed_layout() {
             referrer: None,
             referral_bps: 0,
             minimum_commitment: 3,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -147,6 +148,7 @@ fn mandate_updated_layout() {
                     period: 86_400,
                 },
             },
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -172,6 +174,7 @@ fn charged_layout() {
             next_charge: 1_700_086_400,
             referral: 0,
             referrer: None,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -194,6 +197,7 @@ fn charge_receipt_layout() {
             referral: 0,
             merchant_net: 4_000,
             vault_balance_remaining: 95_700,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -211,6 +215,7 @@ fn cancelled_layout() {
             subscriber: a,
             charges_made: 2,
             reason: 2,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -227,6 +232,7 @@ fn mandate_ended_layout() {
             merchant: a.clone(),
             subscriber: a,
             charges_made: 2,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -241,6 +247,7 @@ fn pause_changed_layout() {
             mandate_id: 11,
             subscriber: address(&env),
             paused: true,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -255,6 +262,7 @@ fn mandate_completed_layout() {
             mandate_id: 11,
             subscriber: address(&env),
             charges_made: 24,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -270,6 +278,7 @@ fn fee_pending_layout() {
             old_fee_bps: 250,
             new_fee_bps: 300,
             effective_at: 51_840,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -285,6 +294,7 @@ fn fee_activated_layout() {
             old_fee_bps: 250,
             new_fee_bps: 300,
             effective_at: 51_840,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -298,6 +308,7 @@ fn protocol_paused_layout() {
         super::ProtocolPaused::spec_xdr(),
         &super::ProtocolPaused {
             admin: address(&env),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -311,6 +322,7 @@ fn protocol_unpaused_layout() {
         super::ProtocolUnpaused::spec_xdr(),
         &super::ProtocolUnpaused {
             admin: address(&env),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -325,6 +337,7 @@ fn operator_changed_layout() {
         &super::OperatorChanged {
             admin: address(&env),
             operator: Some(address(&env)),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -339,6 +352,7 @@ fn charge_batch_limit_changed_layout() {
         &super::ChargeBatchLimitChanged {
             operator: address(&env),
             limit: 10,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -357,6 +371,7 @@ fn refunded_layout() {
             merchant: a,
             amount: 400,
             refunded_total: 900,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -378,6 +393,7 @@ fn charge_failed_layout() {
             due_at: 1_700_000_000,
             failed_at: 1_700_003_600,
             charges_made: 2,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -392,6 +408,7 @@ fn protocol_pause_changed_layout() {
         &super::ProtocolPauseChanged {
             admin: address(&env),
             paused: true,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -407,6 +424,7 @@ fn committed_revenue_event_excludes_derivable_previous_value() {
         token: address(&env),
         new_committed: 12_000,
         period: 86_400,
+        version: super::EVENT_SCHEMA_VERSION,
     };
     let encoded = event
         .to_xdr(&env, &address(&env))
@@ -433,6 +451,7 @@ fn mandate_deleted_layout() {
         &super::MandateDeleted {
             mandate_id: 11,
             subscriber: address(&env),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -448,6 +467,7 @@ fn extra_charge_cap_changed_layout() {
             mandate_id: 11,
             subscriber: address(&env),
             cap: 5_000,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -472,6 +492,7 @@ fn extra_charged_layout() {
             keeper: a.clone(),
             referral: 25,
             referrer: Some(a),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -490,6 +511,7 @@ fn committed_revenue_changed_layout() {
             token: a,
             new_committed: 4_500,
             period: 86_400,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -511,6 +533,7 @@ fn charge_upcoming_layout() {
             amount: 4_500,
             due_at: 1_700_086_400,
             notice_ledgers: 17_280,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -530,6 +553,7 @@ fn partial_charge_layout() {
             token: a,
             amount_due: 10_000,
             amount_billed: 4_000,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -546,6 +570,30 @@ fn mandate_cancelled_layout() {
             subscriber: address(&env),
             plan_id: 3,
             reason: soroban_sdk::Symbol::new(&env, super::CANCELLED_PLAN_DELETED),
+            version: super::EVENT_SCHEMA_VERSION,
+        },
+    );
+}
+
+#[test]
+fn charge_skipped_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "charge_skipped",
+        super::ChargeSkipped::spec_xdr(),
+        &super::ChargeSkipped {
+            mandate_id: 11,
+            merchant: a.clone(),
+            subscriber: a.clone(),
+            plan_id: 3,
+            token: a,
+            amount: 4_500,
+            due_at: 1_700_000_000,
+            reason: super::SkipReason::InsufficientFunds,
+            error_code: 337,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }

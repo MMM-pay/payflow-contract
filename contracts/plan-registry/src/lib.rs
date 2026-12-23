@@ -74,6 +74,8 @@ mod test;
 #[cfg(test)]
 mod test_errors;
 #[cfg(test)]
+mod test_event_matrix;
+#[cfg(test)]
 mod test_events;
 #[cfg(test)]
 mod test_zero_address;
@@ -83,7 +85,7 @@ pub use events::{
     ContractUpgraded, PlanCategoriesSet, PlanChargesPausedChanged, PlanCreated, PlanDeleted,
     PlanGracePeriodSet, PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPartialChargeSet,
     PlanPreChargeNoticeSet, PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTransferred,
-    PlansCreated, ProfileUpdated,
+    PlansCreated, ProfileUpdated, EVENT_SCHEMA_VERSION,
 };
 pub use interfaces::SubscriptionContractClient;
 pub use payflow_shared::ContractHealth;
@@ -155,10 +157,10 @@ mod contract {
         PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanParams, PlanPartialChargeSet,
         PlanPreChargeNoticeSet, PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTransferred,
         PlansCreated, Profile, ProfileUpdated, String, SubscriptionContractClient, Symbol,
-        UpgradeRecord, Vec, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_BATCH_PLANS, MAX_CATEGORIES,
-        MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE,
-        MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_URL_LEN,
-        MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
+        UpgradeRecord, Vec, EVENT_SCHEMA_VERSION, INSTANCE_BUMP, INSTANCE_THRESHOLD,
+        MAX_BATCH_PLANS, MAX_CATEGORIES, MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS,
+        MAX_NAME_LEN, MAX_PAGE, MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN,
+        MAX_URL_LEN, MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
     };
     use payflow_common::{load_instance_or_err, load_or_err};
 
@@ -398,6 +400,7 @@ mod contract {
             PlansCreated {
                 merchant,
                 plan_ids: plan_ids.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -449,6 +452,7 @@ mod contract {
                 merchant,
                 plan_id,
                 name,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -502,6 +506,7 @@ mod contract {
                 merchant,
                 plan_id,
                 categories,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -550,6 +555,7 @@ mod contract {
                 merchant,
                 plan_id,
                 allow_partial_charge,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -615,6 +621,7 @@ mod contract {
                 merchant,
                 plan_id,
                 remaining,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(remaining)
@@ -661,6 +668,7 @@ mod contract {
                 merchant,
                 plan_id,
                 active,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -714,6 +722,7 @@ mod contract {
                 merchant,
                 plan_id,
                 paused,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -778,6 +787,7 @@ mod contract {
                 merchant,
                 plan_id,
                 grace_period_secs,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -892,6 +902,7 @@ mod contract {
                 merchant,
                 plan_id,
                 pre_charge_notice_ledgers,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -954,6 +965,7 @@ mod contract {
                 merchant,
                 plan_id,
                 minimum_periods,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1038,6 +1050,7 @@ mod contract {
                 merchant,
                 plan_id,
                 successor_id,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1092,6 +1105,7 @@ mod contract {
                 merchant,
                 name,
                 url,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1156,6 +1170,7 @@ mod contract {
                     merchant: merchant.clone(),
                     plan_id,
                     active: false,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
 
@@ -1401,6 +1416,7 @@ mod contract {
             ContractUpgraded {
                 admin,
                 new_wasm_hash: new_wasm_hash.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1477,6 +1493,7 @@ mod contract {
                 merchant,
                 plan_id,
                 new_owner,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1519,6 +1536,7 @@ mod contract {
                 merchant: old_owner,
                 plan_id,
                 new_owner,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1761,6 +1779,7 @@ mod contract {
                 payout,
                 max_subscribers: params.max_subscribers,
                 retry_window_ledgers: params.retry_window_ledgers,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -1771,6 +1790,7 @@ mod contract {
                     merchant: merchant.clone(),
                     plan_id: id,
                     categories: params.categories.clone(),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }

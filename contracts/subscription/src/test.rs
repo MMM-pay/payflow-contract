@@ -5763,6 +5763,7 @@ fn charge_receipt_reports_split_and_remaining_vault_balance() {
         referral: 0,
         merchant_net,
         vault_balance_remaining: 100_000 - PRICE,
+        version: EVENT_SCHEMA_VERSION,
     }
     .to_xdr(&w.env, &w.sub_id);
     assert!(w.env.events().all().events().contains(&expected));
@@ -5805,6 +5806,7 @@ fn charge_receipt_accounts_for_referral_and_still_sums_to_gross() {
         referral,
         merchant_net,
         vault_balance_remaining: 100_000 - PRICE,
+        version: EVENT_SCHEMA_VERSION,
     }
     .to_xdr(&w.env, &w.sub_id);
     assert!(w.env.events().all().events().contains(&expected));
@@ -12513,6 +12515,7 @@ fn deleting_a_plan_cancels_its_open_mandates() {
             subscriber: subscriber.clone(),
             plan_id: plan,
             reason: Symbol::new(&w.env, "plan_deleted"),
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&w.env, &w.sub_id)
     };
@@ -12657,6 +12660,7 @@ fn partial_charge_bills_what_the_vault_holds_then_the_full_price() {
         token: w.token.clone(),
         amount_due: PRICE,
         amount_billed: 4_000,
+        version: EVENT_SCHEMA_VERSION,
     }
     .to_xdr(&w.env, &w.sub_id);
     assert!(w.env.events().all().events().contains(&event));
@@ -14145,4 +14149,240 @@ fn charge_fee_never_exceeds_gross_at_rounding_boundaries() {
             assert_eq!(w.vault.balance(&user, &w.token), 0);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// `ChargeSkipped` from `charge_batch` (#229).
+// ---------------------------------------------------------------------------
+
+/// Run `charge_batch` over `ids` and return the `charge_skipped` events it
+/// emitted, in order.
+fn batch_skips(w: &World, ids: &[u64]) -> std::vec::Vec<soroban_sdk::xdr::ContractEvent> {
+    let operator = w.appoint_operator();
+    let ids = soroban_sdk::Vec::from_slice(&w.env, ids);
+    w.sub.charge_batch(&operator, &ids);
+    w.env
+        .events()
+        .all()
+        .filter_by_contract(&w.sub_id)
+        .events()
+        .iter()
+        .filter(|event| {
+            let ContractEventBody::V0(body) = &event.body;
+            matches!(
+                body.topics.first(),
+                Some(ScVal::Symbol(ScSymbol(name))) if name.to_utf8_string_lossy() == "charge_skipped"
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+/// The event expected for mandate `id`, whose charge of `amount` was skipped.
+fn skipped(
+    w: &World,
+    id: u64,
+    amount: i128,
+    reason: SkipReason,
+    error: Error,
+) -> soroban_sdk::xdr::ContractEvent {
+    let mandate = w.sub.get_mandate(&id);
+    ChargeSkipped {
+        mandate_id: id,
+        merchant: mandate.merchant,
+        subscriber: mandate.subscriber,
+        plan_id: mandate.plan_id,
+        token: mandate.token,
+        amount,
+        due_at: mandate.next_charge,
+        reason,
+        error_code: error as u32,
+        version: EVENT_SCHEMA_VERSION,
+    }
+    .to_xdr(&w.env, &w.sub_id)
+}
+
+#[test]
+fn charge_batch_reports_a_due_mandate_the_vault_cannot_cover() {
+    let w = world();
+    let user = w.subscriber(PRICE);
+    let id = w.open(w.plan(), &user);
+    w.sub.attach_discount(&w.merchant, &id, &2_500, &1);
+    w.vault.withdraw(&user, &w.token, &PRICE);
+
+    // The amount is what the charge would have debited, discount applied.
+    assert_eq!(
+        batch_skips(&w, &[id]),
+        [skipped(
+            &w,
+            id,
+            7_500,
+            SkipReason::InsufficientFunds,
+            Error::VaultCallFailed
+        )]
+    );
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 0);
+}
+
+#[test]
+fn charge_batch_reports_funds_reserved_for_another_mandate_as_insufficient() {
+    let w = world();
+    let user = w.subscriber(PRICE);
+    let id = w.open(w.plan(), &user);
+    w.vault.set_reserve(&user, &w.token, &(id + 1), &PRICE);
+
+    assert_eq!(
+        batch_skips(&w, &[id]),
+        [skipped(
+            &w,
+            id,
+            PRICE,
+            SkipReason::InsufficientFunds,
+            Error::VaultCallFailed
+        )]
+    );
+}
+
+#[test]
+fn charge_batch_reports_an_empty_vault_on_a_partial_charge_plan() {
+    let w = world();
+    let user = w.subscriber(PRICE);
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_partial_charge(&w.merchant, &plan_id, &true);
+    let id = w.open(plan_id, &user);
+    w.vault.withdraw(&user, &w.token, &PRICE);
+
+    assert_eq!(
+        batch_skips(&w, &[id]),
+        [skipped(
+            &w,
+            id,
+            PRICE,
+            SkipReason::InsufficientFunds,
+            Error::VaultCallFailed
+        )]
+    );
+}
+
+#[test]
+fn charge_batch_reports_paused_mandates_and_paused_plans() {
+    let w = world();
+    let user = w.subscriber(100_000);
+    let paused = w.open(w.plan(), &user);
+    w.sub.set_paused(&user, &paused, &true);
+    let stopped_plan = w.plan();
+    let stopped = w.open(stopped_plan, &user);
+    w.registry
+        .set_plan_charges_paused(&w.merchant, &stopped_plan, &true);
+
+    assert_eq!(
+        batch_skips(&w, &[paused, stopped]),
+        [
+            skipped(
+                &w,
+                paused,
+                PRICE,
+                SkipReason::Paused,
+                Error::MandateNotActive
+            ),
+            skipped(
+                &w,
+                stopped,
+                PRICE,
+                SkipReason::Paused,
+                Error::PlanChargesPaused
+            ),
+        ]
+    );
+}
+
+#[test]
+fn charge_batch_reports_the_mandate_cap_and_the_vault_spend_limit_as_capped() {
+    let w = world();
+    let plan_id = w.plan();
+    // Room for one and a half charges.
+    let capped = w.sub.subscribe(
+        &w.subscriber(100_000),
+        &plan_id,
+        &w.token,
+        &0,
+        &(PRICE * 3 / 2),
+        &None::<Address>,
+    );
+    w.sub.charge(&w.keeper, &capped);
+    w.advance(MONTH);
+    let limited_user = w.subscriber(100_000);
+    let limited = w.open(plan_id, &limited_user);
+    w.vault
+        .set_spend_limit(&limited_user, &w.token, &(PRICE - 1), &MONTH);
+
+    assert_eq!(
+        batch_skips(&w, &[capped, limited]),
+        [
+            skipped(
+                &w,
+                capped,
+                PRICE,
+                SkipReason::Capped,
+                Error::MaxChargesReached
+            ),
+            skipped(
+                &w,
+                limited,
+                PRICE,
+                SkipReason::Capped,
+                Error::VaultCallFailed
+            ),
+        ]
+    );
+}
+
+#[test]
+fn charge_batch_reports_any_other_failure_as_other() {
+    let w = world();
+    // The vault refuses to pay itself, which is none of the named reasons.
+    let plan_id = w.plan_full(0, 0, Some(w.vault.address.clone()));
+    let id = w.open(plan_id, &w.subscriber(100_000));
+
+    assert_eq!(
+        batch_skips(&w, &[id]),
+        [skipped(
+            &w,
+            id,
+            PRICE,
+            SkipReason::Other,
+            Error::VaultCallFailed
+        )]
+    );
+}
+
+#[test]
+fn charge_batch_does_not_report_mandates_that_owe_nothing() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let settled = w.open(plan_id, &user);
+    w.sub.charge(&w.keeper, &settled);
+    let cancelled = w.open(plan_id, &user);
+    w.sub.cancel(&user, &cancelled);
+    // Paused, and not due either: `pause_until` moves the due date.
+    let scheduled = w.open(plan_id, &user);
+    w.sub
+        .pause_until(&user, &scheduled, &(w.env.ledger().timestamp() + WEEK));
+
+    assert!(batch_skips(&w, &[settled, cancelled, scheduled]).is_empty());
+    assert!(batch_skips(&w, &[999]).is_empty());
+}
+
+#[test]
+fn skip_reason_codes_are_stable() {
+    let codes = [
+        SkipReason::InsufficientFunds,
+        SkipReason::Paused,
+        SkipReason::Capped,
+        SkipReason::Other,
+    ]
+    .map(|reason| reason as u32);
+    assert_eq!(codes, [1, 2, 3, 4]);
 }

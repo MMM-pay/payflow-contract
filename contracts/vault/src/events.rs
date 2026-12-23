@@ -2,6 +2,14 @@
 
 use soroban_sdk::{contractevent, Address, BytesN};
 
+/// Layout version carried by every event in its `version` data field
+/// (#227), so an indexer can pick a decoder without guessing.
+///
+/// The version belongs to the event, not to the contract. When one event's
+/// topics or data change, give that event its own constant with the next
+/// number and leave the others alone. See `docs/adding-events.md`.
+pub const EVENT_SCHEMA_VERSION: u32 = 1;
+
 /// Emitted when a subscriber funds their vault balance.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -16,6 +24,8 @@ pub struct Deposit {
     pub amount: i128,
     /// Updated spendable balance of the subscriber for this token.
     pub balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber's designated operator (for example a custody
@@ -38,6 +48,8 @@ pub struct DelegatedDeposit {
     pub amount: i128,
     /// Updated balance of the subscriber for this token.
     pub balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber designates, replaces or removes the operator
@@ -50,6 +62,8 @@ pub struct OperatorSet {
     pub subscriber: Address,
     /// New operator, or `None` when the subscriber removed it.
     pub operator: Option<Address>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin changes the minimum balance a `withdraw` or
@@ -62,6 +76,8 @@ pub struct MinBalanceSet {
     pub admin: Address,
     /// New minimum, in the token's smallest unit. 0 disables it.
     pub min: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber pulls funds back out.
@@ -78,6 +94,8 @@ pub struct Withdraw {
     pub amount: i128,
     /// Remaining spendable balance of the subscriber for this token.
     pub balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber pulls funds out to a destination other than
@@ -99,6 +117,8 @@ pub struct WithdrawTo {
     pub amount: i128,
     /// Remaining spendable balance of the subscriber for this token.
     pub balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin sets the per-token deposit cap of a subscriber.
@@ -113,6 +133,8 @@ pub struct DepositCapSet {
     pub token: Address,
     /// The new cap. Zero means unlimited.
     pub cap: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the subscription contract debits a subscriber to pay a merchant.
@@ -132,6 +154,8 @@ pub struct Debit {
     pub amount: i128,
     /// Remaining spendable balance of the subscriber for this token.
     pub balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber sets, changes or releases the reserve earmarked
@@ -157,6 +181,8 @@ pub struct ReserveSet {
     pub amount: i128,
     /// Total reserved by `user` in `token` across all mandates afterwards.
     pub reserved_total: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin replaces this contract's wasm. Persistent state is
@@ -167,6 +193,8 @@ pub struct ContractUpgraded {
     #[topic]
     pub admin: Address,
     pub new_wasm_hash: BytesN<32>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the vault admin releases all per-mandate reserves for a
@@ -179,6 +207,8 @@ pub struct EmergencyWithdraw {
     pub subscriber: Address,
     /// Sum of released reserves across all mandates for the token.
     pub amount: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber designates, replaces or removes the co-signer
@@ -191,6 +221,8 @@ pub struct WithdrawalCosignerSet {
     pub subscriber: Address,
     /// The new co-signer; `None` means the co-signer was removed.
     pub cosigner: Option<Address>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin changes the amount above which a withdrawal needs
@@ -203,6 +235,8 @@ pub struct LargeWithdrawalThresholdSet {
     pub admin: Address,
     /// The new threshold in each token's smallest unit; 0 disables it.
     pub threshold: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted alongside `Withdraw` when a subscriber takes their full balance
@@ -222,4 +256,6 @@ pub struct CooldownWithdrawal {
     pub released_reserves: i128,
     /// Ledger sequence at which the cooldown would have ended.
     pub cooldown_ends_at: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
