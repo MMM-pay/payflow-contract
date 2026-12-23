@@ -248,3 +248,25 @@ pub struct PlanDeleted {
     /// mandate on the plan is cancelled.
     pub remaining: u32,
 }
+
+/// Emitted when a plan template is created (#470), including the monthly,
+/// quarterly and annual templates every new deployment starts with. Templates
+/// are immutable, so this is the only event a template ever has.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTemplateCreated {
+    /// Admin that created the template.
+    #[topic]
+    pub admin: Address,
+    /// ID assigned to the template.
+    #[topic]
+    pub template_id: u64,
+    /// Display name given to plans created from the template.
+    pub name: String,
+    /// Short summary given to plans created from the template.
+    pub description: String,
+    /// Billing period in seconds.
+    pub period: u64,
+    /// Keeper tip in basis points of the merchant share.
+    pub keeper_bps: u32,
+}

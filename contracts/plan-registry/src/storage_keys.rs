@@ -52,4 +52,10 @@ pub enum DataKey {
     /// may be emitted for mandates on the plan (#437). Missing means zero:
     /// notices are off.
     PlanPreChargeNotice(u64),
+    /// Counter storing the next plan template ID to be allocated (#470).
+    /// Missing means 1: a registry upgraded in place has no templates yet.
+    NextPlanTemplateId,
+    /// A plan template stored by its unique ID (#470). Written once, never
+    /// updated or removed.
+    PlanTemplate(u64),
 }

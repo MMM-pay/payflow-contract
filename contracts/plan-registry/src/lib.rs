@@ -12,10 +12,14 @@
 //!
 //! | Entry point | Instance reads | Instance writes | Persistent reads | Persistent writes | Notes |
 //! |---|---|---|---|---|---|
-//! | `__constructor` | 0 | 2 (Admin, NextPlanId) | 0 | 0 | Extends instance TTL |
+//! | `__constructor` | 0 | 3 (Admin, NextPlanId, NextPlanTemplateId) | 0 | 3 (PlanTemplate) | Creates the built-in templates (#470); extends instance + persistent TTLs |
 //! | `set_subscription_contract` | 1 (Admin) | 1 (SubscriptionContract) | 0 | 0 | Extends instance TTL |
 //! | `create_plan` | 2 (NextPlanId, SubscriptionContract) | 1 (NextPlanId) | 0 | 4–6 (Plan, 2 index slots, 2 counts) | Extends instance + persistent TTLs |
 //! | `create_plans` | 2 (NextPlanId, SubscriptionContract) | 1 (NextPlanId) | 0 | 4–6 per plan | Batch ≤10; extends instance + persistent TTLs |
+//! | `create_plan_template` | 2 (Admin, NextPlanTemplateId) | 1 (NextPlanTemplateId) | 0 | 1 (PlanTemplate) | Admin only (#470); extends instance + persistent TTLs |
+//! | `create_plan_from_template` | 2 (NextPlanId, SubscriptionContract) | 1 (NextPlanId) | 1 (PlanTemplate) | 6 (Plan, 2 index slots, 2 counts, PlanIndex) | Merchant auth (#470); extends instance + persistent TTLs |
+//! | `get_plan_template` | 0 | 0 | 1 (PlanTemplate) | 0 | Refreshes TTL on access |
+//! | `next_plan_template_id` | 1 (NextPlanTemplateId) | 0 | 0 | 0 | |
 //! | `set_plan_categories` | 0 | 0 | 1 (Plan) | 1 (Plan) | Merchant auth (#434); extends persistent TTL |
 //! | `list_plans` | 1 (NextPlanId) | 0 | ≤50 (Plan) | 0 | Scans at most `MAX_PAGE` plan IDs (#434) |
 //! | `set_plan_pre_charge_notice` | 0 | 0 | 1 (Plan) | 1 (PlanPreChargeNotice) | Merchant auth (#437) |
@@ -82,12 +86,14 @@ pub use error::Error;
 pub use events::{
     ContractUpgraded, PlanCategoriesSet, PlanChargesPausedChanged, PlanCreated, PlanDeleted,
     PlanGracePeriodSet, PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPartialChargeSet,
-    PlanPreChargeNoticeSet, PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTransferred,
-    PlansCreated, ProfileUpdated,
+    PlanPreChargeNoticeSet, PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTemplateCreated,
+    PlanTransferred, PlansCreated, ProfileUpdated,
 };
 pub use interfaces::SubscriptionContractClient;
 pub use payflow_shared::ContractHealth;
-pub use types::{DataKey, Plan, PlanChargeTerms, PlanListing, PlanParams, Profile, UpgradeRecord};
+pub use types::{
+    DataKey, Plan, PlanChargeTerms, PlanListing, PlanParams, PlanTemplate, Profile, UpgradeRecord,
+};
 
 use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
 use soroban_sdk::{
@@ -146,6 +152,13 @@ pub const MAX_CATEGORIES: u32 = 5;
 /// Longest category tag in bytes (#434).
 pub const MAX_CATEGORY_LEN: u32 = 32;
 
+/// ID of the built-in 30-day plan template (#470).
+pub const TEMPLATE_MONTHLY: u64 = 1;
+/// ID of the built-in 90-day plan template (#470).
+pub const TEMPLATE_QUARTERLY: u64 = 2;
+/// ID of the built-in 365-day plan template (#470).
+pub const TEMPLATE_ANNUAL: u64 = 3;
+
 #[allow(missing_docs)]
 mod contract {
     use super::{
@@ -153,14 +166,17 @@ mod contract {
         ContractUpgraded, DataKey, Env, Error, Plan, PlanCategoriesSet, PlanChargeTerms,
         PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanGracePeriodSet, PlanListing,
         PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanParams, PlanPartialChargeSet,
-        PlanPreChargeNoticeSet, PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTransferred,
-        PlansCreated, Profile, ProfileUpdated, String, SubscriptionContractClient, Symbol,
-        UpgradeRecord, Vec, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_BATCH_PLANS, MAX_CATEGORIES,
-        MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE,
-        MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_URL_LEN,
-        MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
+        PlanPreChargeNoticeSet, PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTemplate,
+        PlanTemplateCreated, PlanTransferred, PlansCreated, Profile, ProfileUpdated, String,
+        SubscriptionContractClient, Symbol, UpgradeRecord, Vec, INSTANCE_BUMP, INSTANCE_THRESHOLD,
+        MAX_BATCH_PLANS, MAX_CATEGORIES, MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS,
+        MAX_NAME_LEN, MAX_PAGE, MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN,
+        MAX_URL_LEN, MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
+        TEMPLATE_ANNUAL, TEMPLATE_MONTHLY, TEMPLATE_QUARTERLY,
     };
     use payflow_common::{load_instance_or_err, load_or_err};
+
+    const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
     /// Contract implementation for publishing and managing subscription plans.
     #[contract]
@@ -193,13 +209,37 @@ mod contract {
         /// Runs once, in the same transaction that deploys the contract. With a
         /// separate `initialize` call, anyone watching the ledger could call it
         /// between the deploy and the owner's own call and make themselves admin.
+        ///
+        /// Also creates the built-in plan templates (#470):
+        /// [`TEMPLATE_MONTHLY`], [`TEMPLATE_QUARTERLY`] and
+        /// [`TEMPLATE_ANNUAL`]. A registry upgraded in place never runs this
+        /// again; its admin creates them with `create_plan_template`, in that
+        /// order, to get the same IDs.
+        ///
+        /// # Events
+        /// Emits one [`PlanTemplateCreated`] per built-in template.
         pub fn __constructor(env: Env, admin: Address) -> Result<(), Error> {
             payflow_common::validate_address(&env, &admin, Error::InvalidAddress)?;
             env.storage().instance().set(&DataKey::Admin, &admin);
             env.storage().instance().set(&DataKey::NextPlanId, &1u64);
-            env.storage()
-                .instance()
-                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            for (id, name, description, days) in [
+                (TEMPLATE_MONTHLY, "Monthly", "Billed every 30 days", 30),
+                (TEMPLATE_QUARTERLY, "Quarterly", "Billed every 90 days", 90),
+                (TEMPLATE_ANNUAL, "Annual", "Billed every 365 days", 365),
+            ] {
+                Self::store_template(
+                    &env,
+                    &admin,
+                    &PlanTemplate {
+                        id,
+                        name: String::from_str(&env, name),
+                        description: String::from_str(&env, description),
+                        period: days * SECONDS_PER_DAY,
+                        keeper_bps: 0,
+                    },
+                    id + 1,
+                );
+            }
             Ok(())
         }
 
@@ -402,6 +442,134 @@ mod contract {
             .publish(&env);
 
             Ok(plan_ids)
+        }
+
+        /// Create a plan template that any merchant can publish plans from
+        /// (#470).
+        ///
+        /// Templates are immutable: there is no entry point to edit or remove
+        /// one, so a mistake is corrected by creating another template.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits [`PlanTemplateCreated`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if the registry has no admin,
+        /// [`Error::NameTooLong`] if `name` exceeds [`MAX_NAME_LEN`],
+        /// [`Error::DescriptionTooLong`] if `description` exceeds
+        /// [`MAX_DESCRIPTION_LEN`], [`Error::InvalidPeriod`] if
+        /// `period < MIN_PERIOD`, [`Error::KeeperBpsTooHigh`] if
+        /// `keeper_bps > MAX_KEEPER_BPS`, or [`Error::TemplateIdOverflow`] if
+        /// the next template ID would exceed `u64`.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        pub fn create_plan_template(
+            env: Env,
+            name: String,
+            description: String,
+            period: u64,
+            keeper_bps: u32,
+        ) -> Result<u64, Error> {
+            let admin: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            admin.require_auth();
+
+            if name.len() > MAX_NAME_LEN {
+                return Err(Error::NameTooLong);
+            }
+            if description.len() > MAX_DESCRIPTION_LEN {
+                return Err(Error::DescriptionTooLong);
+            }
+            if period < MIN_PERIOD {
+                return Err(Error::InvalidPeriod);
+            }
+            if keeper_bps > MAX_KEEPER_BPS {
+                return Err(Error::KeeperBpsTooHigh);
+            }
+
+            let id = Self::next_plan_template_id(env.clone());
+            let next_id = id.checked_add(1).ok_or(Error::TemplateIdOverflow)?;
+            let template = PlanTemplate {
+                id,
+                name,
+                description,
+                period,
+                keeper_bps,
+            };
+            Self::store_template(&env, &admin, &template, next_id);
+            Ok(id)
+        }
+
+        /// Publish a plan from a template, supplying only the token it is
+        /// priced in and the price (#470).
+        ///
+        /// The plan's name, description, period and keeper tip are copied from
+        /// the template. Everything else takes `create_plan`'s neutral value:
+        /// no terms link, category, availability cutoff, referral share,
+        /// subscriber cap or retry window, and the merchant is the payout. The
+        /// result is an ordinary plan, so the per-plan setters apply to it.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanCreated`].
+        ///
+        /// # Errors
+        /// Returns [`Error::TemplateNotFound`] if no such template exists, and
+        /// otherwise the same errors as `create_plan` for `token` and `amount`.
+        pub fn create_plan_from_template(
+            env: Env,
+            merchant: Address,
+            template_id: u64,
+            token: Address,
+            amount: i128,
+        ) -> Result<u64, Error> {
+            payflow_common::validate_addresses(&env, &[&merchant, &token], Error::InvalidAddress)?;
+            let template = Self::get_plan_template(env.clone(), template_id)?;
+            Self::create_plan(
+                env.clone(),
+                merchant,
+                Vec::from_array(&env, [token]),
+                amount,
+                template.period,
+                template.name,
+                template.description,
+                template.keeper_bps,
+                Symbol::new(&env, ""),
+                String::from_str(&env, ""),
+                0,
+                0,
+                None,
+                0,
+                None,
+            )
+        }
+
+        /// A plan template by ID (#470).
+        ///
+        /// # Errors
+        /// Returns [`Error::TemplateNotFound`] if no such template exists.
+        pub fn get_plan_template(env: Env, template_id: u64) -> Result<PlanTemplate, Error> {
+            let key = DataKey::PlanTemplate(template_id);
+            let p = env.storage().persistent();
+            let template = p.get(&key).ok_or(Error::TemplateNotFound)?;
+            p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Ok(template)
+        }
+
+        /// The ID the next plan template will get (#470). Templates are
+        /// numbered from 1, so every ID below this one can be read with
+        /// `get_plan_template`.
+        pub fn next_plan_template_id(env: Env) -> u64 {
+            env.storage()
+                .instance()
+                .get(&DataKey::NextPlanTemplateId)
+                .unwrap_or(1)
         }
 
         /// Rename a plan. Only the plan's own merchant may do this, and only
@@ -1690,6 +1858,29 @@ mod contract {
                 }
             }
             false
+        }
+
+        /// Persist one validated template, advance the template counter and
+        /// emit `PlanTemplateCreated` (#470). The only writer of a template
+        /// entry, always under a fresh ID, which is what makes them immutable.
+        fn store_template(env: &Env, admin: &Address, template: &PlanTemplate, next_id: u64) {
+            let key = DataKey::PlanTemplate(template.id);
+            let p = env.storage().persistent();
+            p.set(&key, template);
+            p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            let i = env.storage().instance();
+            i.set(&DataKey::NextPlanTemplateId, &next_id);
+            i.extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+
+            PlanTemplateCreated {
+                admin: admin.clone(),
+                template_id: template.id,
+                name: template.name.clone(),
+                description: template.description.clone(),
+                period: template.period,
+                keeper_bps: template.keeper_bps,
+            }
+            .publish(env);
         }
 
         /// Persist one validated plan and emit its `PlanCreated` event.

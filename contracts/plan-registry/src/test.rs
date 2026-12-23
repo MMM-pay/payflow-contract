@@ -7237,3 +7237,255 @@ fn stress_many_plans_from_one_merchant_stay_bounded_and_retrievable() {
     }
     assert_eq!(lookup_ids, expected_ids);
 }
+
+// ---------------------------------------------------------------- #470
+// Plan templates: a merchant supplies only a token and a price.
+
+const DAY: u64 = 86_400;
+
+#[test]
+fn a_new_registry_has_monthly_quarterly_and_annual_templates() {
+    let (env, client, _admin) = setup();
+    for (id, name, days) in [
+        (TEMPLATE_MONTHLY, "Monthly", 30),
+        (TEMPLATE_QUARTERLY, "Quarterly", 90),
+        (TEMPLATE_ANNUAL, "Annual", 365),
+    ] {
+        let template = client.get_plan_template(&id);
+        assert_eq!(template.id, id);
+        assert_eq!(template.name, String::from_str(&env, name));
+        assert_eq!(template.period, days * DAY);
+        assert_eq!(template.keeper_bps, 0);
+    }
+    assert_eq!(client.next_plan_template_id(), 4);
+}
+
+#[test]
+fn a_plan_from_a_template_equals_the_same_plan_published_by_hand() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let template = client.get_plan_template(&TEMPLATE_QUARTERLY);
+
+    let from_template =
+        client.create_plan_from_template(&merchant, &TEMPLATE_QUARTERLY, &token, &5_000);
+    let by_hand = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &5_000,
+        &template.period,
+        &template.name,
+        &template.description,
+        &template.keeper_bps,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+
+    let plan = client.get_plan(&from_template);
+    assert_eq!(plan.period, 90 * DAY);
+    assert_eq!(plan.amount, 5_000);
+    assert_eq!(plan.payout, merchant);
+    let mut expected = client.get_plan(&by_hand);
+    expected.id = from_template;
+    assert_eq!(plan, expected);
+    assert_eq!(
+        client.merchant_plans(&merchant, &0, &10),
+        soroban_sdk::vec![&env, from_template, by_hand]
+    );
+    assert_eq!(
+        client.token_plans(&token, &0, &10),
+        soroban_sdk::vec![&env, from_template, by_hand]
+    );
+}
+
+#[test]
+fn an_admin_template_carries_its_terms_into_the_plan() {
+    let (env, client, admin) = setup();
+    let name = String::from_str(&env, "Weekly");
+    let description = String::from_str(&env, "Billed every 7 days");
+
+    let id = client.create_plan_template(&name, &description, &(7 * DAY), &50);
+    let event = PlanTemplateCreated {
+        admin,
+        template_id: id,
+        name: name.clone(),
+        description: description.clone(),
+        period: 7 * DAY,
+        keeper_bps: 50,
+    };
+    assert_eq!(
+        env.events().all().events().last().unwrap(),
+        &event.to_xdr(&env, &client.address)
+    );
+    assert_eq!(id, 4);
+    assert_eq!(client.next_plan_template_id(), 5);
+
+    let merchant = Address::generate(&env);
+    let plan_id =
+        client.create_plan_from_template(&merchant, &id, &Address::generate(&env), &1_000);
+    let plan = client.get_plan(&plan_id);
+    assert_eq!(plan.name, name);
+    assert_eq!(plan.description, description);
+    assert_eq!(plan.period, 7 * DAY);
+    assert_eq!(plan.keeper_bps, 50);
+}
+
+#[test]
+fn templates_are_unchanged_by_later_templates_and_plan_edits() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let before = client.get_plan_template(&TEMPLATE_MONTHLY);
+
+    let plan_id = client.create_plan_from_template(
+        &merchant,
+        &TEMPLATE_MONTHLY,
+        &Address::generate(&env),
+        &1_000,
+    );
+    client.set_plan_name(&merchant, &plan_id, &String::from_str(&env, "Pro"));
+    // The same name again gets a new ID instead of replacing the original.
+    let second = client.create_plan_template(&before.name, &before.description, &DAY, &0);
+
+    assert_ne!(second, TEMPLATE_MONTHLY);
+    assert_eq!(client.get_plan_template(&TEMPLATE_MONTHLY), before);
+}
+
+#[test]
+fn create_plan_from_template_rejects_an_unknown_template_and_bad_terms() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    for id in [0, 4] {
+        assert_eq!(
+            client.try_create_plan_from_template(&merchant, &id, &token, &1_000),
+            Err(Ok(Error::TemplateNotFound))
+        );
+        assert_eq!(
+            client.try_get_plan_template(&id),
+            Err(Ok(Error::TemplateNotFound))
+        );
+    }
+    assert_eq!(
+        client.try_create_plan_from_template(&merchant, &TEMPLATE_MONTHLY, &token, &0),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert_eq!(
+        client.try_create_plan_from_template(
+            &merchant,
+            &TEMPLATE_MONTHLY,
+            &token,
+            &(MIN_CHARGE_AMOUNT - 1)
+        ),
+        Err(Ok(Error::AmountTooLow))
+    );
+    assert_eq!(
+        client.try_create_plan_from_template(&merchant, &TEMPLATE_MONTHLY, &client.address, &1_000),
+        Err(Ok(Error::InvalidToken))
+    );
+    assert_eq!(client.next_plan_id(), 1);
+}
+
+#[test]
+fn create_plan_template_rejects_invalid_terms_without_using_an_id() {
+    let (env, client, _admin) = setup();
+    let ok = String::from_str(&env, "ok");
+    let long = |len: u32| String::from_str(&env, &"x".repeat(len as usize));
+
+    assert_eq!(
+        client.try_create_plan_template(&long(MAX_NAME_LEN + 1), &ok, &DAY, &0),
+        Err(Ok(Error::NameTooLong))
+    );
+    assert_eq!(
+        client.try_create_plan_template(&ok, &long(MAX_DESCRIPTION_LEN + 1), &DAY, &0),
+        Err(Ok(Error::DescriptionTooLong))
+    );
+    assert_eq!(
+        client.try_create_plan_template(&ok, &ok, &(MIN_PERIOD - 1), &0),
+        Err(Ok(Error::InvalidPeriod))
+    );
+    assert_eq!(
+        client.try_create_plan_template(&ok, &ok, &DAY, &(MAX_KEEPER_BPS + 1)),
+        Err(Ok(Error::KeeperBpsTooHigh))
+    );
+    env.as_contract(&client.address, || {
+        env.storage()
+            .instance()
+            .set(&DataKey::NextPlanTemplateId, &u64::MAX);
+    });
+    assert_eq!(
+        client.try_create_plan_template(&ok, &ok, &DAY, &0),
+        Err(Ok(Error::TemplateIdOverflow))
+    );
+    assert_eq!(client.next_plan_template_id(), u64::MAX);
+}
+
+#[test]
+fn a_registry_upgraded_without_templates_numbers_them_from_one() {
+    let (env, client, _admin) = setup();
+    // What a registry deployed before #470 has in storage: no template keys.
+    env.as_contract(&client.address, || {
+        env.storage()
+            .instance()
+            .remove(&DataKey::NextPlanTemplateId);
+        for id in [TEMPLATE_MONTHLY, TEMPLATE_QUARTERLY, TEMPLATE_ANNUAL] {
+            env.storage()
+                .persistent()
+                .remove(&DataKey::PlanTemplate(id));
+        }
+    });
+    assert_eq!(client.next_plan_template_id(), 1);
+    let text = String::from_str(&env, "Monthly");
+    assert_eq!(
+        client.create_plan_template(&text, &text, &(30 * DAY), &0),
+        TEMPLATE_MONTHLY
+    );
+}
+
+#[test]
+fn create_plan_template_requires_admin_auth() {
+    let (env, client, _admin) = setup();
+    let text = String::from_str(&env, "Weekly");
+    let intruder = Address::generate(&env);
+    env.mock_auths(&[MockAuth {
+        address: &intruder,
+        invoke: &MockAuthInvoke {
+            contract: &client.address,
+            fn_name: "create_plan_template",
+            args: (&text, &text, 7 * DAY, 0u32).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(client
+        .try_create_plan_template(&text, &text, &(7 * DAY), &0)
+        .is_err());
+    assert_eq!(client.next_plan_template_id(), 4);
+}
+
+#[test]
+fn create_plan_from_template_requires_merchant_auth() {
+    let (env, client, admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    // Not even the admin that owns the templates can publish for a merchant.
+    let authorize = |signer: &Address| {
+        env.mock_auths(&[MockAuth {
+            address: signer,
+            invoke: &MockAuthInvoke {
+                contract: &client.address,
+                fn_name: "create_plan_from_template",
+                args: (&merchant, TEMPLATE_MONTHLY, &token, 1_000i128).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        client.try_create_plan_from_template(&merchant, &TEMPLATE_MONTHLY, &token, &1_000)
+    };
+    assert!(authorize(&admin).is_err());
+    assert_eq!(client.merchant_plan_count(&merchant), 0);
+    assert_eq!(authorize(&merchant), Ok(Ok(1)));
+}

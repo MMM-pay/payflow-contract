@@ -1,6 +1,6 @@
 call,cpu_instructions,memory_bytes,write_entries,write_bytes
-create_plan,370829,146245,8,1832
-create_plans_batch_10,4567872,1273841,44,12376
-get_plan,108499,60973,0,0
-merchant_plans_page_10,338128,136210,0,0
-set_plan_active,224623,89844,2,844
+create_plan,414001,154905,8,1884
+create_plans_batch_10,4678423,1307185,44,12428
+get_plan,117347,63849,0,0
+merchant_plans_page_10,346059,139086,0,0
+set_plan_active,229590,93332,2,844

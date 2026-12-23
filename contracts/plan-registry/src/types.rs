@@ -62,6 +62,27 @@ pub struct PlanParams {
     pub allow_partial_charge: bool,
 }
 
+/// Billing pattern a merchant can publish a plan from by supplying only a
+/// token and a price (#470).
+///
+/// Immutable: no entry point changes or removes a stored template, so an ID a
+/// client has reviewed always means the same terms.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTemplate {
+    /// Template id. Templates are numbered from 1.
+    pub id: u64,
+    /// Display name given to plans created from this template.
+    pub name: String,
+    /// Short summary given to plans created from this template.
+    pub description: String,
+    /// Billing period in seconds. At least `MIN_PERIOD`.
+    pub period: u64,
+    /// Keeper tip in basis points of the merchant share. At most
+    /// `MAX_KEEPER_BPS`.
+    pub keeper_bps: u32,
+}
+
 /// A merchant's self-declared profile, shown to subscribers alongside the
 /// merchant's plans so they can tell who they are paying. The profile is
 /// self-declared: the contract does not verify the name or the URL.

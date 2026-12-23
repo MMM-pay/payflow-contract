@@ -90,6 +90,11 @@ pub enum Error {
     /// `delete_plan` could not cancel the plan's mandates because the call to
     /// the configured subscription contract failed (#428). Nothing is deleted.
     SubscriptionCallFailed = 133,
+    /// The requested plan template does not exist (#470).
+    TemplateNotFound = 134,
+    /// The next template ID cannot be represented: the counter is at
+    /// `u64::MAX` (#470). No template is written.
+    TemplateIdOverflow = 135,
 }
 
 impl From<Error> for ErrorCode {
