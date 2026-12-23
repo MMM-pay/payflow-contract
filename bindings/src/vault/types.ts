@@ -290,6 +290,36 @@ export interface WithdrawEvent {
 }
 
 /**
+ * Emitted after a charge that leaves a subscriber's balance below the
+ * threshold they set (#472), so a keeper or frontend can prompt a deposit.
+ *
+ * Emitted once per charge, after its `Debit` events, and again on every later
+ * charge that still leaves the balance below the threshold. Withdrawals never
+ * emit it.
+ *
+ * Carries only the deficit, to leave room for a full `charge_batch` under the
+ * network's per-transaction event limit. The balance is in the `Debit` just
+ * before it, and the threshold is that balance plus `deficit`.
+ */
+export interface LowBalanceEvent {
+  name: "LowBalance";
+  data: {
+    /**
+     * Subscriber whose balance is low.
+     */
+    user: string;
+    /**
+     * Token the balance is held in.
+     */
+    token: string;
+    /**
+     * Deposit needed to reach the threshold again: `threshold - balance`.
+     */
+    deficit?: bigint;
+  };
+}
+
+/**
  * Emitted when a subscriber sets, changes or releases the reserve earmarked
  * for one mandate (#295). `amount` is the mandate's new reserve (0 means
  * released) and `reserved_total` the subscriber's total reserve for the
@@ -523,6 +553,28 @@ export interface WithdrawalCosignerSetEvent {
 }
 
 /**
+ * Emitted when a subscriber sets, changes or removes the balance below which
+ * their charges raise a [`LowBalance`] alert (#472).
+ */
+export interface LowBalanceThresholdSetEvent {
+  name: "LowBalanceThresholdSet";
+  data: {
+    /**
+     * Subscriber whose threshold changed.
+     */
+    user: string;
+    /**
+     * Token the threshold applies to.
+     */
+    token: string;
+    /**
+     * New threshold, in the token's smallest unit. 0 disables the alert.
+     */
+    threshold?: bigint;
+  };
+}
+
+/**
  * Emitted when the admin changes the amount above which a withdrawal needs
  * the subscriber's co-signer (#433).
  */
@@ -565,5 +617,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | DepositCapSetEvent | MinBalanceSetEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | CooldownWithdrawalEvent | WithdrawalCosignerSetEvent | LargeWithdrawalThresholdSetEvent;
+    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | LowBalanceEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | DepositCapSetEvent | MinBalanceSetEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | CooldownWithdrawalEvent | WithdrawalCosignerSetEvent | LowBalanceThresholdSetEvent | LargeWithdrawalThresholdSetEvent;
     

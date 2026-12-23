@@ -8,7 +8,7 @@ This page is the integration reference for the errors returned by the contracts 
 
 The Rust enums remain the source of truth: [plan-registry errors](../contracts/plan-registry/src/error.rs), [subscription errors](../contracts/subscription/src/error.rs), and [vault errors](../contracts/vault/src/error.rs). Error variants are append-only so existing client mappings remain stable.
 
-## Plan registry (101–133)
+## Plan registry (101–135)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -42,8 +42,10 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 128 | `InvalidToken` | The token address is the plan-registry or configured subscription contract itself. |
 | 129 | `InvalidAcceptedTokens` | A plan has no accepted tokens or lists the same token more than once. |
 | 133 | `SubscriptionCallFailed` | `delete_plan` could not cancel the plan's mandates through the subscription contract; nothing is deleted. |
+| 134 | `TemplateNotFound` | The requested plan template does not exist (#470). |
+| 135 | `TemplateIdOverflow` | The template ID counter is exhausted; no template is created (#470). |
 
-## Subscription (301–372)
+## Subscription (301–373)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -115,6 +117,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 370 | `NoPendingFee` | `activate_fee` was called with no fee change pending. |
 | 371 | `FeeNotEffective` | The pending fee change has not reached its `effective_at` ledger. |
 | 372 | `NotYetActive` | `charge`, `charge_extra`, `flag_failed_charge` or `mark_past_due` ran before the mandate's `start_ledger` (#508). |
+| 373 | `DuplicateSubscriber` | `subscribe_batch` was given the same subscriber more than once (#473). |
 
 ## Vault (201–231)
 

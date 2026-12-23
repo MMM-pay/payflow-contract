@@ -78,6 +78,38 @@ change the contract interface.
 
 ### Added
 
+- **#470: plan templates.** `plan-registry:create_plan_from_template(merchant,
+  template_id, token, amount)` publishes a plan with the name, description,
+  period and keeper tip of a stored template. New deployments start with
+  `TEMPLATE_MONTHLY` (1, 30 days), `TEMPLATE_QUARTERLY` (2, 90 days) and
+  `TEMPLATE_ANNUAL` (3, 365 days); the admin adds more with
+  `create_plan_template`, which emits `PlanTemplateCreated`. Templates cannot be
+  edited or removed. Views: `get_plan_template`, `next_plan_template_id`. New
+  errors `TemplateNotFound` (134) and `TemplateIdOverflow` (135). **A registry
+  upgraded in place has no templates**: its admin creates monthly, quarterly and
+  annual, in that order, to get the same IDs.
+- **#471: `subscription:transfer_mandate(subscriber, new_subscriber,
+  mandate_id, subscriber_position)`** moves a mandate in one call that both
+  parties sign; `propose_mandate_owner` / `accept_mandate_owner` remain for
+  parties that cannot sign together. The mandate keeps its ID, charge history,
+  schedule and terms. **Changed for both paths:** a transfer now also emits
+  `MandateUpdated` before `MandateTransferred`, and revokes an unused one-off
+  charge authorization (`set_extra_charge_cap`), which the new subscriber never
+  gave.
+- **#472: low-balance alerts.** `vault:set_low_balance_threshold(user, token,
+  threshold)` stores a per-subscriber, per-token threshold (0 disables it) and
+  emits `LowBalanceThresholdSet`; `low_balance_threshold` reads it. A charge that
+  leaves the balance below it emits `LowBalance` with the `deficit` to deposit,
+  after the charge's `Debit` events. Each alert adds 200 bytes of events, so a
+  `charge_batch` of 4 in which every charge alerts can exceed the
+  per-transaction event limit; the default batch of 3 still fits.
+- **#473: `subscription:subscribe_batch(subscribers, plan_id, token,
+  max_charges, max_total, referrer)`** opens up to `MAX_SUBSCRIBE_BATCH` (7)
+  mandates on one plan in one transaction, all or none. Every subscriber
+  authorizes the call. Emits `MandateUpdated` and `Subscribed` per mandate. New
+  error `DuplicateSubscriber` (373); `EmptyBatch` and `BatchTooLarge` are reused.
+- Interface follow-up for #470–#473: regenerate bindings; `payflow-backend`,
+  `payflow-frontend` and `payflow-docs` need the new entry points and events.
 - **#508: scheduled mandate activation (future start ledger).**
   `subscription:subscribe_at` takes a new `start_ledger: Option<u32>` argument
   after `start`. `None` keeps the old behaviour (active from creation);

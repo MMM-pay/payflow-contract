@@ -151,7 +151,16 @@ export const Error = {
    * `delete_plan` could not cancel the plan's mandates because the call to
    * the configured subscription contract failed (#428). Nothing is deleted.
    */
-  133 : { message: "SubscriptionCallFailed" }
+  133 : { message: "SubscriptionCallFailed" },
+  /**
+   * The requested plan template does not exist (#470).
+   */
+  134 : { message: "TemplateNotFound" },
+  /**
+   * The next template ID cannot be represented: the counter is at
+   * `u64::MAX` (#470). No template is written.
+   */
+  135 : { message: "TemplateIdOverflow" }
 }
 
 /**
@@ -287,6 +296,37 @@ export interface PlanListing {
   name: string;
   /**
    * Billing period in seconds.
+   */
+  period: bigint;
+}
+
+/**
+ * Billing pattern a merchant can publish a plan from by supplying only a
+ * token and a price (#470).
+ *
+ * Immutable: no entry point changes or removes a stored template, so an ID a
+ * client has reviewed always means the same terms.
+ */
+export interface PlanTemplate {
+  /**
+   * Short summary given to plans created from this template.
+   */
+  description: string;
+  /**
+   * Template id. Templates are numbered from 1.
+   */
+  id: bigint;
+  /**
+   * Keeper tip in basis points of the merchant share. At most
+   * `MAX_KEEPER_BPS`.
+   */
+  keeper_bps: number;
+  /**
+   * Display name given to plans created from this template.
+   */
+  name: string;
+  /**
+   * Billing period in seconds. At least `MIN_PERIOD`.
    */
   period: bigint;
 }
@@ -573,6 +613,41 @@ export interface PlanGracePeriodSetEvent {
 }
 
 /**
+ * Emitted when a plan template is created (#470), including the monthly,
+ * quarterly and annual templates every new deployment starts with. Templates
+ * are immutable, so this is the only event a template ever has.
+ */
+export interface PlanTemplateCreatedEvent {
+  name: "PlanTemplateCreated";
+  data: {
+    /**
+     * Admin that created the template.
+     */
+    admin: string;
+    /**
+     * ID assigned to the template.
+     */
+    template_id: bigint;
+    /**
+     * Display name given to plans created from the template.
+     */
+    name?: string;
+    /**
+     * Short summary given to plans created from the template.
+     */
+    description?: string;
+    /**
+     * Billing period in seconds.
+     */
+    period?: bigint;
+    /**
+     * Keeper tip in basis points of the merchant share.
+     */
+    keeper_bps?: number;
+  };
+}
+
+/**
  * Emitted when a merchant allows or forbids partial charges on a plan (#429).
  */
 export interface PlanPartialChargeSetEvent {
@@ -840,5 +915,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanRenamedEvent | PlansCreatedEvent | ProfileUpdatedEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanPartialChargeSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
+    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanRenamedEvent | PlansCreatedEvent | ProfileUpdatedEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
     

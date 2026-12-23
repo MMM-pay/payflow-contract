@@ -156,6 +156,19 @@ Emitted when a merchant points a plan at the plan that replaces it, if any.
 | `plan_id` | `u64` | yes | ID of the retiring plan. |
 | `successor_id` | `u64` |  | ID of the successor replacement plan. |
 
+### `PlanTemplateCreated` (`plan_template_created`)
+
+Emitted when a plan template is created (#470), including the monthly, quarterly and annual templates every new deployment starts with. Templates are immutable, so this is the only event a template ever has.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin that created the template. |
+| `template_id` | `u64` | yes | ID assigned to the template. |
+| `name` | `String` |  | Display name given to plans created from the template. |
+| `description` | `String` |  | Short summary given to plans created from the template. |
+| `period` | `u64` |  | Billing period in seconds. |
+| `keeper_bps` | `u32` |  | Keeper tip in basis points of the merchant share. |
+
 ### `PlanTransferred` (`plan_transferred`)
 
 Emitted when the proposed owner accepts and the plan becomes theirs. The plan moves between the two merchants' plan indexes.
@@ -411,7 +424,7 @@ Emitted when the merchant ends a mandate, for example because it stopped offerin
 
 ### `MandateTransferred` (`mandate_transferred`)
 
-Emitted when a mandate's ownership moves from one subscriber to another via `propose_mandate_owner` / `accept_mandate_owner`. Future charges are debited from the new subscriber's vault; all frozen mandate terms and the merchant index are unchanged.
+Emitted when a mandate's ownership moves from one subscriber to another via `propose_mandate_owner` / `accept_mandate_owner`, or in one call via `transfer_mandate` (#471). Future charges are debited from the new subscriber's vault; the mandate's history, its frozen terms and the merchant index are unchanged. An unused one-off charge authorization does not carry over. Preceded by a `MandateUpdated` with the full mandate.
 
 | Field | Type | Topic | Description |
 | --- | --- | --- | --- |
@@ -707,6 +720,26 @@ Emitted when the admin changes the amount above which a withdrawal needs the sub
 | --- | --- | --- | --- |
 | `admin` | `Address` | yes | Admin that changed the threshold. |
 | `threshold` | `i128` |  | The new threshold in each token's smallest unit; 0 disables it. |
+
+### `LowBalance` (`low_balance`)
+
+Emitted after a charge that leaves a subscriber's balance below the threshold they set (#472), so a keeper or frontend can prompt a deposit. Emitted once per charge, after its `Debit` events, and again on every later charge that still leaves the balance below the threshold. Withdrawals never emit it. Carries only the deficit, to leave room for a full `charge_batch` under the network's per-transaction event limit. The balance is in the `Debit` just before it, and the threshold is that balance plus `deficit`.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `user` | `Address` | yes | Subscriber whose balance is low. |
+| `token` | `Address` | yes | Token the balance is held in. |
+| `deficit` | `i128` |  | Deposit needed to reach the threshold again: `threshold - balance`. |
+
+### `LowBalanceThresholdSet` (`low_balance_threshold_set`)
+
+Emitted when a subscriber sets, changes or removes the balance below which their charges raise a `LowBalance` alert (#472).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `user` | `Address` | yes | Subscriber whose threshold changed. |
+| `token` | `Address` | yes | Token the threshold applies to. |
+| `threshold` | `i128` |  | New threshold, in the token's smallest unit. 0 disables the alert. |
 
 ### `MinBalanceSet` (`min_balance_set`)
 

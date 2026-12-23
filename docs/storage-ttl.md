@@ -44,8 +44,8 @@ back without racing expiry.
 
 | Storage | Keys | TTL |
 |---|---|---|
-| Instance | `Admin`, `PendingAdmin`, `NextPlanId` | 30 days |
-| Persistent | `Plan(id)`, `MerchantPlanCount(merchant)`, `MerchantPlan(merchant, i)`, `PlanIndex(id)`, `TokenPlanCount(token)`, `TokenPlan(token, i)`, `Profile(merchant)`, `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanOwnerProposal(id)`, `UpgradeHistory` | 90 days |
+| Instance | `Admin`, `PendingAdmin`, `NextPlanId`, `NextPlanTemplateId` | 30 days |
+| Persistent | `Plan(id)`, `MerchantPlanCount(merchant)`, `MerchantPlan(merchant, i)`, `PlanIndex(id)`, `TokenPlanCount(token)`, `TokenPlan(token, i)`, `Profile(merchant)`, `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanOwnerProposal(id)`, `PlanTemplate(id)`, `UpgradeHistory` | 90 days |
 
 ### subscription
 
@@ -59,7 +59,7 @@ back without racing expiry.
 | Storage | Keys | TTL |
 |---|---|---|
 | Instance | `Admin`, `ReserveCapBps`, `Subscription`, `AllowlistEnabled` | 30 days |
-| Persistent | `Balance(user, token)`, `TokenAllowed(token)`, `DepositCap(user, token)`, `SpendLimit(user, token)`, `SpendWindow(user, token)`, `Reserved(user, token, mandate_id)`, `ReservedTotal(user, token)`, `OperationWindow(user, token)`, `UpgradeHistory` | 90 days |
+| Persistent | `Balance(user, token)`, `TokenAllowed(token)`, `DepositCap(user, token)`, `SpendLimit(user, token)`, `SpendWindow(user, token)`, `Reserved(user, token, mandate_id)`, `ReservedTotal(user, token)`, `OperationWindow(user, token)`, `LowBalanceThreshold(user, token)`, `UpgradeHistory` | 90 days |
 
 `MandateTombstone` is what keeps a deleted mandate's id from being reused, so
 its TTL matters even after the mandate itself is gone: `delete_mandate` writes

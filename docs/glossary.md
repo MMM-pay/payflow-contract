@@ -61,7 +61,8 @@ will meet them. They are candidates for the docs glossary.
 | Term | Contract | On chain | Meaning |
 |------|----------|----------|---------|
 | **Merchant** | plan-registry, subscription | `Plan.merchant`, `Mandate.merchant` | The plan's owner. Can transfer a plan with `propose_plan_owner` / `accept_plan_owner`; an open mandate keeps its frozen `payout`. |
-| **Subscriber** | subscription | `Mandate.subscriber` | The account that pays. Can transfer a mandate with `propose_mandate_owner` / `accept_mandate_owner`. |
+| **Subscriber** | subscription | `Mandate.subscriber` | The account that pays. Can transfer a mandate with `propose_mandate_owner` / `accept_mandate_owner`, or with `transfer_mandate` when both parties sign one call. |
+| **Plan template** | plan-registry | `PlanTemplate`, `DataKey::PlanTemplate(id)`; `create_plan_template` (admin), `create_plan_from_template` (merchant), `get_plan_template` | Immutable billing pattern. A merchant adds a token and a price to publish a plan from it. |
 | **Payout** | plan-registry, subscription | `Plan.payout` (`None` = merchant), `Mandate.payout` (frozen) | Where the merchant's share is sent. |
 | **Keeper tip** | subscription | `Mandate.keeper_bps` | See *Keeper* above. |
 | **Referral** | subscription | `Mandate.referrer`, `Mandate.referral_bps` (at most `MAX_REFERRAL_BPS` = 2000) | Share of the merchant's money paid to a referrer on each charge. |
@@ -85,6 +86,7 @@ will meet them. They are candidates for the docs glossary.
 | **Availability cutoff** | plan-registry | `Plan.available_until` (0 = forever) | After this time the plan accepts no new subscribers. |
 | **Reserve** | vault | `set_reserve`, `reserved`, `reserved_total`, `unreserved_balance`; `DataKey::Reserved`, `DataKey::ReservedTotal` | Funds earmarked for one mandate. Only that mandate's debits can draw them, and `withdraw` cannot. |
 | **Spend limit** | vault | `set_spend_limit`, `spend_limit`; `SpendLimit`, `SpendWindow` | Subscriber's own ceiling on debits per fixed window, across all mandates in one token. |
+| **Low-balance threshold** | vault | `set_low_balance_threshold`, `low_balance_threshold`; `LowBalance` event | Subscriber's own alert level per token. A charge that leaves the balance below it emits the deficit; it never blocks anything. |
 | **Withdrawal co-signer** | vault | `set_withdrawal_cosigner`, `remove_withdrawal_cosigner`, `withdrawal_cosigner`; `set_large_withdrawal_threshold`, `large_withdrawal_threshold` | Opt-in second signer for a subscriber's withdrawals above the admin-set threshold (#433). 0 = no threshold. |
 | **Deposit cap** | vault | `set_deposit_cap`, `deposit_cap`, `can_deposit` | Admin-set maximum balance per (user, token). 0 = unlimited. |
 | **Token allowlist** | vault | `set_allowlist_enabled`, `set_token_allowed`, `allowlist_enabled`, `token_allowed` | Off by default. When on, only listed tokens can be deposited. |

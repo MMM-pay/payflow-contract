@@ -626,6 +626,11 @@ export interface Client {
    */
   withdrawal_cosigner(args: { subscriber: string | Address }, options?: MethodOptions): Promise<AssembledTransaction<string | null>>;
   /**
+   * The balance below which a charge raises a [`LowBalance`] alert for
+   * `(user, token)` (#472). 0 means no alert is set.
+   */
+  low_balance_threshold(args: { user: string | Address; token: string | Address }, options?: MethodOptions): Promise<AssembledTransaction<bigint>>;
+  /**
    * Turn the token allowlist on or off. Off by default, so a deployment
    * (testnet included) keeps accepting every SEP-41 token until the admin
    * opts in. Toggling it moves no funds: it only gates future deposits.
@@ -672,6 +677,29 @@ export interface Client {
    * address (#236): none of them can provide an independent
    */
   set_withdrawal_cosigner(args: { subscriber: string | Address; cosigner: string | Address }, options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
+  /**
+   * Set the balance of `token` below which a charge raises a
+   * [`LowBalance`] alert for `user` (#472).
+   *
+   * The alert is informational: it never blocks a charge or a
+   * withdrawal and moves no funds. The vault cannot pull a top-up
+   * itself, so a keeper or frontend watching for the event prompts the
+   * subscriber to deposit. The balance compared is the full balance,
+   * reserves included, as reported by `balance`.
+   *
+   * Calling it again replaces the threshold; 0 disables the alert.
+   *
+   * # Auth
+   * Requires authorization from `user`.
+   *
+   * # Events
+   * Emits [`LowBalanceThresholdSet`]. Setting a threshold above the
+   * current balance raises no alert until the next charge.
+   *
+   * # Errors
+   * Returns [`Error::InvalidAmount`] if `threshold < 0`.
+   */
+  set_low_balance_threshold(args: { user: string | Address; token: string | Address; threshold: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
   /**
    * The amount above which a withdrawal needs the subscriber's
    * co-signer (#433). 0 means no threshold.
@@ -756,6 +784,10 @@ export class Client extends ContractClient {
         "a2VucyBkZXBvc2l0ZWQuAAAAAAZhbW91bnQAAAAAAAsAAAAAAAAAO1VwZGF0ZWQgc3BlbmRhYmxlIGJhbGFuY2Ugb2YgdGhlIHN1YnNjcmliZXIgZm9yIHRoaXMgdG9rZW4uAAAAAAdiYWxhbmNlAAAAAAsAAAAAAAAAAg==",
         "AAAABQAAAC9FbWl0dGVkIHdoZW4gYSBzdWJzY3JpYmVyIHB1bGxzIGZ1bmRzIGJhY2sgb3V0LgAAAAAAAAAACFdpdGhkcmF3AAAAAQAAAAh3aXRoZHJhdwAAAAQAAAAgQWNjb3VudCB0aGF0IHdpdGhkcmV3IHRoZSBmdW5kcy4AAAAEdXNlcgAAABMAAAABAAAALlRva2VuIGNvbnRyYWN0IGFkZHJlc3Mgb2YgdGhlIHdpdGhkcmF3biBhc3NldC4AAAAAAAV0b2tlbgAAAAAAABMAAAABAAAAG0Ftb3VudCBvZiB0b2tlbnMgd2l0" +
         "aGRyYXduLgAAAAAGYW1vdW50AAAAAAALAAAAAAAAAD1SZW1haW5pbmcgc3BlbmRhYmxlIGJhbGFuY2Ugb2YgdGhlIHN1YnNjcmliZXIgZm9yIHRoaXMgdG9rZW4uAAAAAAAAB2JhbGFuY2UAAAAACwAAAAAAAAAC",
+        "AAAABQAAAgJFbWl0dGVkIGFmdGVyIGEgY2hhcmdlIHRoYXQgbGVhdmVzIGEgc3Vic2NyaWJlcidzIGJhbGFuY2UgYmVsb3cgdGhlCnRocmVzaG9sZCB0aGV5IHNldCAoIzQ3MiksIHNvIGEga2VlcGVyIG9yIGZyb250ZW5kIGNhbiBwcm9tcHQgYSBkZXBvc2l0LgoKRW1pdHRlZCBvbmNlIHBlciBjaGFyZ2UsIGFmdGVyIGl0cyBgRGViaXRgIGV2ZW50cywgYW5kIGFnYWluIG9uIGV2ZXJ5IGxhdGVyCmNoYXJnZSB0aGF0IHN0" +
+        "aWxsIGxlYXZlcyB0aGUgYmFsYW5jZSBiZWxvdyB0aGUgdGhyZXNob2xkLiBXaXRoZHJhd2FscyBuZXZlcgplbWl0IGl0LgoKQ2FycmllcyBvbmx5IHRoZSBkZWZpY2l0LCB0byBsZWF2ZSByb29tIGZvciBhIGZ1bGwgYGNoYXJnZV9iYXRjaGAgdW5kZXIgdGhlCm5ldHdvcmsncyBwZXItdHJhbnNhY3Rpb24gZXZlbnQgbGltaXQuIFRoZSBiYWxhbmNlIGlzIGluIHRoZSBgRGViaXRgIGp1c3QKYmVmb3JlIGl0LCBhbmQgdGhl" +
+        "IHRocmVzaG9sZCBpcyB0aGF0IGJhbGFuY2UgcGx1cyBgZGVmaWNpdGAuAAAAAAAAAAAACkxvd0JhbGFuY2UAAAAAAAEAAAALbG93X2JhbGFuY2UAAAAAAwAAACBTdWJzY3JpYmVyIHdob3NlIGJhbGFuY2UgaXMgbG93LgAAAAR1c2VyAAAAEwAAAAEAAAAdVG9rZW4gdGhlIGJhbGFuY2UgaXMgaGVsZCBpbi4AAAAAAAAFdG9rZW4AAAAAAAATAAAAAQAAAENEZXBvc2l0IG5lZWRlZCB0byByZWFjaCB0aGUgdGhyZXNob2xkIGFn" +
+        "YWluOiBgdGhyZXNob2xkIC0gYmFsYW5jZWAuAAAAAAdkZWZpY2l0AAAAAAsAAAAAAAAAAg==",
         "AAAABQAAAatFbWl0dGVkIHdoZW4gYSBzdWJzY3JpYmVyIHNldHMsIGNoYW5nZXMgb3IgcmVsZWFzZXMgdGhlIHJlc2VydmUgZWFybWFya2VkCmZvciBvbmUgbWFuZGF0ZSAoIzI5NSkuIGBhbW91bnRgIGlzIHRoZSBtYW5kYXRlJ3MgbmV3IHJlc2VydmUgKDAgbWVhbnMKcmVsZWFzZWQpIGFuZCBgcmVzZXJ2ZWRfdG90YWxgIHRoZSBzdWJzY3JpYmVyJ3MgdG90YWwgcmVzZXJ2ZSBmb3IgdGhlCnRva2VuIGFmdGVyd2FyZHMs" +
         "IHNvIGFuIGluZGV4ZXIgY2FuIHRyYWNrIGJvdGggd2l0aG91dCBhIGNvbnRyYWN0IHJlYWQuCgpBIGRlYml0IHRoYXQgZHJhd3MgYSByZXNlcnZlIGRvd24gZG9lcyBub3QgZW1pdCB0aGlzIGV2ZW50OyBpdHMgYERlYml0YAphbHJlYWR5IHJlcG9ydHMgdGhlIG1vdmVtZW50LCBhbmQgYHJlc2VydmVkYCByZXR1cm5zIHRoZSByZW1haW5kZXIuAAAAAAAAAAAKUmVzZXJ2ZVNldAAAAAAAAQAAAAtyZXNlcnZlX3NldAAAAAAF" +
         "AAAAJlN1YnNjcmliZXIgd2hvc2UgYmFsYW5jZSBpcyBlYXJtYXJrZWQuAAAAAAAEdXNlcgAAABMAAAABAAAAJFRva2VuIHRoZSByZXNlcnZlIGlzIGRlbm9taW5hdGVkIGluLgAAAAV0b2tlbgAAAAAAABMAAAABAAAAJU1hbmRhdGUgdGhlIHJlc2VydmUgaXMgZWFybWFya2VkIGZvci4AAAAAAAAKbWFuZGF0ZV9pZAAAAAAABgAAAAEAAAA/TmV3IHJlc2VydmUgZm9yIHRoaXMgbWFuZGF0ZS4gMCBtZWFucyB0aGUgcmVzZXJ2" +
@@ -781,6 +813,8 @@ export class Client extends ContractClient {
         "YXNlZF9yZXNlcnZlcwAAAAAAAAsAAAAAAAAAN0xlZGdlciBzZXF1ZW5jZSBhdCB3aGljaCB0aGUgY29vbGRvd24gd291bGQgaGF2ZSBlbmRlZC4AAAAAEGNvb2xkb3duX2VuZHNfYXQAAAAEAAAAAAAAAAI=",
         "AAAABQAAAHxFbWl0dGVkIHdoZW4gYSBzdWJzY3JpYmVyIGRlc2lnbmF0ZXMsIHJlcGxhY2VzIG9yIHJlbW92ZXMgdGhlIGNvLXNpZ25lcgp3aG9zZSBzaWduYXR1cmUgdGhlaXIgbGFyZ2Ugd2l0aGRyYXdhbHMgbmVlZCAoIzQzMykuAAAAAAAAABVXaXRoZHJhd2FsQ29zaWduZXJTZXQAAAAAAAABAAAAF3dpdGhkcmF3YWxfY29zaWduZXJfc2V0AAAAAAIAAAAyU3Vic2NyaWJlciB3aG9zZSB3aXRoZHJhd2FscyB0aGUgY28t" +
         "c2lnbmVyIGd1YXJkcy4AAAAAAApzdWJzY3JpYmVyAAAAAAATAAAAAQAAADpUaGUgbmV3IGNvLXNpZ25lcjsgYE5vbmVgIG1lYW5zIHRoZSBjby1zaWduZXIgd2FzIHJlbW92ZWQuAAAAAAAIY29zaWduZXIAAAPoAAAAEwAAAAAAAAAC",
+        "AAAABQAAAH1FbWl0dGVkIHdoZW4gYSBzdWJzY3JpYmVyIHNldHMsIGNoYW5nZXMgb3IgcmVtb3ZlcyB0aGUgYmFsYW5jZSBiZWxvdyB3aGljaAp0aGVpciBjaGFyZ2VzIHJhaXNlIGEgW2BMb3dCYWxhbmNlYF0gYWxlcnQgKCM0NzIpLgAAAAAAAAAAAAAWTG93QmFsYW5jZVRocmVzaG9sZFNldAAAAAAAAQAAABlsb3dfYmFsYW5jZV90aHJlc2hvbGRfc2V0AAAAAAAAAwAAACNTdWJzY3JpYmVyIHdob3NlIHRocmVzaG9sZCBj" +
+        "aGFuZ2VkLgAAAAAEdXNlcgAAABMAAAABAAAAH1Rva2VuIHRoZSB0aHJlc2hvbGQgYXBwbGllcyB0by4AAAAABXRva2VuAAAAAAAAEwAAAAEAAABCTmV3IHRocmVzaG9sZCwgaW4gdGhlIHRva2VuJ3Mgc21hbGxlc3QgdW5pdC4gMCBkaXNhYmxlcyB0aGUgYWxlcnQuAAAAAAAJdGhyZXNob2xkAAAAAAAACwAAAAAAAAAC",
         "AAAABQAAAGtFbWl0dGVkIHdoZW4gdGhlIGFkbWluIGNoYW5nZXMgdGhlIGFtb3VudCBhYm92ZSB3aGljaCBhIHdpdGhkcmF3YWwgbmVlZHMKdGhlIHN1YnNjcmliZXIncyBjby1zaWduZXIgKCM0MzMpLgAAAAAAAAAAG0xhcmdlV2l0aGRyYXdhbFRocmVzaG9sZFNldAAAAAABAAAAHmxhcmdlX3dpdGhkcmF3YWxfdGhyZXNob2xkX3NldAAAAAAAAgAAACFBZG1pbiB0aGF0IGNoYW5nZWQgdGhlIHRocmVzaG9sZC4AAAAAAAAF" +
         "YWRtaW4AAAAAAAATAAAAAQAAAD9UaGUgbmV3IHRocmVzaG9sZCBpbiBlYWNoIHRva2VuJ3Mgc21hbGxlc3QgdW5pdDsgMCBkaXNhYmxlcyBpdC4AAAAACXRocmVzaG9sZAAAAAAAAAsAAAAAAAAAAg==",
         "AAAAAAAAAChBZG1pbiBhZGRyZXNzIGNvbmZpZ3VyZWQgZm9yIHRoaXMgdmF1bHQuAAAABWFkbWluAAAAAAAAAAAAAAEAAAPpAAAAEwAAB9AAAAAFRXJyb3IAAAA=",
@@ -902,6 +936,7 @@ export class Client extends ContractClient {
         "ciBub24tZW1wdHkgbGVnLgoKIyBFcnJvcnMKQXMgW2BWYXVsdDo6ZGViaXRfc3BsaXRgXSwgd2l0aCBbYEVycm9yOjpJbnN1ZmZpY2llbnRCYWxhbmNlYF0KbWVhbmluZyB0aGUgdG90YWwgZXhjZWVkcyB0aGUgdW5yZXNlcnZlZCBiYWxhbmNlIHBsdXMgdGhpcwptYW5kYXRlJ3MgcmVzZXJ2ZS4AAAAAE2RlYml0X3NwbGl0X21hbmRhdGUAAAAABwAAAAAAAAAEdXNlcgAAABMAAAAAAAAABXRva2VuAAAAAAAAEwAAAAAAAAAK" +
         "bWFuZGF0ZV9pZAAAAAAABgAAAAAAAAAEdG9fYQAAABMAAAAAAAAACGFtb3VudF9hAAAACwAAAAAAAAAEdG9fYgAAABMAAAAAAAAACGFtb3VudF9iAAAACwAAAAEAAAPpAAAAAgAAB9AAAAAFRXJyb3IAAAA=",
         "AAAAAAAAAEtUaGUgY28tc2lnbmVyIGBzdWJzY3JpYmVyYCBkZXNpZ25hdGVkIGZvciBsYXJnZSB3aXRoZHJhd2FscywgaWYgYW55CigjNDMzKS4AAAAAE3dpdGhkcmF3YWxfY29zaWduZXIAAAAAAQAAAAAAAAAKc3Vic2NyaWJlcgAAAAAAEwAAAAEAAAPoAAAAEw==",
+        "AAAAAAAAAHNUaGUgYmFsYW5jZSBiZWxvdyB3aGljaCBhIGNoYXJnZSByYWlzZXMgYSBbYExvd0JhbGFuY2VgXSBhbGVydCBmb3IKYCh1c2VyLCB0b2tlbilgICgjNDcyKS4gMCBtZWFucyBubyBhbGVydCBpcyBzZXQuAAAAABVsb3dfYmFsYW5jZV90aHJlc2hvbGQAAAAAAAACAAAAAAAAAAR1c2VyAAAAEwAAAAAAAAAFdG9rZW4AAAAAAAATAAAAAQAAAAs=",
         "AAAAAAAAAYFUdXJuIHRoZSB0b2tlbiBhbGxvd2xpc3Qgb24gb3Igb2ZmLiBPZmYgYnkgZGVmYXVsdCwgc28gYSBkZXBsb3ltZW50Cih0ZXN0bmV0IGluY2x1ZGVkKSBrZWVwcyBhY2NlcHRpbmcgZXZlcnkgU0VQLTQxIHRva2VuIHVudGlsIHRoZSBhZG1pbgpvcHRzIGluLiBUb2dnbGluZyBpdCBtb3ZlcyBubyBmdW5kczogaXQgb25seSBnYXRlcyBmdXR1cmUgZGVwb3NpdHMuCgojIEF1dGgKUmVxdWlyZXMgYXV0aG9yaXph" +
         "dGlvbiBmcm9tIHRoZSBjb250cmFjdCBhZG1pbi4KCiMgRXZlbnRzCkVtaXRzIG5vIGV2ZW50cy4KCiMgRXJyb3JzClJldHVybnMgW2BFcnJvcjo6Tm90SW5pdGlhbGl6ZWRgXSBpZiBubyBhZG1pbiBpcyBjb25maWd1cmVkLgoKIyBSb2xlCioqYWRtaW4qKiAoIzQyNCkuAAAAAAAAFXNldF9hbGxvd2xpc3RfZW5hYmxlZAAAAAAAAAEAAAAAAAAAB2VuYWJsZWQAAAAAAQAAAAEAAAPpAAAAAgAAB9AAAAAFRXJyb3IAAAA=",
         "AAAAAAAABABEZXNpZ25hdGUgYGNvc2lnbmVyYCBhcyB0aGUgc2Vjb25kIHNpZ25lciBgc3Vic2NyaWJlcmAncyBsYXJnZQp3aXRoZHJhd2FscyBuZWVkICgjNDMzKS4KCk9uY2UgYSBjby1zaWduZXIgaXMgc2V0LCBhbnkgYHdpdGhkcmF3YCwgYHdpdGhkcmF3X3RvYCBvcgpgd2l0aGRyYXdfYWxsYCB0aGF0IG1vdmVzIG1vcmUgdGhhbgpbYGxhcmdlX3dpdGhkcmF3YWxfdGhyZXNob2xkYF0oU2VsZjo6bGFyZ2Vfd2l0aGRy" +
@@ -909,6 +944,10 @@ export class Client extends ContractClient {
         "ZSBjdXJyZW50IGNvLXNpZ25lcidzCmF1dGhvcml6YXRpb24gdG9vLiBPdGhlcndpc2UgYSBzdG9sZW4gc3Vic2NyaWJlciBrZXkgY291bGQgc3dhcAp0aGUgY28tc2lnbmVyIGZvciBvbmUgdGhlIGF0dGFja2VyIGNvbnRyb2xzIGFuZCB0aGVuIHdpdGhkcmF3CmV2ZXJ5dGhpbmcsIHdoaWNoIGlzIHdoYXQgdGhlIGNvLXNpZ25lciBleGlzdHMgdG8gcHJldmVudC4KCiMgQXV0aApSZXF1aXJlcyBhdXRob3JpemF0aW9uIGZy" +
         "b20gYHN1YnNjcmliZXJgLCBhbmQgZnJvbSB0aGUgY3VycmVudApjby1zaWduZXIgd2hlbiBvbmUgaXMgYWxyZWFkeSBzZXQuCgojIEV2ZW50cwpFbWl0cyBbYFdpdGhkcmF3YWxDb3NpZ25lclNldGBdLgoKIyBFcnJvcnMKUmV0dXJucyBbYEVycm9yOjpJbnZhbGlkQWRkcmVzc2BdIGlmIGBjb3NpZ25lcmAgaXMgYHN1YnNjcmliZXJgCml0c2VsZiBvciB0aGlzIHZhdWx0LCBvciBbYEVycm9yOjpaZXJvQWRkcmVzc2BdIGlm" +
         "IGl0IGlzIHRoZSB6ZXJvCmFkZHJlc3MgKCMyMzYpOiBub25lIG9mIHRoZW0gY2FuIHByb3ZpZGUgYW4gaW5kZXBlbmRlbnQgAAAAF3NldF93aXRoZHJhd2FsX2Nvc2lnbmVyAAAAAAIAAAAAAAAACnN1YnNjcmliZXIAAAAAABMAAAAAAAAACGNvc2lnbmVyAAAAEwAAAAEAAAPpAAAAAgAAB9AAAAAFRXJyb3IAAAA=",
+        "AAAAAAAAArZTZXQgdGhlIGJhbGFuY2Ugb2YgYHRva2VuYCBiZWxvdyB3aGljaCBhIGNoYXJnZSByYWlzZXMgYQpbYExvd0JhbGFuY2VgXSBhbGVydCBmb3IgYHVzZXJgICgjNDcyKS4KClRoZSBhbGVydCBpcyBpbmZvcm1hdGlvbmFsOiBpdCBuZXZlciBibG9ja3MgYSBjaGFyZ2Ugb3IgYQp3aXRoZHJhd2FsIGFuZCBtb3ZlcyBubyBmdW5kcy4gVGhlIHZhdWx0IGNhbm5vdCBwdWxsIGEgdG9wLXVwCml0c2VsZiwgc28gYSBr" +
+        "ZWVwZXIgb3IgZnJvbnRlbmQgd2F0Y2hpbmcgZm9yIHRoZSBldmVudCBwcm9tcHRzIHRoZQpzdWJzY3JpYmVyIHRvIGRlcG9zaXQuIFRoZSBiYWxhbmNlIGNvbXBhcmVkIGlzIHRoZSBmdWxsIGJhbGFuY2UsCnJlc2VydmVzIGluY2x1ZGVkLCBhcyByZXBvcnRlZCBieSBgYmFsYW5jZWAuCgpDYWxsaW5nIGl0IGFnYWluIHJlcGxhY2VzIHRoZSB0aHJlc2hvbGQ7IDAgZGlzYWJsZXMgdGhlIGFsZXJ0LgoKIyBBdXRoClJlcXVp" +
+        "cmVzIGF1dGhvcml6YXRpb24gZnJvbSBgdXNlcmAuCgojIEV2ZW50cwpFbWl0cyBbYExvd0JhbGFuY2VUaHJlc2hvbGRTZXRgXS4gU2V0dGluZyBhIHRocmVzaG9sZCBhYm92ZSB0aGUKY3VycmVudCBiYWxhbmNlIHJhaXNlcyBubyBhbGVydCB1bnRpbCB0aGUgbmV4dCBjaGFyZ2UuCgojIEVycm9ycwpSZXR1cm5zIFtgRXJyb3I6OkludmFsaWRBbW91bnRgXSBpZiBgdGhyZXNob2xkIDwgMGAuAAAAAAAZc2V0X2xvd19iYWxh" +
+        "bmNlX3RocmVzaG9sZAAAAAAAAAMAAAAAAAAABHVzZXIAAAATAAAAAAAAAAV0b2tlbgAAAAAAABMAAAAAAAAACXRocmVzaG9sZAAAAAAAAAsAAAABAAAD6QAAAAIAAAfQAAAABUVycm9yAAAA",
         "AAAAAAAAAGJUaGUgYW1vdW50IGFib3ZlIHdoaWNoIGEgd2l0aGRyYXdhbCBuZWVkcyB0aGUgc3Vic2NyaWJlcidzCmNvLXNpZ25lciAoIzQzMykuIDAgbWVhbnMgbm8gdGhyZXNob2xkLgAAAAAAGmxhcmdlX3dpdGhkcmF3YWxfdGhyZXNob2xkAAAAAAAAAAAAAQAAAAs=",
         "AAAAAAAAAYZSZW1vdmUgYHN1YnNjcmliZXJgJ3Mgd2l0aGRyYXdhbCBjby1zaWduZXIgKCM0MzMpLCBhZnRlciB3aGljaApldmVyeSB3aXRoZHJhd2FsIG5lZWRzIG9ubHkgdGhlIHN1YnNjcmliZXIncyBzaWduYXR1cmUgYWdhaW4uCgojIEF1dGgKUmVxdWlyZXMgYXV0aG9yaXphdGlvbiBmcm9tIGJvdGggYHN1YnNjcmliZXJgIGFuZCB0aGUgY3VycmVudApjby1zaWduZXIsIHNvIG5laXRoZXIgY2FuIGRyb3AgdGhlIHBy" +
         "b3RlY3Rpb24gYWxvbmUuCgojIEV2ZW50cwpFbWl0cyBbYFdpdGhkcmF3YWxDb3NpZ25lclNldGBdIHdpdGggYGNvc2lnbmVyOiBOb25lYC4KCiMgRXJyb3JzClJldHVybnMgW2BFcnJvcjo6Q29zaWduZXJOb3RTZXRgXSBpZiBgc3Vic2NyaWJlcmAgaGFzIG5vIGNvLXNpZ25lci4AAAAAABpyZW1vdmVfd2l0aGRyYXdhbF9jb3NpZ25lcgAAAAAAAQAAAAAAAAAKc3Vic2NyaWJlcgAAAAAAEwAAAAEAAAPpAAAAAgAAB9AAAAAF" +
@@ -928,7 +967,7 @@ export class Client extends ContractClient {
     return ContractClient.deploy(args, options);
   }
   public readonly fromJson = {
-    admin : this.txFromJson<Result<string, Error>>,  debit : this.txFromJson<Result<null, Error>>,  health : this.txFromJson<ContractHealth>,  balance : this.txFromJson<bigint>,  deposit : this.txFromJson<Result<null, Error>>,  version : this.txFromJson<string>,  balances : this.txFromJson<Result<Array<bigint>, Error>>,  operator : this.txFromJson<string | null>,  reserved : this.txFromJson<bigint>,  withdraw : this.txFromJson<Result<null, Error>>,  can_debit : this.txFromJson<boolean>,  debitable : this.txFromJson<bigint>,  can_deposit : this.txFromJson<boolean>,  debit_split : this.txFromJson<Result<null, Error>>,  deposit_cap : this.txFromJson<bigint>,  deposit_for : this.txFromJson<Result<null, Error>>,  min_balance : this.txFromJson<bigint>,  set_reserve : this.txFromJson<Result<null, Error>>,  spend_limit : this.txFromJson<SpendLimit>,  withdraw_to : this.txFromJson<Result<null, Error>>,  accept_admin : this.txFromJson<Result<null, Error>>,  set_operator : this.txFromJson<Result<null, Error>>,  set_reserves : this.txFromJson<Result<null, Error>>,  subscription : this.txFromJson<Result<string, Error>>,  upgrade_wasm : this.txFromJson<Result<null, Error>>,  withdraw_all : this.txFromJson<Result<bigint, Error>>,  debit_mandate : this.txFromJson<Result<null, Error>>,  propose_admin : this.txFromJson<Result<null, Error>>,  token_allowed : this.txFromJson<boolean>,  top_up_target : this.txFromJson<Result<bigint, Error>>,  reserved_total : this.txFromJson<bigint>,  reserve_cap_bps : this.txFromJson<number>,  set_deposit_cap : this.txFromJson<Result<null, Error>>,  set_min_balance : this.txFromJson<Result<null, Error>>,  set_spend_limit : this.txFromJson<Result<null, Error>>,  upgrade_history : this.txFromJson<Array<UpgradeRecord>>,  cooldown_ends_at : this.txFromJson<number>,  cooldown_ledgers : this.txFromJson<number>,  set_subscription : this.txFromJson<Result<null, Error>>,  allowlist_enabled : this.txFromJson<boolean>,  set_token_allowed : this.txFromJson<Result<null, Error>>,  emergency_withdraw : this.txFromJson<Result<bigint, Error>>,  unreserved_balance : this.txFromJson<bigint>,  debit_multi_mandate : this.txFromJson<Result<null, Error>>,  debit_split_mandate : this.txFromJson<Result<null, Error>>,  withdrawal_cosigner : this.txFromJson<string | null>,  set_allowlist_enabled : this.txFromJson<Result<null, Error>>,  set_withdrawal_cosigner : this.txFromJson<Result<null, Error>>,  large_withdrawal_threshold : this.txFromJson<bigint>,  remove_withdrawal_cosigner : this.txFromJson<Result<null, Error>>,  set_large_withdrawal_threshold : this.txFromJson<Result<null, Error>>
+    admin : this.txFromJson<Result<string, Error>>,  debit : this.txFromJson<Result<null, Error>>,  health : this.txFromJson<ContractHealth>,  balance : this.txFromJson<bigint>,  deposit : this.txFromJson<Result<null, Error>>,  version : this.txFromJson<string>,  balances : this.txFromJson<Result<Array<bigint>, Error>>,  operator : this.txFromJson<string | null>,  reserved : this.txFromJson<bigint>,  withdraw : this.txFromJson<Result<null, Error>>,  can_debit : this.txFromJson<boolean>,  debitable : this.txFromJson<bigint>,  can_deposit : this.txFromJson<boolean>,  debit_split : this.txFromJson<Result<null, Error>>,  deposit_cap : this.txFromJson<bigint>,  deposit_for : this.txFromJson<Result<null, Error>>,  min_balance : this.txFromJson<bigint>,  set_reserve : this.txFromJson<Result<null, Error>>,  spend_limit : this.txFromJson<SpendLimit>,  withdraw_to : this.txFromJson<Result<null, Error>>,  accept_admin : this.txFromJson<Result<null, Error>>,  set_operator : this.txFromJson<Result<null, Error>>,  set_reserves : this.txFromJson<Result<null, Error>>,  subscription : this.txFromJson<Result<string, Error>>,  upgrade_wasm : this.txFromJson<Result<null, Error>>,  withdraw_all : this.txFromJson<Result<bigint, Error>>,  debit_mandate : this.txFromJson<Result<null, Error>>,  propose_admin : this.txFromJson<Result<null, Error>>,  token_allowed : this.txFromJson<boolean>,  top_up_target : this.txFromJson<Result<bigint, Error>>,  reserved_total : this.txFromJson<bigint>,  reserve_cap_bps : this.txFromJson<number>,  set_deposit_cap : this.txFromJson<Result<null, Error>>,  set_min_balance : this.txFromJson<Result<null, Error>>,  set_spend_limit : this.txFromJson<Result<null, Error>>,  upgrade_history : this.txFromJson<Array<UpgradeRecord>>,  cooldown_ends_at : this.txFromJson<number>,  cooldown_ledgers : this.txFromJson<number>,  set_subscription : this.txFromJson<Result<null, Error>>,  allowlist_enabled : this.txFromJson<boolean>,  set_token_allowed : this.txFromJson<Result<null, Error>>,  emergency_withdraw : this.txFromJson<Result<bigint, Error>>,  unreserved_balance : this.txFromJson<bigint>,  debit_multi_mandate : this.txFromJson<Result<null, Error>>,  debit_split_mandate : this.txFromJson<Result<null, Error>>,  withdrawal_cosigner : this.txFromJson<string | null>,  low_balance_threshold : this.txFromJson<bigint>,  set_allowlist_enabled : this.txFromJson<Result<null, Error>>,  set_withdrawal_cosigner : this.txFromJson<Result<null, Error>>,  set_low_balance_threshold : this.txFromJson<Result<null, Error>>,  large_withdrawal_threshold : this.txFromJson<bigint>,  remove_withdrawal_cosigner : this.txFromJson<Result<null, Error>>,  set_large_withdrawal_threshold : this.txFromJson<Result<null, Error>>
   };
 
   /** @deprecated Use fromJson instead. */
@@ -957,6 +996,12 @@ export class Client extends ContractClient {
    */
   withdrawEventFilter(topicValues?: { user?: string | Address; token?: string | Address }): string[] {
     return this.spec.eventTopicFilter("Withdraw", topicValues);
+  }
+  /**
+   * Build a topics filter row for the "LowBalance" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.
+   */
+  lowBalanceEventFilter(topicValues?: { user?: string | Address; token?: string | Address }): string[] {
+    return this.spec.eventTopicFilter("LowBalance", topicValues);
   }
   /**
    * Build a topics filter row for the "ReserveSet" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.
@@ -1017,6 +1062,12 @@ export class Client extends ContractClient {
    */
   withdrawalCosignerSetEventFilter(topicValues?: { subscriber?: string | Address }): string[] {
     return this.spec.eventTopicFilter("WithdrawalCosignerSet", topicValues);
+  }
+  /**
+   * Build a topics filter row for the "LowBalanceThresholdSet" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.
+   */
+  lowBalanceThresholdSetEventFilter(topicValues?: { user?: string | Address; token?: string | Address }): string[] {
+    return this.spec.eventTopicFilter("LowBalanceThresholdSet", topicValues);
   }
   /**
    * Build a topics filter row for the "LargeWithdrawalThresholdSet" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.

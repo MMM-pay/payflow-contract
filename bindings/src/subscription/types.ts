@@ -110,16 +110,18 @@ export const Error = {
    */
   324 : { message: "PauseExpired" },
   /**
-   * A batch subscription was given more plans than `MAX_BATCH_PLANS`.
+   * `subscribe_batch` was given more subscribers than
+   * `MAX_SUBSCRIBE_BATCH` (#473).
    */
   325 : { message: "BatchTooLarge" },
   /**
-   * A batch subscription was given no plans.
+   * `subscribe_batch` was given no subscribers (#473).
    */
   326 : { message: "EmptyBatch" },
   /**
    * `subscribe_at` was given a `start` before the current ledger timestamp
-   * or more than `MAX_START_OFFSET` (one year) after it.
+   * or more than `MAX_START_OFFSET` (one year) after it, or a `start_ledger`
+   * earlier than the current ledger sequence (#508).
    */
   327 : { message: "InvalidStart" },
   /**
@@ -343,7 +345,11 @@ export const Error = {
   /**
    * `charge` was attempted before the mandate's activation ledger (#508).
    */
-  372 : { message: "NotYetActive" }
+  372 : { message: "NotYetActive" },
+  /**
+   * `subscribe_batch` was given the same subscriber more than once (#473).
+   */
+  373 : { message: "DuplicateSubscriber" }
 }
 
 /**
@@ -1157,33 +1163,6 @@ export interface SubscribedEvent {
 }
 
 /**
- * Emitted once, on the first settled charge of a mandate created with a
- * future activation ledger (#508). Mandates created without one are active
- * from creation and never emit this event.
- */
-export interface MandateActivatedEvent {
-  name: "MandateActivated";
-  data: {
-    /**
-     * ID of the activated mandate.
-     */
-    mandate_id: bigint;
-    /**
-     * Account of the subscriber.
-     */
-    subscriber: string;
-    /**
-     * Ledger sequence at which the mandate was scheduled to activate.
-     */
-    start_ledger?: number;
-    /**
-     * Ledger sequence in which the activating charge settled.
-     */
-    ledger?: number;
-  };
-}
-
-/**
  * Merchant notification hook (#296): emitted the first time a due mandate's
  * charge fails, so off-chain dunning can react promptly.
  *
@@ -1731,6 +1710,33 @@ export interface DiscountAttachedEvent {
 }
 
 /**
+ * Emitted once, on the first settled charge of a mandate created with a
+ * future activation ledger (#508). Mandates created without one are active
+ * from creation and never emit this event.
+ */
+export interface MandateActivatedEvent {
+  name: "MandateActivated";
+  data: {
+    /**
+     * ID of the activated mandate.
+     */
+    mandate_id: bigint;
+    /**
+     * Account of the subscriber.
+     */
+    subscriber: string;
+    /**
+     * Ledger sequence at which the mandate was scheduled to activate.
+     */
+    start_ledger?: number;
+    /**
+     * Ledger sequence in which the activating charge settled.
+     */
+    ledger?: number;
+  };
+}
+
+/**
  * Emitted for each mandate cancelled without its subscriber asking, because
  * its plan is gone (#428).
  */
@@ -1808,9 +1814,11 @@ export interface MaxChargesChangedEvent {
 
 /**
  * Emitted when a mandate's ownership moves from one subscriber to another via
- * `propose_mandate_owner` / `accept_mandate_owner`. Future charges are debited
- * from the new subscriber's vault; all frozen mandate terms and the merchant
- * index are unchanged.
+ * `propose_mandate_owner` / `accept_mandate_owner`, or in one call via
+ * `transfer_mandate` (#471). Future charges are debited from the new
+ * subscriber's vault; the mandate's history, its frozen terms and the merchant
+ * index are unchanged. An unused one-off charge authorization does not carry
+ * over. Preceded by a `MandateUpdated` with the full mandate.
  */
 export interface MandateTransferredEvent {
   name: "MandateTransferred";
@@ -1942,5 +1950,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCancelledEvent | MandateActivatedEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
+    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateActivatedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
     
