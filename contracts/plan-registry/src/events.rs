@@ -83,6 +83,35 @@ pub struct PlanTransferred {
     pub new_owner: Address,
 }
 
+/// Emitted when a merchant proposes transferring their entire catalogue to a
+/// new owner (#219). The transfer takes effect only once the new owner
+/// accepts with `accept_merchant_owner`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MerchantOwnershipProposed {
+    /// Merchant proposing the transfer.
+    #[topic]
+    pub merchant: Address,
+    /// Proposed new owner of all of `merchant`'s plans.
+    #[topic]
+    pub new_owner: Address,
+}
+
+/// Emitted when a plan is transferred as part of a catalogue ownership
+/// handover (#219).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MerchantPlanTransferred {
+    /// Merchant whose plan is being transferred.
+    #[topic]
+    pub merchant: Address,
+    /// Plan being transferred.
+    #[topic]
+    pub plan_id: u64,
+    /// New owner of the plan.
+    pub new_owner: Address,
+}
+
 /// Emitted when a merchant activates or deactivates a plan.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]

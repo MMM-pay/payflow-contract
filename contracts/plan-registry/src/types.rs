@@ -91,6 +91,65 @@ pub struct UpgradeRecord {
     pub wasm_hash: soroban_sdk::BytesN<32>,
 }
 
+/// Hot-path slice of a plan: the fields a charge needs, stored separately
+/// from display metadata so `plan_charge_terms` can load just this entry.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanCore {
+    /// Unique identifier for the plan, allocated sequentially starting from 1.
+    pub id: u64,
+    /// Account that publishes the plan and receives subscription payments.
+    pub merchant: Address,
+    /// SEP-41 tokens this plan accepts for subscription and settlement.
+    pub accepted_tokens: soroban_sdk::Vec<Address>,
+    /// Amount charged per period, in the token's smallest unit.
+    pub amount: i128,
+    /// Billing period in seconds.
+    pub period: u64,
+    /// Whether the plan accepts new subscriptions.
+    pub active: bool,
+    /// Account that actually receives the merchant's share of each charge.
+    pub payout: Address,
+    /// Share of each charge paid to the keeper, in basis points of the
+    /// merchant's share.
+    pub keeper_bps: u32,
+    /// Referral share paid to a mandate's referrer, in basis points of the
+    /// merchant's share.
+    pub referral_bps: u32,
+    /// Unix seconds after which the plan stops accepting new subscribers;
+    /// 0 means it is available forever.
+    pub available_until: u64,
+    /// Maximum number of simultaneously-open mandates; 0 means unlimited.
+    pub max_subscribers: u32,
+    /// Ledgers after a charge falls due during which a failed charge may be
+    /// retried (#343). `None` disables the window.
+    pub retry_window_ledgers: Option<u32>,
+    /// Whether `charge` may bill whatever the vault can cover when it holds
+    /// less than the full price (#429).
+    pub allow_partial_charge: bool,
+    /// The plan that replaces this one, if the merchant retired it. 0 means
+    /// no successor.
+    pub successor_id: u64,
+}
+
+/// Cold-path slice of a plan: display-only fields that are not needed to
+/// settle a charge, loaded only when a plan listing or detail view is
+/// queried.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanMeta {
+    /// Human-readable label shown to subscribers, e.g. "Pro Monthly".
+    pub name: String,
+    /// Short, plain summary of what the plan includes.
+    pub description: String,
+    /// Merchant-selected discovery category.
+    pub category: Symbol,
+    /// Merchant-chosen taxonomy tags (#434).
+    pub categories: soroban_sdk::Vec<String>,
+    /// Link to the plan's description and terms of service.
+    pub terms_uri: String,
+}
+
 /// One row of a plan listing (#288). Carries the accepted tokens alongside the
 /// price so a catalogue can show every settlement option without a follow-up
 /// `get_plan` per row.

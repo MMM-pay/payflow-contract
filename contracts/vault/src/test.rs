@@ -4241,6 +4241,39 @@ fn balances_returns_zero_for_unknown_token() {
     assert_eq!(result.get(0).unwrap(), 0i128);
 }
 
+/// #207: a subscriber can hold balances in more than one token, funding plans
+/// priced in different assets from one vault.
+#[test]
+fn subscriber_holds_balances_in_multiple_tokens() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+
+    // Deposit into the first token.
+    h.vault.deposit(&user, &h.token, &3_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 3_000);
+
+    // A second, distinct token.
+    let other_issuer = Address::generate(&h.env);
+    let other_sac = h.env.register_stellar_asset_contract_v2(other_issuer);
+    let other_token = other_sac.address();
+    let other_token_admin = StellarAssetClient::new(&h.env, &other_token);
+    other_token_admin.mint(&user, &5_000);
+    h.vault.deposit(&user, &other_token, &5_000);
+    assert_eq!(h.vault.balance(&user, &other_token), 5_000);
+
+    // Both balances are independently tracked.
+    let tokens = soroban_sdk::vec![&h.env, h.token.clone(), other_token.clone()];
+    let result = h.vault.balances(&user, &tokens);
+    assert_eq!(result.len(), 2);
+    assert_eq!(result.get(0).unwrap(), 3_000i128);
+    assert_eq!(result.get(1).unwrap(), 5_000i128);
+
+    // Withdrawing from one token does not affect the other.
+    h.vault.withdraw(&user, &h.token, &1_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 2_000);
+    assert_eq!(h.vault.balance(&user, &other_token), 5_000);
+}
+
 #[test]
 fn balances_empty_list_returns_empty() {
     let h = setup();

@@ -90,6 +90,13 @@ pub enum Error {
     /// `delete_plan` could not cancel the plan's mandates because the call to
     /// the configured subscription contract failed (#428). Nothing is deleted.
     SubscriptionCallFailed = 133,
+    /// `accept_merchant_owner` was called for a merchant with no pending
+    /// catalogue-ownership proposal, or after the proposal was already
+    /// consumed (#219).
+    MerchantOwnerProposalNotFound = 134,
+    /// The address accepting the catalogue transfer is not the one the current
+    /// merchant proposed in `propose_merchant_owner` (#219).
+    NotPendingMerchantOwner = 135,
 }
 
 impl From<Error> for ErrorCode {
