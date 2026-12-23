@@ -136,7 +136,7 @@ fn deposit_rejects_non_positive() {
     assert_eq!(h.vault.balance(&user, &h.token), 0);
     assert_eq!(h.token_client.balance(&user), 10_000);
     assert_eq!(h.token_client.balance(&h.vault_id), 0);
-    assert!(h.env.events().all().events().is_empty());
+    assert_eq!(h.env.events().all().events().len(), 0);
 }
 
 #[test]
@@ -390,7 +390,7 @@ fn debit_rejects_non_positive_amounts_without_moving_funds() {
                 .try_debit_mandate(&user, &h.token, &MANDATE_A, &merchant, &amount),
             Err(Ok(Error::InvalidAmount))
         );
-        assert!(h.env.events().all().events().is_empty());
+        assert_eq!(h.env.events().all().events().len(), 0);
     }
 
     assert_eq!(h.vault.balance(&user, &h.token), 5_000);
@@ -2406,6 +2406,7 @@ fn upgrade_preserves_every_stored_value() {
     h.vault.set_spend_limit(&user, &h.token, &5_000, &3_600);
     h.vault.set_reserve(&user, &h.token, &1, &1_500);
     h.vault.propose_admin(&pending_admin);
+    h.vault.set_snapshot_interval(&admin, &100);
 
     let wasm_hash = h.env.deployer().upload_contract_wasm(UPGRADE_WASM);
     h.vault.upgrade_wasm(&wasm_hash);
@@ -2447,6 +2448,21 @@ fn upgrade_preserves_every_stored_value() {
                 .get::<_, Address>(&DataKey::PendingAdmin),
             Some(pending_admin.clone())
         );
+        assert_eq!(
+            h.env
+                .storage()
+                .instance()
+                .get::<_, u32>(&DataKey::SnapshotIntervalLedgers),
+            Some(100)
+        );
+        let snapshots: soroban_sdk::Vec<BalanceSnapshot> = h
+            .env
+            .storage()
+            .temporary()
+            .get(&DataKey::BalanceSnapshots(user.clone(), h.token.clone()))
+            .unwrap();
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots.get_unchecked(0).balance, 4_000);
     });
 
     // The upgraded code still moves funds against the preserved balance entry.
@@ -3610,6 +3626,13 @@ fn every_vault_view_leaves_storage_events_and_auth_untouched() {
         v.top_up_target(&user, t, &7, &1_000, &3)
     });
     assert_read_only(env, "spend_limit", || v.spend_limit(&user, t));
+    assert_read_only(env, "snapshot_interval", || v.snapshot_interval());
+    assert_read_only(env, "get_balance_at", || {
+        v.get_balance_at(&user, t, &u32::MAX)
+    });
+    assert_read_only(env, "balance_snapshot_at", || {
+        v.balance_snapshot_at(&user, t, &u32::MAX)
+    });
     // can_debit evaluates the spend window; checking it must not consume it.
     assert_read_only(env, "can_debit (reserved mandate)", || {
         v.can_debit(&user, t, &7, &1_000)
@@ -5163,4 +5186,276 @@ fn an_unlisted_reserve_cannot_let_a_mandate_debit_beyond_the_balance() {
         .debit_mandate(&user, &h.token, &7, &merchant, &1_000);
     assert_eq!(h.vault.balance(&user, &h.token), 0);
     assert_solvent(&h, &[&bystander, &user]);
+}
+
+// ── #481: balance snapshots for auditing ───────────────────────────────────
+
+#[test]
+fn snapshot_interval_defaults_to_a_day() {
+    let h = setup();
+    assert_eq!(
+        h.vault.snapshot_interval(),
+        DEFAULT_SNAPSHOT_INTERVAL_LEDGERS
+    );
+    assert_eq!(DEFAULT_SNAPSHOT_INTERVAL_LEDGERS, 17_280);
+}
+
+#[test]
+fn the_first_balance_change_is_snapshotted_at_once() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.env.ledger().set_sequence_number(1_000);
+
+    // Nothing to audit before the first change.
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_000), None);
+    assert_eq!(h.vault.balance_snapshot_at(&user, &h.token, &1_000), None);
+
+    h.vault.deposit(&user, &h.token, &4_000);
+
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &999), None);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_000), Some(4_000));
+    // The newest snapshot at or before a later ledger answers for it.
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &5_000), Some(4_000));
+    assert_eq!(
+        h.vault.balance_snapshot_at(&user, &h.token, &5_000),
+        Some(BalanceSnapshot {
+            ledger: 1_000,
+            balance: 4_000,
+        })
+    );
+    // Another pair has no history of its own.
+    let other = Address::generate(&h.env);
+    assert_eq!(h.vault.get_balance_at(&other, &h.token, &5_000), None);
+}
+
+#[test]
+fn changes_inside_the_interval_are_not_snapshotted() {
+    let h = setup();
+    let user = funded_user(&h, 100_000);
+    h.env.ledger().set_sequence_number(1_000);
+    h.vault.deposit(&user, &h.token, &4_000);
+
+    // Same ledger, then part-way through the default daily interval: the
+    // balance moves but the snapshot does not.
+    h.vault.deposit(&user, &h.token, &1_000);
+    h.env
+        .ledger()
+        .set_sequence_number(1_000 + DEFAULT_SNAPSHOT_INTERVAL_LEDGERS - 1);
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 6_000);
+    assert_eq!(
+        h.vault.balance_snapshot_at(&user, &h.token, &u32::MAX),
+        Some(BalanceSnapshot {
+            ledger: 1_000,
+            balance: 4_000,
+        })
+    );
+
+    // Once the interval has passed, the next change is recorded, and the
+    // older snapshot still answers for ledgers before it.
+    let due = 1_000 + DEFAULT_SNAPSHOT_INTERVAL_LEDGERS;
+    h.env.ledger().set_sequence_number(due);
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert_eq!(
+        h.vault.get_balance_at(&user, &h.token, &(due - 1)),
+        Some(4_000)
+    );
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &due), Some(7_000));
+}
+
+#[test]
+fn withdrawals_and_debits_are_snapshotted_too() {
+    let h = setup();
+    let admin = h.vault.admin();
+    h.vault.set_snapshot_interval(&admin, &10);
+    let user = funded_user(&h, 10_000);
+    let merchant = Address::generate(&h.env);
+    h.env.ledger().set_sequence_number(1_000);
+    h.vault.deposit(&user, &h.token, &4_000);
+
+    h.env.ledger().set_sequence_number(1_010);
+    h.vault.withdraw(&user, &h.token, &1_500);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_010), Some(2_500));
+
+    h.env.ledger().set_sequence_number(1_020);
+    h.vault.debit(&user, &h.token, &merchant, &500);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_020), Some(2_000));
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_015), Some(2_500));
+}
+
+#[test]
+fn set_snapshot_interval_stores_the_interval_and_emits_an_event() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    h.vault.set_snapshot_interval(&admin, &10);
+    assert_eq!(
+        h.env.events().all().filter_by_contract(&h.vault_id),
+        std::vec![SnapshotIntervalSet {
+            admin: admin.clone(),
+            interval_ledgers: 10,
+        }
+        .to_xdr(&h.env, &h.vault_id)]
+    );
+    assert_eq!(h.vault.snapshot_interval(), 10);
+
+    // The shorter interval gates snapshots from then on.
+    let user = funded_user(&h, 10_000);
+    h.env.ledger().set_sequence_number(1_000);
+    h.vault.deposit(&user, &h.token, &4_000);
+    h.env.ledger().set_sequence_number(1_009);
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_009), Some(4_000));
+    h.env.ledger().set_sequence_number(1_010);
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_010), Some(6_000));
+}
+
+#[test]
+fn an_interval_of_zero_disables_snapshots() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let user = funded_user(&h, 10_000);
+    h.env.ledger().set_sequence_number(1_000);
+    h.vault.deposit(&user, &h.token, &4_000);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_000), Some(4_000));
+
+    h.vault.set_snapshot_interval(&admin, &0);
+    assert_eq!(h.vault.snapshot_interval(), 0);
+
+    // No new snapshots, however much time passes; the old one stays
+    // readable until it expires.
+    h.env
+        .ledger()
+        .set_sequence_number(1_000 + DEFAULT_SNAPSHOT_INTERVAL_LEDGERS);
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert_eq!(
+        h.vault.balance_snapshot_at(&user, &h.token, &u32::MAX),
+        Some(BalanceSnapshot {
+            ledger: 1_000,
+            balance: 4_000,
+        })
+    );
+
+    // A pair with no history stays without one while disabled.
+    let other = funded_user(&h, 10_000);
+    h.vault.deposit(&other, &h.token, &1_000);
+    assert_eq!(h.vault.get_balance_at(&other, &h.token, &u32::MAX), None);
+}
+
+#[test]
+fn set_snapshot_interval_rejects_a_non_admin_and_too_long_an_interval() {
+    let h = setup();
+    let intruder = Address::generate(&h.env);
+
+    assert_eq!(
+        h.vault.try_set_snapshot_interval(&intruder, &10),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        h.vault
+            .try_set_snapshot_interval(&h.vault.admin(), &(MAX_SNAPSHOT_INTERVAL_LEDGERS + 1)),
+        Err(Ok(Error::InvalidSnapshotInterval))
+    );
+    assert_eq!(
+        h.vault.snapshot_interval(),
+        DEFAULT_SNAPSHOT_INTERVAL_LEDGERS
+    );
+
+    // The longest allowed interval is accepted.
+    h.vault
+        .set_snapshot_interval(&h.vault.admin(), &MAX_SNAPSHOT_INTERVAL_LEDGERS);
+    assert_eq!(h.vault.snapshot_interval(), MAX_SNAPSHOT_INTERVAL_LEDGERS);
+}
+
+#[test]
+fn set_snapshot_interval_requires_admin_auth() {
+    let h = setup();
+    let admin = h.vault.admin();
+    // Drop the blanket mock: naming the admin is not enough without its
+    // signature.
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_set_snapshot_interval(&admin, &10).is_err());
+    assert_eq!(
+        h.vault.snapshot_interval(),
+        DEFAULT_SNAPSHOT_INTERVAL_LEDGERS
+    );
+}
+
+#[test]
+fn snapshots_older_than_the_retention_window_are_pruned() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.env.ledger().set_sequence_number(1_000);
+    h.vault.deposit(&user, &h.token, &4_000);
+
+    // The next snapshot lands past the retention window, so the first one
+    // is dropped instead of being kept forever.
+    let later = 1_000 + SNAPSHOT_RETENTION_LEDGERS + 1;
+    h.env.ledger().set_sequence_number(later);
+    h.vault.deposit(&user, &h.token, &1_000);
+
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_000), None);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &(later - 1)), None);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &later), Some(5_000));
+}
+
+#[test]
+fn an_idle_pairs_snapshot_history_expires_with_its_temporary_entry() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.env.ledger().set_sequence_number(1_000);
+    h.vault.deposit(&user, &h.token, &4_000);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_000), Some(4_000));
+
+    // No balance change refreshes the entry, so past the retention window
+    // the temporary entry — and the history in it — is gone, while the
+    // balance itself is untouched.
+    h.env
+        .ledger()
+        .set_sequence_number(1_000 + SNAPSHOT_RETENTION_LEDGERS + 1);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_000), None);
+    assert_eq!(h.vault.balance(&user, &h.token), 4_000);
+}
+
+#[test]
+fn snapshot_history_is_capped_at_the_maximum() {
+    let h = setup();
+    let admin = h.vault.admin();
+    h.vault.set_snapshot_interval(&admin, &1);
+    let user = funded_user(&h, 100_000);
+    let start = 1_000u32;
+    let deposits = MAX_BALANCE_SNAPSHOTS + 6;
+
+    // One deposit per ledger, rolling the operation window over with the
+    // timestamp so the rate limit never binds.
+    for i in 0..deposits {
+        h.env.ledger().set_sequence_number(start + i);
+        h.env
+            .ledger()
+            .set_timestamp(u64::from(i) * VAULT_OPERATION_WINDOW_SECS);
+        h.vault.deposit(&user, &h.token, &100);
+    }
+
+    // Only the newest MAX_BALANCE_SNAPSHOTS survive: the first six
+    // snapshots were dropped from the front as later ones arrived.
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &(start + 5)), None);
+    assert_eq!(
+        h.vault.get_balance_at(&user, &h.token, &(start + 6)),
+        Some(700)
+    );
+    assert_eq!(
+        h.vault
+            .get_balance_at(&user, &h.token, &(start + deposits - 1)),
+        Some(i128::from(deposits) * 100)
+    );
+    h.env.as_contract(&h.vault_id, || {
+        let snapshots: soroban_sdk::Vec<BalanceSnapshot> = h
+            .env
+            .storage()
+            .temporary()
+            .get(&DataKey::BalanceSnapshots(user.clone(), h.token.clone()))
+            .unwrap();
+        assert_eq!(snapshots.len(), MAX_BALANCE_SNAPSHOTS);
+    });
 }

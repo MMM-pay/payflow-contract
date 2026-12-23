@@ -317,3 +317,50 @@ fn plan_deleted_layout() {
         },
     );
 }
+
+#[test]
+fn plan_expiry_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_expiry_set",
+        super::PlanExpirySet::spec_xdr(),
+        &super::PlanExpirySet {
+            merchant: address(&env),
+            plan_id: 7,
+            expiry_ledger: Some(123_456),
+        },
+    );
+}
+
+#[test]
+fn plan_expired_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_expired",
+        super::PlanExpired::spec_xdr(),
+        &super::PlanExpired {
+            merchant: address(&env),
+            plan_id: 7,
+            expiry_ledger: 123_456,
+        },
+    );
+}
+
+#[test]
+fn plan_metadata_updated_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_metadata_updated",
+        super::PlanMetadataUpdated::spec_xdr(),
+        &super::PlanMetadataUpdated {
+            merchant: address(&env),
+            plan_id: 7,
+            name_hash: Some(soroban_sdk::BytesN::from_array(&env, &[1; 32])),
+            description_hash: Some(soroban_sdk::BytesN::from_array(&env, &[2; 32])),
+            image_hash: None,
+        },
+    );
+}

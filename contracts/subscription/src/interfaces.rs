@@ -28,6 +28,9 @@ pub trait PlanRegistryInterface {
     /// Ledgers before a charge falls due at which `ChargeUpcoming` may be
     /// emitted for the plan's mandates; 0 means notices are off (#437).
     fn pre_charge_notice_ledgers(env: Env, plan_id: u64) -> u32;
+    /// Ledger sequence at which the plan stops accepting new subscribers;
+    /// `None` means it never expires (#479).
+    fn plan_expiry_ledger(env: Env, plan_id: u64) -> Option<u32>;
 }
 
 /// Debit side of `payflow-vault`.

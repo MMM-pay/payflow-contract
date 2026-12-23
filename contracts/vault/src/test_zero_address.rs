@@ -106,6 +106,13 @@ fn every_address_argument_refuses_the_zero_address() {
         );
         assert!(
             matches!(
+                c.try_set_snapshot_interval(&zero, &0u32),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "set_snapshot_interval accepted a zero `admin` ({strkey})"
+        );
+        assert!(
+            matches!(
                 c.try_withdraw(&zero, &real, &0i128),
                 Err(Ok(Error::ZeroAddress))
             ),

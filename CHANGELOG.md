@@ -78,6 +78,41 @@ change the contract interface.
 
 ### Added
 
+- **#481: vault balance snapshots.** The vault records a (user, token)
+  balance snapshot when a balance is written and at least
+  `snapshot_interval()` ledgers (default 17,280, about a day) have passed
+  since that pair's last one; the admin retunes or disables it with
+  `set_snapshot_interval(admin, interval_ledgers)` (event
+  `SnapshotIntervalSet`, `InvalidSnapshotInterval` 232 above 30 days).
+  `get_balance_at(user, token, ledger)` returns the newest snapshot at or
+  before a ledger, and `balance_snapshot_at` also reports when it was
+  taken; both return `None` when no snapshot reaches that far back.
+  Snapshots live in temporary storage: entries older than 30 days are
+  pruned, at most 64 are kept per pair, and an idle pair's history expires
+  with its temporary entry. New storage keys `SnapshotIntervalLedgers`
+  (instance) and `BalanceSnapshots` (temporary); regenerate bindings.
+- **#479: plan expiry by ledger.** `plan-registry:set_plan_expiry(merchant,
+  plan_id, Option<expiry_ledger>)` sets, moves or clears the ledger at
+  which a plan stops accepting new subscribers (event `PlanExpirySet`;
+  a past or current ledger is `InvalidExpiryLedger` 134). Read it with
+  `plan_expiry_ledger` / `plan_expired`. Subscribing at or after the expiry
+  fails with the subscription contract's new `PlanExpired` (372); mandates
+  opened before it keep charging. The first successful `get_plan` at or
+  after the expiry emits `PlanExpired` once — a rejected subscribe rolls
+  back, announcement included, so it cannot carry the event. The expiry is
+  a side key (`PlanExpiryLedger`, plus `PlanExpiryNotified`), not a `Plan`
+  field, so stored plans still decode; `delete_plan` removes both.
+  Interface change: the subscription contract's registry interface gains
+  `plan_expiry_ledger` (an older registry is read as never expiring).
+  Regenerate bindings.
+- **#474: plan metadata hashes.** `plan-registry:set_plan_metadata(merchant,
+  plan_id, PlanMetadata)` publishes SHA-256 hashes of a plan's off-chain
+  name, description and image (each optional, fixed at 32 bytes); the owner
+  may update them at any time and `plan_metadata(plan_id)` reads them back.
+  Emits `PlanMetadataUpdated` with the complete new set. Stored under the
+  side key `PlanMetadata`, not on `Plan`, so stored plans still decode;
+  `delete_plan` removes it. Regenerate bindings.
+
 - **subscription: `ChargeReceipt` event.** Emitted on every successful `charge`
   and for each mandate settled by `charge_batch`, alongside `Charged`. Carries
   the gross amount debited, protocol fee, keeper tip, referral, merchant net

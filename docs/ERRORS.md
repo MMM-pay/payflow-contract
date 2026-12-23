@@ -8,7 +8,7 @@ This page is the integration reference for the errors returned by the contracts 
 
 The Rust enums remain the source of truth: [plan-registry errors](../contracts/plan-registry/src/error.rs), [subscription errors](../contracts/subscription/src/error.rs), and [vault errors](../contracts/vault/src/error.rs). Error variants are append-only so existing client mappings remain stable.
 
-## Plan registry (101–133)
+## Plan registry (101–134)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -42,8 +42,9 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 128 | `InvalidToken` | The token address is the plan-registry or configured subscription contract itself. |
 | 129 | `InvalidAcceptedTokens` | A plan has no accepted tokens or lists the same token more than once. |
 | 133 | `SubscriptionCallFailed` | `delete_plan` could not cancel the plan's mandates through the subscription contract; nothing is deleted. |
+| 134 | `InvalidExpiryLedger` | `set_plan_expiry` was given an expiry ledger that is not in the future (#479). |
 
-## Subscription (301–371)
+## Subscription (301–372)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -114,8 +115,9 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 369 | `FeeDelayTooShort` | A fee change was scheduled sooner than the minimum delay allows. |
 | 370 | `NoPendingFee` | `activate_fee` was called with no fee change pending. |
 | 371 | `FeeNotEffective` | The pending fee change has not reached its `effective_at` ledger. |
+| 372 | `PlanExpired` | A new subscription was rejected because the plan's expiry ledger has been reached (#479); existing mandates keep charging. |
 
-## Vault (201–231)
+## Vault (201–232)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -147,5 +149,6 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 226 | `DuplicateReserve` | A bulk reserve update contains a mandate more than once. |
 | 230 | `CosignerNotSet` | `remove_withdrawal_cosigner` was called for a subscriber who has no co-signer. |
 | 231 | `InvalidCooldown` | The constructor was given a cooldown longer than 30 days of ledgers. |
+| 232 | `InvalidSnapshotInterval` | `set_snapshot_interval` was given an interval longer than 30 days of ledgers (#481). |
 
 When adding a new error, append it to the relevant enum and update this catalog in the same change. Clients should match on the numeric code and handle unknown future codes gracefully.

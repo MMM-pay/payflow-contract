@@ -227,3 +227,17 @@ fn cooldown_withdrawal_layout() {
         },
     );
 }
+
+#[test]
+fn snapshot_interval_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "snapshot_interval_set",
+        super::SnapshotIntervalSet::spec_xdr(),
+        &super::SnapshotIntervalSet {
+            admin: address(&env),
+            interval_ledgers: 17_280,
+        },
+    );
+}

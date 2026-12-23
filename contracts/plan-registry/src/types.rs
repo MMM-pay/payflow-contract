@@ -1,6 +1,12 @@
 //! Data types and storage keys for the plan registry contract.
 
-use soroban_sdk::{contracttype, Address, String, Symbol, Vec};
+// `PlanMetadata`'s fields all end in `_hash` on purpose: each is the digest
+// of the named off-chain content, not the content itself. The allow sits at
+// module level because `#[contracttype]` does not carry an item-level one
+// through its expansion.
+#![allow(clippy::struct_field_names)]
+
+use soroban_sdk::{contracttype, Address, BytesN, String, Symbol, Vec};
 
 /// `Plan` is defined once in `payflow-shared` and used by both this contract
 /// and the subscription contract that decodes it, so the two cannot drift.
@@ -113,4 +119,22 @@ pub struct PlanListing {
     pub active: bool,
     /// Taxonomy tags the merchant attached to the plan (#434).
     pub categories: Vec<String>,
+}
+
+/// Hashes of a plan's off-chain presentation metadata (#474): the display
+/// name, description and image a frontend shows for the plan, pinned by
+/// their SHA-256 digests so a subscriber can check that what they are shown
+/// is what the merchant published. Each hash is optional and fixed at 32
+/// bytes, so the stored entry is bounded however large the off-chain
+/// content is. The contract stores and announces the hashes only; it does
+/// not fetch or verify the content behind them.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanMetadata {
+    /// SHA-256 of the plan's display name, if the merchant published one.
+    pub name_hash: Option<BytesN<32>>,
+    /// SHA-256 of the plan's description, if the merchant published one.
+    pub description_hash: Option<BytesN<32>>,
+    /// SHA-256 of the plan's image, if the merchant published one.
+    pub image_hash: Option<BytesN<32>>,
 }

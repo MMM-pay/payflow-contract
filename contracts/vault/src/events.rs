@@ -223,3 +223,16 @@ pub struct CooldownWithdrawal {
     /// Ledger sequence at which the cooldown would have ended.
     pub cooldown_ends_at: u32,
 }
+
+/// Emitted when the admin changes how often balance snapshots are taken
+/// (#481). 0 disables snapshots; snapshots already taken stay readable
+/// until they expire.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SnapshotIntervalSet {
+    /// Admin that changed the setting.
+    #[topic]
+    pub admin: Address,
+    /// New minimum ledgers between snapshots of one (user, token) balance.
+    pub interval_ledgers: u32,
+}

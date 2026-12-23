@@ -101,6 +101,9 @@ pub enum Error {
     /// `__constructor` was given a cooldown above `MAX_COOLDOWN_LEDGERS`
     /// (#430).
     InvalidCooldown = 231,
+    /// `set_snapshot_interval` was given an interval above
+    /// `MAX_SNAPSHOT_INTERVAL_LEDGERS` (#481).
+    InvalidSnapshotInterval = 232,
 }
 
 impl From<Error> for ErrorCode {

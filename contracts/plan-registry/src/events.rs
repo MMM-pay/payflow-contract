@@ -248,3 +248,58 @@ pub struct PlanDeleted {
     /// mandate on the plan is cancelled.
     pub remaining: u32,
 }
+
+/// Emitted when a merchant sets, moves or clears a plan's expiry ledger
+/// (#479). `None` means the plan no longer expires.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanExpirySet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose expiry changed.
+    #[topic]
+    pub plan_id: u64,
+    /// Ledger sequence at which the plan stops accepting new subscribers,
+    /// or `None` when the expiry was cleared.
+    pub expiry_ledger: Option<u32>,
+}
+
+/// Emitted once, on the first successful `get_plan` at or after a plan's
+/// expiry ledger (#479), so indexers learn the plan has expired even though
+/// no transaction marks the moment itself. A subscribe attempt against the
+/// expired plan is rejected and rolled back, so it cannot carry this event;
+/// the next successful read emits it. Mandates opened before the expiry are
+/// unaffected and keep charging.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanExpired {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan that has expired.
+    #[topic]
+    pub plan_id: u64,
+    /// Ledger sequence at which the plan stopped accepting new subscribers.
+    pub expiry_ledger: u32,
+}
+
+/// Emitted when a merchant publishes or replaces a plan's metadata hashes
+/// (#474), carrying the complete new set so an indexer needs no follow-up
+/// read. A `None` hash means that piece of metadata is not published.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanMetadataUpdated {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose metadata changed.
+    #[topic]
+    pub plan_id: u64,
+    /// SHA-256 of the plan's display name, if published.
+    pub name_hash: Option<BytesN<32>>,
+    /// SHA-256 of the plan's description, if published.
+    pub description_hash: Option<BytesN<32>>,
+    /// SHA-256 of the plan's image, if published.
+    pub image_hash: Option<BytesN<32>>,
+}

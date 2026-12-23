@@ -68,4 +68,12 @@ pub enum DataKey {
     /// Ledger sequence at which the (user, token) exit window closes (#430).
     /// Temporary storage: it expires with the window it describes.
     CooldownEndsAt(Address, Address),
+    /// Ledgers between balance snapshots (#481). Instance storage; absent
+    /// means `DEFAULT_SNAPSHOT_INTERVAL_LEDGERS`, and a stored 0 disables
+    /// snapshots.
+    SnapshotIntervalLedgers,
+    /// Recent balance snapshots for (user, token), oldest first (#481).
+    /// Temporary storage: the whole list expires once no snapshot has been
+    /// taken for the retention window.
+    BalanceSnapshots(Address, Address),
 }

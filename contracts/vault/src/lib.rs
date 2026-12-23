@@ -28,6 +28,9 @@
 //! | `withdraw_to` | 1 (MinBalance) | 0 | 1 (Balance) | 1 (Balance) | Extends persistent TTL; token transfer |
 //! | `set_min_balance` | 1 (Admin) | 1 (MinBalance) | 0 | 0 | Admin only (#432), extends instance TTL |
 //! | `min_balance` | 1 (MinBalance) | 0 | 0 | 0 | |
+//! | `set_snapshot_interval` | 1 (Admin) | 1 (SnapshotIntervalLedgers) | 0 | 0 | Admin only (#481), extends instance TTL |
+//! | `snapshot_interval` | 1 (SnapshotIntervalLedgers) | 0 | 0 | 0 | |
+//! | `get_balance_at` / `balance_snapshot_at` | 0 | 0 | 0 | 0 | One temporary read (BalanceSnapshots) (#481) |
 //! | `withdraw_all` | 0 | 0 | 1 (Balance) | 1 (Balance) | Extends persistent TTL; token transfer |
 //! | `set_withdrawal_cosigner` | 0 | 0 | 1 (WithdrawalCosigner) | 1 (WithdrawalCosigner) | Subscriber auth, plus the current co-signer's when replacing one (#433) |
 //! | `remove_withdrawal_cosigner` | 0 | 0 | 1 (WithdrawalCosigner) | 1 (removes WithdrawalCosigner) | Subscriber and co-signer auth (#433) |
@@ -85,10 +88,13 @@ pub use error::Error;
 pub use events::{
     ContractUpgraded, CooldownWithdrawal, Debit, DelegatedDeposit, Deposit, DepositCapSet,
     EmergencyWithdraw, LargeWithdrawalThresholdSet, MinBalanceSet, OperatorSet, ReserveSet,
-    Withdraw, WithdrawTo, WithdrawalCosignerSet,
+    SnapshotIntervalSet, Withdraw, WithdrawTo, WithdrawalCosignerSet,
 };
 pub use payflow_shared::ContractHealth;
-pub use types::{DataKey, OperationWindow, ReserveUpdate, SpendLimit, SpendWindow, UpgradeRecord};
+pub use types::{
+    BalanceSnapshot, DataKey, OperationWindow, ReserveUpdate, SpendLimit, SpendWindow,
+    UpgradeRecord,
+};
 
 use soroban_sdk::{
     contract, contractimpl, token, Address, BytesN, ContractExecutable, Env, String, Vec,
@@ -137,18 +143,41 @@ pub const BPS_DENOMINATOR: u32 = 10_000;
 /// Maximum number of mandate reserves updated by one `set_reserves` call.
 pub const MAX_RESERVE_UPDATES: u32 = 50;
 
+/// Default minimum ledgers between balance snapshots of one (user, token)
+/// pair (#481): 24 hours at about 5 seconds a ledger. A vault upgraded in
+/// place, which has no stored interval, uses this until the admin sets one.
+pub const DEFAULT_SNAPSHOT_INTERVAL_LEDGERS: u32 = DAY_IN_LEDGERS;
+
+/// Longest snapshot interval the admin may set (#481): 30 days. A snapshot
+/// older than the retention window is pruned, so a longer interval could
+/// never keep two snapshots to compare.
+pub const MAX_SNAPSHOT_INTERVAL_LEDGERS: u32 = 30 * DAY_IN_LEDGERS;
+
+/// How long balance snapshots are kept (#481): 30 days of ledgers. Entries
+/// older than this are pruned when the next snapshot is taken, and the
+/// temporary entry holding them expires this long after the last snapshot,
+/// so an idle balance's history lapses instead of being kept forever.
+pub const SNAPSHOT_RETENTION_LEDGERS: u32 = 30 * DAY_IN_LEDGERS;
+
+/// Most snapshots kept for one (user, token) pair (#481). At the default
+/// daily interval the retention window holds about 30; the cap binds when
+/// the admin sets a short interval, keeping the entry — and every balance
+/// write that may rewrite it — bounded.
+pub const MAX_BALANCE_SNAPSHOTS: u32 = 64;
+
 #[allow(missing_docs)]
 mod contract {
     use super::{
-        contract, contractimpl, token, Address, BytesN, ContractExecutable, ContractHealth,
-        ContractUpgraded, CooldownWithdrawal, DataKey, Debit, DelegatedDeposit, Deposit,
-        DepositCapSet, EmergencyWithdraw, Env, Error, LargeWithdrawalThresholdSet, MinBalanceSet,
-        OperationWindow, OperatorSet, ReserveSet, ReserveUpdate, SpendLimit, SpendWindow, String,
-        UpgradeRecord, Vec, Withdraw, WithdrawTo, WithdrawalCosignerSet, BPS_DENOMINATOR,
-        DEFAULT_COOLDOWN_LEDGERS, DEFAULT_RESERVE_CAP_BPS, INSTANCE_BUMP, INSTANCE_THRESHOLD,
-        MAX_BALANCES_PER_CALL, MAX_COOLDOWN_LEDGERS, MAX_RESERVE_UPDATES,
-        MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP, PERSIST_THRESHOLD,
-        VAULT_OPERATION_WINDOW_SECS,
+        contract, contractimpl, token, Address, BalanceSnapshot, BytesN, ContractExecutable,
+        ContractHealth, ContractUpgraded, CooldownWithdrawal, DataKey, Debit, DelegatedDeposit,
+        Deposit, DepositCapSet, EmergencyWithdraw, Env, Error, LargeWithdrawalThresholdSet,
+        MinBalanceSet, OperationWindow, OperatorSet, ReserveSet, ReserveUpdate,
+        SnapshotIntervalSet, SpendLimit, SpendWindow, String, UpgradeRecord, Vec, Withdraw,
+        WithdrawTo, WithdrawalCosignerSet, BPS_DENOMINATOR, DEFAULT_COOLDOWN_LEDGERS,
+        DEFAULT_RESERVE_CAP_BPS, DEFAULT_SNAPSHOT_INTERVAL_LEDGERS, INSTANCE_BUMP,
+        INSTANCE_THRESHOLD, MAX_BALANCES_PER_CALL, MAX_BALANCE_SNAPSHOTS, MAX_COOLDOWN_LEDGERS,
+        MAX_RESERVE_UPDATES, MAX_SNAPSHOT_INTERVAL_LEDGERS, MAX_VAULT_OPERATIONS_PER_WINDOW,
+        PERSIST_BUMP, PERSIST_THRESHOLD, SNAPSHOT_RETENTION_LEDGERS, VAULT_OPERATION_WINDOW_SECS,
     };
     use payflow_common::load_instance_or_err;
 
@@ -628,6 +657,70 @@ mod contract {
         /// behind (#432). 0 means no minimum.
         pub fn min_balance(env: Env) -> i128 {
             Self::read_min_balance(&env)
+        }
+
+        /// Set how often balance snapshots are taken (#481): the minimum
+        /// ledgers between two snapshots of one (user, token) balance.
+        /// [`DEFAULT_SNAPSHOT_INTERVAL_LEDGERS`] (about a day) until the
+        /// admin sets one; `0` disables snapshots. Snapshots already taken
+        /// stay readable until they expire.
+        ///
+        /// A snapshot is taken when a balance is written — a deposit,
+        /// withdrawal or debit — and at least this many ledgers have passed
+        /// since that pair's last snapshot, so the first balance change
+        /// after snapshots are enabled is recorded at once and an idle
+        /// balance is not re-snapshotted. Read them back with
+        /// [`Vault::get_balance_at`].
+        ///
+        /// # Auth
+        /// Requires authorization from `admin`, which must be the configured
+        /// admin.
+        ///
+        /// # Events
+        /// Emits [`SnapshotIntervalSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
+        /// [`Error::InvalidSnapshotInterval`] if `interval_ledgers` exceeds
+        /// [`MAX_SNAPSHOT_INTERVAL_LEDGERS`].
+        ///
+        /// # Role
+        /// **admin** (#424).
+        pub fn set_snapshot_interval(
+            env: Env,
+            admin: Address,
+            interval_ledgers: u32,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
+            let configured: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            admin.require_auth();
+            if admin != configured {
+                return Err(Error::NotAdmin);
+            }
+            if interval_ledgers > MAX_SNAPSHOT_INTERVAL_LEDGERS {
+                return Err(Error::InvalidSnapshotInterval);
+            }
+
+            // Stored even when 0: an absent entry means the default, so
+            // disabling snapshots has to be recorded explicitly.
+            let i = env.storage().instance();
+            i.set(&DataKey::SnapshotIntervalLedgers, &interval_ledgers);
+            i.extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+
+            SnapshotIntervalSet {
+                admin,
+                interval_ledgers,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Minimum ledgers between balance snapshots of one (user, token)
+        /// pair (#481). 0 means snapshots are disabled.
+        pub fn snapshot_interval(env: Env) -> u32 {
+            Self::read_snapshot_interval(&env)
         }
 
         /// Return uncommitted funds to the subscriber. Always available: the vault
@@ -1395,6 +1488,48 @@ mod contract {
         /// not. See `unreserved_balance` for the part outside every reserve.
         pub fn balance(env: Env, user: Address, token: Address) -> i128 {
             Self::read_balance(&env, &user, &token)
+        }
+
+        /// The balance `user` held in `token` at `ledger`, from the newest
+        /// snapshot taken at or before it (#481), or `None` when no snapshot
+        /// reaches that far back: snapshots were disabled, the pair had not
+        /// changed balance yet, or the snapshot has expired or been pruned.
+        ///
+        /// This is the balance as of that snapshot, not a reconstruction of
+        /// every movement since: between snapshots the balance may have
+        /// moved and come back. [`Vault::balance_snapshot_at`] also reports
+        /// the ledger the answer was actually taken at.
+        pub fn get_balance_at(
+            env: Env,
+            user: Address,
+            token: Address,
+            ledger: u32,
+        ) -> Option<i128> {
+            Self::balance_snapshot_at(env, user, token, ledger).map(|snapshot| snapshot.balance)
+        }
+
+        /// The newest balance snapshot of (user, token) taken at or before
+        /// `ledger` (#481), with the ledger it was taken at, or `None` when
+        /// there is none. See [`Vault::get_balance_at`].
+        pub fn balance_snapshot_at(
+            env: Env,
+            user: Address,
+            token: Address,
+            ledger: u32,
+        ) -> Option<BalanceSnapshot> {
+            let snapshots: Vec<BalanceSnapshot> = env
+                .storage()
+                .temporary()
+                .get(&DataKey::BalanceSnapshots(user, token))?;
+            // Oldest first, so the answer is the last one not past `ledger`.
+            let mut found = None;
+            for snapshot in snapshots.iter() {
+                if snapshot.ledger > ledger {
+                    break;
+                }
+                found = Some(snapshot);
+            }
+            found
         }
 
         /// Balances of `user` for each token in `tokens`, in the same order as
@@ -2354,6 +2489,62 @@ mod contract {
             env.storage()
                 .persistent()
                 .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Self::maybe_snapshot_balance(env, user, token, amount);
+        }
+
+        /// The configured snapshot interval (#481); the default when the
+        /// admin has never set one, as on a vault upgraded in place.
+        fn read_snapshot_interval(env: &Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::SnapshotIntervalLedgers)
+                .unwrap_or(DEFAULT_SNAPSHOT_INTERVAL_LEDGERS)
+        }
+
+        /// Record `amount` as (user, token)'s balance snapshot when one is
+        /// due (#481): snapshots are enabled and at least the configured
+        /// interval has passed since the pair's last snapshot, so the first
+        /// balance change is recorded at once and later changes inside the
+        /// interval are not.
+        ///
+        /// The list lives in temporary storage with the retention window as
+        /// its TTL, refreshed on every snapshot: entries older than the
+        /// window are pruned here, the list is capped at
+        /// [`MAX_BALANCE_SNAPSHOTS`] oldest-first, and a pair that stops
+        /// changing balance lets the whole entry expire rather than paying
+        /// rent on its history forever.
+        fn maybe_snapshot_balance(env: &Env, user: &Address, token: &Address, amount: i128) {
+            let interval = Self::read_snapshot_interval(env);
+            if interval == 0 {
+                return;
+            }
+            let sequence = env.ledger().sequence();
+            let key = DataKey::BalanceSnapshots(user.clone(), token.clone());
+            let t = env.storage().temporary();
+            let mut snapshots: Vec<BalanceSnapshot> = t.get(&key).unwrap_or_else(|| Vec::new(env));
+            if let Some(last) = snapshots.last() {
+                if sequence.saturating_sub(last.ledger) < interval {
+                    return;
+                }
+            }
+            snapshots.push_back(BalanceSnapshot {
+                ledger: sequence,
+                balance: amount,
+            });
+            // Prune what the retention window no longer covers, then cap
+            // the length: both drop from the front, oldest first.
+            let oldest_kept = sequence.saturating_sub(SNAPSHOT_RETENTION_LEDGERS);
+            while snapshots
+                .first()
+                .is_some_and(|snapshot| snapshot.ledger < oldest_kept)
+            {
+                snapshots.remove(0);
+            }
+            while snapshots.len() > MAX_BALANCE_SNAPSHOTS {
+                snapshots.remove(0);
+            }
+            t.set(&key, &snapshots);
+            t.extend_ttl(&key, SNAPSHOT_RETENTION_LEDGERS, SNAPSHOT_RETENTION_LEDGERS);
         }
     }
 }

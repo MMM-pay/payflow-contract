@@ -377,8 +377,10 @@ mod contract {
         /// would let this mandate end before its plan's commitment,
         /// Returns [`Error::TokenNotAccepted`] if `token` is not accepted by the
         /// plan, [`Error::InvalidMaxTotal`] if `max_total < 0`,
-        /// [`Error::PlanInactive`] if the target plan is inactive, or
-        /// [`Error::NotInitialized`] if configuration keys are missing.
+        /// [`Error::PlanInactive`] if the target plan is inactive,
+        /// [`Error::PlanExpired`] if its expiry ledger has been reached
+        /// (#479), or [`Error::NotInitialized`] if configuration keys are
+        /// missing.
         pub fn subscribe(
             env: Env,
             subscriber: Address,
@@ -660,6 +662,18 @@ mod contract {
             // re-read the plan, so both checks only ever stop new sign-ups.
             if !plan.active || (plan.available_until != 0 && now >= plan.available_until) {
                 return Err(Error::PlanInactive);
+            }
+
+            // The same for a plan whose expiry ledger has been reached
+            // (#479). Rejecting here rolls the whole transaction back,
+            // including the registry's one-time `PlanExpired` announcement
+            // from the `get_plan` above, so that event fires on the first
+            // later access that succeeds. Mandates opened before the expiry
+            // never re-read it and keep charging.
+            if let Some(expiry) = Self::read_plan_expiry_ledger(&env, &registry, plan_id) {
+                if env.ledger().sequence() >= expiry {
+                    return Err(Error::PlanExpired);
+                }
             }
 
             // Seat cap (from #158): a plan with a non-zero `max_subscribers`
@@ -4034,6 +4048,18 @@ mod contract {
             match PlanRegistryClient::new(env, registry).try_plan_minimum_commitment(&plan_id) {
                 Ok(Ok(periods)) => periods,
                 _ => 0,
+            }
+        }
+
+        /// The plan's expiry ledger (#479), or `None` when it never expires.
+        /// Callers read the plan first, so the plan is known to exist: a
+        /// failure here means the registry predates `plan_expiry_ledger`,
+        /// which is read as no expiry so the two contracts can be upgraded
+        /// in either order.
+        fn read_plan_expiry_ledger(env: &Env, registry: &Address, plan_id: u64) -> Option<u32> {
+            match PlanRegistryClient::new(env, registry).try_plan_expiry_ledger(&plan_id) {
+                Ok(Ok(expiry)) => expiry,
+                _ => None,
             }
         }
 

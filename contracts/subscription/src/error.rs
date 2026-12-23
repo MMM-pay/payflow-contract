@@ -202,6 +202,10 @@ pub enum Error {
     NoPendingFee = 370,
     /// The pending fee change has not reached its `effective_at` ledger (#426).
     FeeNotEffective = 371,
+    /// A new subscription was rejected because the plan's expiry ledger has
+    /// been reached (#479). Mandates opened before the expiry are unaffected
+    /// and keep charging.
+    PlanExpired = 372,
 }
 
 impl From<Error> for ErrorCode {
