@@ -133,6 +133,10 @@ fn deposit_rejects_non_positive() {
         h.vault.try_deposit(&user, &h.token, &-5),
         Err(Ok(Error::InvalidAmount))
     );
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+    assert_eq!(h.token_client.balance(&user), 10_000);
+    assert_eq!(h.token_client.balance(&h.vault_id), 0);
+    assert!(h.env.events().all().events().is_empty());
 }
 
 #[test]
@@ -367,6 +371,31 @@ fn debit_pays_merchant_and_reduces_balance() {
 
     assert_eq!(h.vault.balance(&user, &h.token), 3_800);
     assert_eq!(h.token_client.balance(&merchant), 1_200);
+}
+
+#[test]
+fn debit_rejects_non_positive_amounts_without_moving_funds() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    let merchant = Address::generate(&h.env);
+    h.vault.deposit(&user, &h.token, &5_000);
+
+    for amount in [0, -1] {
+        assert_eq!(
+            h.vault.try_debit(&user, &h.token, &merchant, &amount),
+            Err(Ok(Error::InvalidAmount))
+        );
+        assert_eq!(
+            h.vault
+                .try_debit_mandate(&user, &h.token, &MANDATE_A, &merchant, &amount),
+            Err(Ok(Error::InvalidAmount))
+        );
+        assert!(h.env.events().all().events().is_empty());
+    }
+
+    assert_eq!(h.vault.balance(&user, &h.token), 5_000);
+    assert_eq!(h.token_client.balance(&merchant), 0);
+    assert_eq!(h.token_client.balance(&h.vault_id), 5_000);
 }
 
 /// Number of `Debit` events emitted during the most recent invocation.
