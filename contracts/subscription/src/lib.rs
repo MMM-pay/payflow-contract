@@ -148,10 +148,10 @@ pub use events::{
     Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeReceipt, ChargeUpcoming, Charged,
     CommittedRevenueChanged, ContractUpgraded, DiscountAttached, ExtraChargeCapChanged,
     ExtraCharged, FeeActivated, FeePending, MandateCancelled, MandateCompleted, MandateDeleted,
-    MandateEnded, MandateTransferred, MandateUpdated, MarkedPastDue, MaxChargesChanged,
-    OperatorChanged, PartialCharge, PastDueExpired, PauseChanged, ProtocolPauseChanged,
-    ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged, Subscribed, Upgraded,
-    UsageReported,
+    MandateEnded, MandateTransferred, MandateUpdated, MandateUpgraded, MarkedPastDue,
+    MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
+    ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged,
+    Subscribed, Upgraded, UsageReported,
 };
 pub use interfaces::{PlanRegistryClient, VaultClient};
 pub use types::{
@@ -255,16 +255,17 @@ mod contract {
         ContractHealth, ContractUpgraded, DataKey, DiscountAttached, Env, Error, EstimatedEnd,
         ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending, LegacyMandate, Mandate,
         MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded, MandateStatus,
-        MandateSummary, MandateTerms, MandateTransferred, MandateUpdated, MarkedPastDue,
-        MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
-        PendingFee, PendingMandateTransfer, Plan, PlanChargeTerms, PlanRegistryClient,
-        PlanSnapshot, ProrationQuote, ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused,
-        ReferralPaid, Refunded, SeatsChanged, String, Subscribed, Symbol, TryFromVal,
-        UpgradeRecord, Upgraded, UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR,
-        CANCELLED_PLAN_DELETED, CANCEL_REASON_NONE, CLOSED_SLOT_WORD_BITS, DEFAULT_CHARGE_BATCH,
-        DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_CANCEL_REASON,
-        MAX_CHARGE_BATCH, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE, MAX_PLAN_CANCEL_PAGE,
-        MAX_REFERRAL_BPS, MAX_START_OFFSET, PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
+        MandateSummary, MandateTerms, MandateTransferred, MandateUpdated, MandateUpgraded,
+        MarkedPastDue, MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired,
+        PauseChanged, PendingFee, PendingMandateTransfer, Plan, PlanChargeTerms,
+        PlanRegistryClient, PlanSnapshot, ProrationQuote, ProtocolPauseChanged, ProtocolPaused,
+        ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged, String, Subscribed, Symbol,
+        TryFromVal, UpgradeRecord, Upgraded, UsageReported, Val, VaultClient, Vec,
+        BPS_DENOMINATOR, CANCELLED_PLAN_DELETED, CANCEL_REASON_NONE, CLOSED_SLOT_WORD_BITS,
+        DEFAULT_CHARGE_BATCH, DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP, INSTANCE_THRESHOLD,
+        MAX_CANCEL_REASON, MAX_CHARGE_BATCH, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE,
+        MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET, PERSIST_BUMP,
+        PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
     };
     use payflow_common::{
         estimated_last_due, load_instance_or_err, load_or_err, next_due_at, prorated_upgrade,
@@ -1684,7 +1685,7 @@ mod contract {
         /// Requires authorization from `subscriber`.
         ///
         /// # Events
-        /// Emits [`MandateUpdated`] and [`Upgraded`].
+        /// Emits [`MandateUpdated`], [`Upgraded`] and [`MandateUpgraded`].
         ///
         /// # Errors
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
@@ -1701,16 +1702,48 @@ mod contract {
             mandate_id: u64,
             new_plan_id: u64,
         ) -> Result<(), Error> {
-            payflow_common::validate_address(&env, &subscriber, Error::InvalidAddress)?;
-            subscriber.require_auth();
-            Self::require_not_protocol_paused(&env)?;
+            Self::do_upgrade(&env, &subscriber, mandate_id, new_plan_id)?;
+            Ok(())
+        }
 
-            let mut mandate = Self::read_mandate(&env, mandate_id)?;
-            if mandate.subscriber != subscriber {
+        /// Move a mandate onto another plan and return the prorated credit.
+        ///
+        /// Same behaviour, authorization, events and errors as
+        /// [`upgrade`](Self::upgrade). The return value is the prorated credit
+        /// collected for the unused part of the current billing period and
+        /// applied to the new plan (zero for a downgrade or when the share
+        /// truncates to zero).
+        ///
+        /// # Auth
+        /// Requires authorization from `subscriber`.
+        ///
+        /// # Events
+        /// Emits [`MandateUpdated`], [`Upgraded`] and [`MandateUpgraded`].
+        pub fn upgrade_mandate(
+            env: Env,
+            subscriber: Address,
+            mandate_id: u64,
+            new_plan_id: u64,
+        ) -> Result<i128, Error> {
+            Self::do_upgrade(&env, &subscriber, mandate_id, new_plan_id)
+        }
+
+        fn do_upgrade(
+            env: &Env,
+            subscriber: &Address,
+            mandate_id: u64,
+            new_plan_id: u64,
+        ) -> Result<i128, Error> {
+            payflow_common::validate_address(env, subscriber, Error::InvalidAddress)?;
+            subscriber.require_auth();
+            Self::require_not_protocol_paused(env)?;
+
+            let mut mandate = Self::read_mandate(env, mandate_id)?;
+            if mandate.subscriber != *subscriber {
                 return Err(Error::NotSubscriber);
             }
 
-            let (plan, charged) = Self::plan_upgrade(&env, &mandate, new_plan_id)?;
+            let (plan, charged) = Self::plan_upgrade(env, &mandate, new_plan_id)?;
             let old_plan_id = mandate.plan_id;
             let old_amount = mandate.amount;
 
@@ -1724,15 +1757,15 @@ mod contract {
                     / BPS_DENOMINATOR;
                 let merchant_gross = charged - fee;
 
-                let vault_addr: Address = Self::cfg_address(&env, DataKey::Vault)?;
-                let fee_to: Address = Self::cfg_address(&env, DataKey::FeeTo)?;
-                let vault = VaultClient::new(&env, &vault_addr);
+                let vault_addr: Address = Self::cfg_address(env, DataKey::Vault)?;
+                let fee_to: Address = Self::cfg_address(env, DataKey::FeeTo)?;
+                let vault = VaultClient::new(env, &vault_addr);
                 // The prorated difference is settled the same way a charge is:
                 // merchant share and protocol fee from one debit, drawing on
                 // this mandate's reserve (#295) first.
                 if vault
                     .try_debit_split_mandate(
-                        &subscriber,
+                        subscriber,
                         &mandate.token,
                         &mandate_id,
                         &mandate.merchant,
@@ -1754,12 +1787,12 @@ mod contract {
             // and take one on the new plan. Guarded above so the counts stay
             // right and a full target plan was already rejected.
             if new_plan_id != old_plan_id {
-                Self::plan_open_dec(&env, old_plan_id);
-                Self::plan_open_inc(&env, new_plan_id);
+                Self::plan_open_dec(env, old_plan_id);
+                Self::plan_open_inc(env, new_plan_id);
                 // `plan_mandates` lists sign-ups only; deleting the new plan
                 // must find the mandates that moved onto it as well (#428).
                 Self::index_push(
-                    &env,
+                    env,
                     DataKey::PlanMovedCount(new_plan_id),
                     |i| DataKey::PlanMoved(new_plan_id, i),
                     mandate_id,
@@ -1775,18 +1808,18 @@ mod contract {
                 amount: plan.amount,
                 period: plan.period,
             };
-            Self::write_mandate(&env, &mandate);
+            Self::write_mandate(env, &mandate);
 
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
             }
-            .publish(&env);
+            .publish(env);
 
             Upgraded {
                 mandate_id,
-                subscriber,
-                merchant: mandate.merchant,
+                subscriber: subscriber.clone(),
+                merchant: mandate.merchant.clone(),
                 old_plan_id,
                 new_plan_id,
                 old_amount,
@@ -1795,14 +1828,29 @@ mod contract {
                 period: plan.period,
                 next_charge: mandate.next_charge,
             }
-            .publish(&env);
+            .publish(env);
 
-            Self::recompute_committed_revenue(&env, old_plan_id);
+            MandateUpgraded {
+                mandate_id,
+                subscriber: subscriber.clone(),
+                merchant: mandate.merchant.clone(),
+                old_plan_id,
+                new_plan_id,
+                old_amount,
+                new_amount: plan.amount,
+                credit: charged,
+                credit_amount: charged,
+                period: plan.period,
+                next_charge: mandate.next_charge,
+            }
+            .publish(env);
+
+            Self::recompute_committed_revenue(env, old_plan_id);
             if new_plan_id != old_plan_id {
-                Self::recompute_committed_revenue(&env, new_plan_id);
+                Self::recompute_committed_revenue(env, new_plan_id);
             }
 
-            Ok(())
+            Ok(charged)
         }
 
         /// Terminate a mandate permanently. Only the subscriber may do this, and
@@ -2889,6 +2937,29 @@ mod contract {
                 },
                 retry_at: Self::retry_ends_at(m.next_charge, retry_window_ledgers),
             })
+        }
+
+        /// Pure view function for the prorated upgrade credit.
+        ///
+        /// Returns the amount collected for the unused part of the current
+        /// billing period when moving from `old_amount` to `new_amount`:
+        /// `(new_amount - old_amount) * remaining / old_period`, truncated
+        /// towards zero. It reads no storage, emits no events and requires no
+        /// authorization, so a client can compute a quote offline.
+        ///
+        /// # Errors
+        /// Returns [`Error::AmountOverflow`] if the multiplication overflows.
+        pub fn calculate_proration(
+            env: Env,
+            old_amount: i128,
+            new_amount: i128,
+            old_period: u64,
+            next_charge: u64,
+            now: u64,
+        ) -> Result<i128, Error> {
+            let _ = env;
+            prorated_upgrade(old_amount, new_amount, old_period, next_charge, now)
+                .ok_or(Error::AmountOverflow)
         }
 
         /// Read-only preview of what `upgrade` to `new_plan_id` would charge

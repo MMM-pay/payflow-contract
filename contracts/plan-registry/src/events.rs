@@ -183,6 +183,22 @@ pub struct PlanCategoriesSet {
     pub categories: Vec<String>,
 }
 
+/// Emitted when a merchant sets or replaces a plan's discovery tags through
+/// `set_plan_tags`. The tags are the same list stored as `categories`, so
+/// `list_plans` can filter on them.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTagsSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose tags changed.
+    #[topic]
+    pub plan_id: u64,
+    /// The plan's complete new tag list.
+    pub tags: Vec<String>,
+}
+
 /// Emitted when a merchant changes how many ledgers before a charge falls due
 /// subscribers on the plan may be notified (#437). 0 turns notices off.
 #[contractevent]

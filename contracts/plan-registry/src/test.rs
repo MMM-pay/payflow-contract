@@ -6506,6 +6506,51 @@ fn set_plan_categories_requires_merchant_auth() {
 }
 
 #[test]
+fn set_plan_tags_stores_tags_and_filters_the_catalogue() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let tagged = create_test_plan(&env, &client, &merchant, &token);
+    let other = create_test_plan(&env, &client, &merchant, &token);
+    let wanted = tags(&env, &["saas", "media"]);
+
+    client.set_plan_tags(&merchant, &tagged, &wanted);
+
+    assert_eq!(client.plan_tags(&tagged), wanted);
+    assert_eq!(client.get_plan(&tagged).categories, wanted);
+    assert!(client.plan_tags(&other).is_empty());
+    assert_eq!(
+        listed_ids(&client.list_plans_by_tag(&String::from_str(&env, "saas"), &1, &50)),
+        std::vec![tagged]
+    );
+    assert_eq!(
+        event_names_since(&env, 0),
+        std::vec!["plan_tags_set"]
+    );
+
+    // Clearing tags removes the plan from the filtered listing.
+    client.set_plan_tags(&merchant, &tagged, &Vec::new(&env));
+    assert!(client
+        .list_plans_by_tag(&String::from_str(&env, "saas"), &1, &50)
+        .is_empty());
+}
+
+#[test]
+fn set_plan_tags_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_tags(&merchant, &id, &tags(&env, &["saas"]))
+        .is_err());
+    env.mock_all_auths();
+    assert!(client.plan_tags(&id).is_empty());
+}
+
+#[test]
 fn create_plans_publishes_and_validates_categories() {
     let (env, client, _) = setup();
     let merchant = Address::generate(&env);
