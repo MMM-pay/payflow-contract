@@ -4837,6 +4837,491 @@ fn fuzz_plan_ids_are_never_reused_after_retirement() {
     assert_eq!(fresh, next_id);
 }
 
+// ---------------------------------------------------------------------------
+// #220: plan id monotonicity under interleaved creates
+// ---------------------------------------------------------------------------
+//
+// Soroban serialises contract calls, so a create that races another is seen
+// here as calls interleaved with reads and with failed calls. Across all of
+// them `next_plan_id` must never repeat an id or move backwards: every
+// successful create takes the id the counter names, advances it by the number
+// of plans written, and no failed or unauthorised call moves it at all.
+
+/// Deterministically interleave single and batch creates from three merchants.
+/// Each success must claim exactly the counter's value before the call and
+/// leave the counter strictly forward; issued ids are unique and resolve to
+/// the plans that own them.
+#[test]
+fn next_plan_id_is_monotonic_across_interleaved_create_calls() {
+    let (env, client, _admin) = setup();
+    let merchants = [
+        Address::generate(&env),
+        Address::generate(&env),
+        Address::generate(&env),
+    ];
+    let token = Address::generate(&env);
+    let mut issued: std::vec::Vec<(u64, Address)> = std::vec::Vec::new();
+    let mut expected_next = 1u64;
+
+    for round in 0..32u64 {
+        let merchant = &merchants[usize::try_from(round).unwrap() % merchants.len()];
+        let before = client.next_plan_id();
+        assert_eq!(
+            before, expected_next,
+            "counter drifted before round {round}"
+        );
+        assert!(
+            issued.iter().all(|(seen, _)| *seen < before),
+            "counter regressed or repeated an issued id before round {round}"
+        );
+
+        if round % 4 == 2 {
+            let count = 1 + (round % u64::from(MAX_BATCH_PLANS));
+            let mut batch = Vec::new(&env);
+            for i in 0..count {
+                batch.push_back(batch_plan(
+                    &env,
+                    &token,
+                    1_000 + i128::from(i),
+                    "Interleaved",
+                ));
+            }
+            let ids = client.create_plans(merchant, &batch);
+            assert_eq!(ids.len(), u32::try_from(count).unwrap());
+            for (i, id) in ids.iter().enumerate() {
+                assert_eq!(
+                    id,
+                    before + i as u64,
+                    "batch in round {round} skipped or repeated an id"
+                );
+                assert!(
+                    issued.iter().all(|(seen, _)| *seen != id),
+                    "plan id {id} was issued twice in round {round}"
+                );
+                issued.push((id, merchant.clone()));
+            }
+            expected_next = before + count;
+        } else {
+            let id = simple_plan(&env, &client, merchant, &token);
+            assert_eq!(
+                id, before,
+                "single create in round {round} did not take the counter value"
+            );
+            assert!(
+                issued.iter().all(|(seen, _)| *seen != id),
+                "plan id {id} was issued twice in round {round}"
+            );
+            issued.push((id, merchant.clone()));
+            expected_next = before + 1;
+        }
+
+        let after = client.next_plan_id();
+        assert_eq!(after, expected_next);
+        assert!(
+            after > before,
+            "counter did not advance after round {round}"
+        );
+        assert_eq!(issued.len() as u64, after - 1);
+    }
+
+    // Every issued id is unique, resolves to its own plan, and is owned by
+    // the merchant that published it.
+    for (i, (id, owner)) in issued.iter().enumerate() {
+        assert!(
+            issued[..i].iter().all(|(seen, _)| seen != id),
+            "plan id {id} was reissued"
+        );
+        let plan = client.get_plan(id);
+        assert_eq!(plan.id, *id);
+        assert_eq!(&plan.merchant, owner);
+    }
+    let sequence: std::vec::Vec<u64> = issued.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        sequence,
+        (1..=issued.len() as u64).collect::<std::vec::Vec<u64>>()
+    );
+    assert_eq!(client.next_plan_id(), issued.len() as u64 + 1);
+}
+
+/// Unauthorised single and batch creates, and creates signed by a wrong
+/// signer, must fail without consuming an id. Valid creates on both sides of
+/// the failures keep consecutive ids.
+#[test]
+fn next_plan_id_does_not_advance_on_unauthorized_create_calls() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let name = String::from_str(&env, "Pro Monthly");
+    let desc = String::from_str(&env, "");
+    let params = batch_plan(&env, &token, 1_000, "Auth");
+
+    let first = create_test_plan(&env, &client, &merchant, &token);
+    assert_eq!(first, 1);
+    let before = client.next_plan_id();
+    assert_eq!(before, 2);
+
+    // Drop every mocked authorization: neither create entry point may move
+    // the counter.
+    env.set_auths(&[]);
+    assert!(client
+        .try_create_plan(
+            &merchant,
+            &soroban_sdk::vec![&env, token.clone()],
+            &1_000,
+            &604_800,
+            &name,
+            &desc,
+            &0u32,
+            &Symbol::new(&env, ""),
+            &String::from_str(&env, ""),
+            &0u64,
+            &0u32,
+            &None::<Address>,
+            &0u32,
+            &None::<u32>,
+        )
+        .is_err());
+    assert_eq!(client.next_plan_id(), before);
+    assert!(client
+        .try_create_plans(&merchant, &soroban_sdk::vec![&env, params.clone()])
+        .is_err());
+    assert_eq!(client.next_plan_id(), before);
+    assert_eq!(client.merchant_plan_count(&merchant), 1);
+
+    // A wrong signer cannot consume an id either.
+    let attacker = Address::generate(&env);
+    let accepted_tokens = soroban_sdk::vec![&env, token.clone()];
+    env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &client.address,
+            fn_name: "create_plan",
+            args: create_plan_auth_args(&env, &merchant, &accepted_tokens, &name, &desc),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(client
+        .try_create_plan(
+            &merchant,
+            &accepted_tokens,
+            &1_000,
+            &604_800,
+            &name,
+            &desc,
+            &0u32,
+            &Symbol::new(&env, ""),
+            &String::from_str(&env, ""),
+            &0u64,
+            &0u32,
+            &None::<Address>,
+            &0u32,
+            &None::<u32>,
+        )
+        .is_err());
+    assert_eq!(client.next_plan_id(), before);
+
+    // With the merchant's authorization restored, the next ids are exactly
+    // the ones the failed calls did not consume: no gap and no repeat.
+    env.mock_all_auths();
+    let next_single = simple_plan(&env, &client, &merchant, &token);
+    assert_eq!(next_single, before);
+    assert_eq!(client.next_plan_id(), before + 1);
+
+    let batch = soroban_sdk::vec![
+        &env,
+        batch_plan(&env, &token, 2_000, "After auth"),
+        batch_plan(&env, &token, 3_000, "After auth"),
+    ];
+    let ids = client.create_plans(&merchant, &batch);
+    assert_eq!(ids, soroban_sdk::vec![&env, before + 1, before + 2]);
+    assert_eq!(client.next_plan_id(), before + 3);
+    assert_eq!(client.merchant_plan_count(&merchant), 4);
+}
+
+/// Validation failures, empty or oversized batches, and a batch with one bad
+/// plan must leave `next_plan_id` untouched, and later valid creates must
+/// continue the sequence with no gap or regression.
+#[test]
+fn next_plan_id_does_not_advance_when_create_input_is_invalid() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let mut previous = client.next_plan_id();
+    let mut expected_next = previous;
+
+    // The counter is checked immediately after every failed call, so it can
+    // neither move backwards nor consume an id.
+    let assert_unchanged = |client: &PlanRegistryClient, previous: &mut u64| {
+        let now = client.next_plan_id();
+        assert!(*previous <= now, "counter regressed after a failed create");
+        assert_eq!(now, *previous, "a failed create consumed an id");
+    };
+
+    // create_plan validation failures.
+    let bad_amount = client.try_create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &0,
+        &604_800,
+        &String::from_str(&env, "Plan"),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    assert_eq!(bad_amount, Err(Ok(Error::InvalidAmount)));
+    assert_unchanged(&client, &mut previous);
+
+    let bad_period = client.try_create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &1_000,
+        &(MIN_PERIOD - 1),
+        &String::from_str(&env, "Plan"),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    assert_eq!(bad_period, Err(Ok(Error::InvalidPeriod)));
+    assert_unchanged(&client, &mut previous);
+
+    let too_long = "x".repeat(MAX_NAME_LEN as usize + 1);
+    let bad_name = client.try_create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &1_000,
+        &604_800,
+        &String::from_str(&env, &too_long),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    assert_eq!(bad_name, Err(Ok(Error::NameTooLong)));
+    assert_unchanged(&client, &mut previous);
+
+    let bad_keeper = client.try_create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &1_000,
+        &604_800,
+        &String::from_str(&env, "Plan"),
+        &String::from_str(&env, ""),
+        &(MAX_KEEPER_BPS + 1),
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    assert_eq!(bad_keeper, Err(Ok(Error::KeeperBpsTooHigh)));
+    assert_unchanged(&client, &mut previous);
+
+    let no_tokens = client.try_create_plan(
+        &merchant,
+        &Vec::new(&env),
+        &1_000,
+        &604_800,
+        &String::from_str(&env, "Plan"),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    assert_eq!(no_tokens, Err(Ok(Error::InvalidAcceptedTokens)));
+    assert_unchanged(&client, &mut previous);
+
+    let duplicate_tokens = client.try_create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone(), token.clone()],
+        &1_000,
+        &604_800,
+        &String::from_str(&env, "Plan"),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    assert_eq!(duplicate_tokens, Err(Ok(Error::InvalidAcceptedTokens)));
+    assert_unchanged(&client, &mut previous);
+
+    // create_plans batch failures.
+    assert_eq!(
+        client.try_create_plans(&merchant, &Vec::new(&env)),
+        Err(Ok(Error::EmptyBatch))
+    );
+    assert_unchanged(&client, &mut previous);
+
+    let mut oversized = Vec::new(&env);
+    for _ in 0..=MAX_BATCH_PLANS {
+        oversized.push_back(batch_plan(&env, &token, 1_000, "Too many"));
+    }
+    assert_eq!(
+        client.try_create_plans(&merchant, &oversized),
+        Err(Ok(Error::BatchTooLarge))
+    );
+    assert_unchanged(&client, &mut previous);
+
+    let mixed_batch = soroban_sdk::vec![
+        &env,
+        batch_plan(&env, &token, 1_000, "Valid"),
+        batch_plan(&env, &token, 0, "Invalid"),
+    ];
+    assert_eq!(
+        client.try_create_plans(&merchant, &mixed_batch),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert_unchanged(&client, &mut previous);
+    assert_eq!(client.merchant_plan_count(&merchant), 0);
+    assert_eq!(
+        client.try_get_plan(&expected_next),
+        Err(Ok(Error::PlanNotFound))
+    );
+
+    // A valid create after all the failures takes exactly the next id, and a
+    // later valid create follows it.
+    let first_valid = simple_plan(&env, &client, &merchant, &token);
+    assert_eq!(first_valid, expected_next);
+    expected_next += 1;
+    assert_eq!(client.next_plan_id(), expected_next);
+    assert!(expected_next > previous);
+    previous = expected_next;
+    assert_unchanged(&client, &mut previous);
+
+    let second_valid = simple_plan(&env, &client, &merchant, &token);
+    assert_eq!(second_valid, expected_next);
+    assert_eq!(client.next_plan_id(), expected_next + 1);
+}
+
+/// Before the subscription contract is configured, both create entry points
+/// fail with `NotInitialized` and leave the counter at its starting value; a
+/// valid create after wiring takes id 1, with no gap.
+#[test]
+fn next_plan_id_does_not_advance_before_registry_is_wired() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let contract = env.register(PlanRegistry, (admin,));
+    let client = PlanRegistryClient::new(&env, &contract);
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    assert_eq!(client.next_plan_id(), 1);
+    let params = batch_plan(&env, &token, 1_000, "Unwired");
+    assert_eq!(
+        client.try_create_plan(
+            &merchant,
+            &soroban_sdk::vec![&env, token.clone()],
+            &1_000,
+            &604_800,
+            &String::from_str(&env, "Unwired"),
+            &String::from_str(&env, ""),
+            &0,
+            &Symbol::new(&env, ""),
+            &String::from_str(&env, ""),
+            &0u64,
+            &0u32,
+            &None::<Address>,
+            &0u32,
+            &None::<u32>,
+        ),
+        Err(Ok(Error::NotInitialized))
+    );
+    assert_eq!(
+        client.try_create_plans(&merchant, &soroban_sdk::vec![&env, params]),
+        Err(Ok(Error::NotInitialized))
+    );
+    assert_eq!(client.next_plan_id(), 1);
+
+    client.set_subscription_contract(&Address::generate(&env));
+    let first = simple_plan(&env, &client, &merchant, &token);
+    assert_eq!(first, 1);
+    assert_eq!(client.next_plan_id(), 2);
+}
+
+/// At the top of the `u64` range the counter advances to `u64::MAX` and then
+/// refuses further creates with `PlanIdOverflow`. It never wraps to 0 and
+/// never repeats an id, and a batch that would overflow writes nothing.
+#[test]
+fn next_plan_id_does_not_wrap_when_exhausted() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    // Seed the counter at the last two representable ids, as a registry with
+    // a long history of creates would reach.
+    set_next_plan_id(&env, &client, u64::MAX - 1);
+
+    let last_single = simple_plan(&env, &client, &merchant, &token);
+    assert_eq!(last_single, u64::MAX - 1);
+    assert_eq!(client.next_plan_id(), u64::MAX);
+
+    // A single create at the exhausted counter fails and leaves it un-advanced.
+    assert_eq!(
+        client.try_create_plan(
+            &merchant,
+            &soroban_sdk::vec![&env, token.clone()],
+            &1_000,
+            &604_800,
+            &String::from_str(&env, "Overflow"),
+            &String::from_str(&env, ""),
+            &0,
+            &Symbol::new(&env, ""),
+            &String::from_str(&env, ""),
+            &0u64,
+            &0u32,
+            &None::<Address>,
+            &0u32,
+            &None::<u32>,
+        ),
+        Err(Ok(Error::PlanIdOverflow))
+    );
+    assert_eq!(client.next_plan_id(), u64::MAX);
+    assert_eq!(client.merchant_plan_count(&merchant), 1);
+
+    // A batch that would carry the counter past u64::MAX writes nothing.
+    let batch = soroban_sdk::vec![
+        &env,
+        batch_plan(&env, &token, 1_000, "Overflow A"),
+        batch_plan(&env, &token, 2_000, "Overflow B"),
+    ];
+    assert_eq!(
+        client.try_create_plans(&merchant, &batch),
+        Err(Ok(Error::PlanIdOverflow))
+    );
+    assert_eq!(client.next_plan_id(), u64::MAX);
+    assert_eq!(client.merchant_plan_count(&merchant), 1);
+    assert_eq!(client.try_get_plan(&u64::MAX), Err(Ok(Error::PlanNotFound)));
+}
+
 // ---- #288: per-plan settlement token surfaced in listings ----
 
 fn mixed_token_catalogue() -> (Env, PlanRegistryClient<'static>, Address, Address, Address) {
