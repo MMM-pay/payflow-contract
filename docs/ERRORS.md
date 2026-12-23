@@ -43,7 +43,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 129 | `InvalidAcceptedTokens` | A plan has no accepted tokens or lists the same token more than once. |
 | 133 | `SubscriptionCallFailed` | `delete_plan` could not cancel the plan's mandates through the subscription contract; nothing is deleted. |
 
-## Subscription (301–371)
+## Subscription (301–372)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 324 | `PauseExpired` | An operation requires a currently valid pause, but it has expired. |
 | 325 | `BatchTooLarge` | A batch exceeds the contract's maximum size. |
 | 326 | `EmptyBatch` | A batch operation was submitted without items. |
-| 327 | `InvalidStart` | The supplied start time is invalid. |
+| 327 | `InvalidStart` | The supplied start time is invalid, or `start_ledger` is before the current ledger sequence (#508). |
 | 328 | `InvalidCancelReason` | The cancellation reason is not recognized or allowed. |
 | 329 | `InvalidSubscriberIndex` | The subscriber index is outside the mandate's subscriber list. |
 | 330 | `NoPendingTransfer` | No subscriber transfer is pending. |
@@ -114,6 +114,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 369 | `FeeDelayTooShort` | A fee change was scheduled sooner than the minimum delay allows. |
 | 370 | `NoPendingFee` | `activate_fee` was called with no fee change pending. |
 | 371 | `FeeNotEffective` | The pending fee change has not reached its `effective_at` ledger. |
+| 372 | `NotYetActive` | `charge`, `charge_extra`, `flag_failed_charge` or `mark_past_due` ran before the mandate's `start_ledger` (#508). |
 
 ## Vault (201–231)
 

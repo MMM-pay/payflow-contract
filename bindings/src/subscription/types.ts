@@ -339,7 +339,11 @@ export const Error = {
   /**
    * The pending fee change has not reached its `effective_at` ledger (#426).
    */
-  371 : { message: "FeeNotEffective" }
+  371 : { message: "FeeNotEffective" },
+  /**
+   * `charge` was attempted before the mandate's activation ledger (#508).
+   */
+  372 : { message: "NotYetActive" }
 }
 
 /**
@@ -487,6 +491,13 @@ export interface Mandate {
    * `amount` already equals the per-seat price multiplied by this value.
    */
   seats: number;
+  /**
+   * First ledger sequence at which this mandate may be charged (#508).
+   * `None` means the mandate was active from creation. A mandate with a
+   * future activation ledger rejects `charge` with `NotYetActive` before
+   * that ledger, and emits `MandateActivated` on its first settled charge.
+   */
+  start_ledger: number | null;
   /**
    * Current lifecycle state of the mandate.
    */
@@ -1137,6 +1148,38 @@ export interface SubscribedEvent {
      * Minimum number of billing periods frozen into this mandate.
      */
     minimum_commitment?: number;
+    /**
+     * First ledger sequence at which the mandate may be charged (#508), or
+     * `None` when the mandate is active from creation.
+     */
+    start_ledger?: number | null;
+  };
+}
+
+/**
+ * Emitted once, on the first settled charge of a mandate created with a
+ * future activation ledger (#508). Mandates created without one are active
+ * from creation and never emit this event.
+ */
+export interface MandateActivatedEvent {
+  name: "MandateActivated";
+  data: {
+    /**
+     * ID of the activated mandate.
+     */
+    mandate_id: bigint;
+    /**
+     * Account of the subscriber.
+     */
+    subscriber: string;
+    /**
+     * Ledger sequence at which the mandate was scheduled to activate.
+     */
+    start_ledger?: number;
+    /**
+     * Ledger sequence in which the activating charge settled.
+     */
+    ledger?: number;
   };
 }
 
@@ -1899,5 +1942,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
+    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCancelledEvent | MandateActivatedEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
     

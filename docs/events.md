@@ -357,6 +357,17 @@ Emitted when the admin schedules a protocol fee change (#426). A later `FeePendi
 | `new_fee_bps` | `u32` |  | Protocol fee in basis points from `effective_at` on. |
 | `effective_at` | `u64` |  | First ledger sequence at which the new fee applies. |
 
+### `MandateActivated` (`mandate_activated`)
+
+Emitted once, on the first settled charge of a mandate created with a future activation ledger (#508). Mandates created without one are active from creation and never emit this event.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the activated mandate. |
+| `subscriber` | `Address` | yes | Account of the subscriber. |
+| `start_ledger` | `u32` |  | Ledger sequence at which the mandate was scheduled to activate. |
+| `ledger` | `u32` |  | Ledger sequence in which the activating charge settled. |
+
 ### `MandateCancelled` (`mandate_cancelled`)
 
 Emitted for each mandate cancelled without its subscriber asking, because its plan is gone (#428).
@@ -570,6 +581,7 @@ Emitted when a subscriber opens a new mandate against a plan.
 | `referrer` | `Option<Address>` |  | The referrer frozen into this mandate, if any. |
 | `referral_bps` | `u32` |  | The referral rate frozen into this mandate, in basis points of the merchant's share. |
 | `minimum_commitment` | `u32` |  | Minimum number of billing periods frozen into this mandate. |
+| `start_ledger` | `Option<u32>` |  | First ledger sequence at which the mandate may be charged (#508), or `None` when the mandate is active from creation. |
 
 ### `SubscribedMany` (`subscribed_many`)
 
