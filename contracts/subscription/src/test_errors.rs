@@ -78,7 +78,8 @@ fn every_error_code_is_in_the_subscription_range() {
         (Error::FeeDelayTooShort, 69),
         (Error::NoPendingFee, 70),
         (Error::FeeNotEffective, 71),
-        (Error::PlanExpired, 72),
+        (Error::NotYetActive, 72),
+        (Error::PlanExpired, 73),
     ];
 
     let mut seen = std::vec::Vec::new();
