@@ -453,6 +453,57 @@ pub struct ChargeBatchLimitChanged {
     pub limit: u32,
 }
 
+/// Mandate moved to its plan's fallback after failed charges (#436).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateDowngraded {
+    /// Mandate that was downgraded.
+    #[topic]
+    pub mandate_id: u64,
+    /// Merchant owning both plans; the topic a dunning service filters on.
+    #[topic]
+    pub merchant: Address,
+    /// Subscriber whose mandate was downgraded.
+    #[topic]
+    pub subscriber: Address,
+    /// Plan the mandate billed against before the downgrade.
+    pub old_plan_id: u64,
+    /// Fallback plan the mandate bills against now.
+    pub new_plan_id: u64,
+    /// Price per period before the downgrade.
+    pub old_amount: i128,
+    /// Price per period from now on.
+    pub new_amount: i128,
+    /// Billing period in seconds from now on.
+    pub period: u64,
+    /// Consecutive failed charges that triggered the downgrade.
+    pub failed_charges: u32,
+}
+
+/// Protocol fee treasury changed (#439).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TreasuryChanged {
+    /// Governance address that authorized the change.
+    #[topic]
+    pub governance: Address,
+    /// Address that received the protocol fee until now.
+    pub old_treasury: Address,
+    /// Address that receives the protocol fee from now on.
+    pub new_treasury: Address,
+}
+
+/// Governance bound on an upgraded deployment (#438).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GovernanceSet {
+    /// Admin that bound the governance address.
+    #[topic]
+    pub admin: Address,
+    /// Governance address now in force.
+    pub governance: Address,
+}
+
 /// Emitted when the admin pauses or resumes the protocol (#285). Only emitted
 /// when the switch actually changes, so an indexer can treat every event as a
 /// transition.

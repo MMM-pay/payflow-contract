@@ -198,6 +198,24 @@ pub struct PlanPreChargeNoticeSet {
     pub pre_charge_notice_ledgers: u32,
 }
 
+/// Emitted when a merchant sets or clears a plan's automatic downgrade
+/// policy (#436). `fallback_plan_id == None` and
+/// `downgrade_after_failures == 0` mean downgrades are disabled.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanDowngradePolicySet {
+    /// Merchant owning the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose mandates the policy applies to.
+    #[topic]
+    pub plan_id: u64,
+    /// Plan mandates are moved to, if any.
+    pub fallback_plan_id: Option<u64>,
+    /// Consecutive failed charges that trigger the downgrade; 0 = disabled.
+    pub downgrade_after_failures: u32,
+}
+
 /// Emitted when a plan's minimum commitment is changed.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
