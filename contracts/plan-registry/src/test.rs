@@ -4619,7 +4619,9 @@ fn hot_plan_world() -> (Env, PlanRegistryClient<'static>, Address, u64) {
 
 fn plan_ttl(env: &Env, contract: &Address, plan_id: u64) -> u32 {
     env.as_contract(contract, || {
-        env.storage().persistent().get_ttl(&DataKey::PlanCore(plan_id))
+        env.storage()
+            .persistent()
+            .get_ttl(&DataKey::PlanCore(plan_id))
     })
 }
 
@@ -7256,8 +7258,7 @@ fn propose_merchant_owner_emits_merchant_ownership_proposed() {
     let ScVal::Symbol(ScSymbol(name)) = &body.topics[0] else {
         panic!("topic 0 is not a symbol");
     };
-    let expected: soroban_sdk::xdr::StringM<32> =
-        "merchant_ownership_proposed".try_into().unwrap();
+    let expected: soroban_sdk::xdr::StringM<32> = "merchant_ownership_proposed".try_into().unwrap();
     assert_eq!(name, &expected);
 }
 
@@ -7287,7 +7288,7 @@ fn accept_merchant_owner_transfers_one_page_and_returns_count() {
 
     // Both transferred plans are now owned by new_owner.
     for id in ids.iter().take(2) {
-        let plan = client.get_plan(&id);
+        let plan = client.get_plan(id);
         assert_eq!(&plan.merchant, &new_owner);
     }
 }
@@ -7306,8 +7307,7 @@ fn accept_merchant_owner_pages_until_proposal_consumed() {
         .collect();
 
     client.propose_merchant_owner(&merchant, &new_owner);
-    let transferred =
-        client.accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE);
+    let transferred = client.accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE);
     assert_eq!(transferred, 10u32);
 
     // No proposal remains, so a second accept fails.
@@ -7322,8 +7322,8 @@ fn accept_merchant_owner_pages_until_proposal_consumed() {
     assert_eq!(page_a.len(), 0);
     assert_eq!(page_b.len(), 10);
 
-    for id in ids.iter() {
-        let plan = client.get_plan(&id);
+    for id in &ids {
+        let plan = client.get_plan(id);
         assert_eq!(&plan.merchant, &new_owner);
     }
 }
@@ -7372,8 +7372,7 @@ fn propose_merchant_owner_requires_merchant_auth() {
     let ScVal::Symbol(ScSymbol(name)) = &body.topics[0] else {
         panic!("topic 0 is not a symbol");
     };
-    let expected: soroban_sdk::xdr::StringM<32> =
-        "merchant_ownership_proposed".try_into().unwrap();
+    let expected: soroban_sdk::xdr::StringM<32> = "merchant_ownership_proposed".try_into().unwrap();
     assert_eq!(name, &expected);
 }
 
@@ -7445,8 +7444,7 @@ fn merchant_owner_transfer_on_empty_catalogue() {
     let new_owner = Address::generate(&env);
 
     client.propose_merchant_owner(&merchant, &new_owner);
-    let transferred =
-        client.accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE);
+    let transferred = client.accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE);
     assert_eq!(transferred, 0u32);
 
     // Proposal consumed.
@@ -7491,10 +7489,10 @@ fn merchant_owner_transfer_across_pages() {
     let page_a = client.merchant_plans(&merchant, &0u32, &MAX_PAGE);
     let page_b = client.merchant_plans(&new_owner, &0u32, &MAX_PAGE);
     assert_eq!(page_a.len(), 0);
-    assert_eq!(page_b.len() as u32, total);
+    assert_eq!(page_b.len(), total);
 
-    for id in ids.iter() {
-        let plan = client.get_plan(&id);
+    for id in &ids {
+        let plan = client.get_plan(id);
         assert_eq!(&plan.merchant, &new_owner);
     }
 }

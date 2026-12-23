@@ -80,14 +80,18 @@ mod test_zero_address;
 
 pub use error::Error;
 pub use events::{
-    ContractUpgraded, PlanCategoriesSet, PlanChargesPausedChanged, PlanCreated, PlanDeleted,
-    PlanGracePeriodSet, PlanMinimumCommitmentSet, MerchantOwnershipProposed, MerchantPlanTransferred,
-    PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed,
-    PlanStatusChanged, PlanSuccessorSet, PlanTransferred, PlansCreated, ProfileUpdated,
+    ContractUpgraded, MerchantOwnershipProposed, MerchantPlanTransferred, PlanCategoriesSet,
+    PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanGracePeriodSet,
+    PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet,
+    PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTransferred, PlansCreated,
+    ProfileUpdated,
 };
 pub use interfaces::SubscriptionContractClient;
 pub use payflow_shared::ContractHealth;
-pub use types::{DataKey, Plan, PlanChargeTerms, PlanCore, PlanListing, PlanMeta, PlanParams, Profile, UpgradeRecord};
+pub use types::{
+    DataKey, Plan, PlanChargeTerms, PlanCore, PlanListing, PlanMeta, PlanParams, Profile,
+    UpgradeRecord,
+};
 
 use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
 use soroban_sdk::{
@@ -151,16 +155,15 @@ mod contract {
     use super::{
         contract, contractimpl, Address, BytesN, ContractExecutable, ContractHealth,
         ContractUpgraded, DataKey, Env, Error, MerchantOwnershipProposed, MerchantPlanTransferred,
-        Plan, PlanCategoriesSet, PlanChargeTerms, PlanChargesPausedChanged, PlanCore,
-        PlanCreated, PlanDeleted, PlanGracePeriodSet, PlanListing, PlanMeta,
-        PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanParams, PlanPartialChargeSet,
-        PlanPreChargeNoticeSet, PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTransferred,
-        PlansCreated, Profile, ProfileUpdated, String, SubscriptionContractClient, Symbol,
-        UpgradeRecord, Vec,
-        INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_BATCH_PLANS, MAX_CATEGORIES,
-        MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE,
-        MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_URL_LEN,
-        MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
+        Plan, PlanCategoriesSet, PlanChargeTerms, PlanChargesPausedChanged, PlanCore, PlanCreated,
+        PlanDeleted, PlanGracePeriodSet, PlanListing, PlanMeta, PlanMinimumCommitmentSet,
+        PlanOwnershipProposed, PlanParams, PlanPartialChargeSet, PlanPreChargeNoticeSet,
+        PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTransferred, PlansCreated, Profile,
+        ProfileUpdated, String, SubscriptionContractClient, Symbol, UpgradeRecord, Vec,
+        INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_BATCH_PLANS, MAX_CATEGORIES, MAX_CATEGORY_LEN,
+        MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE, MAX_PRE_CHARGE_NOTICE_LEDGERS,
+        MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_URL_LEN, MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP,
+        PERSIST_THRESHOLD,
     };
     use payflow_common::{load_instance_or_err, load_or_err};
 
@@ -797,26 +800,25 @@ mod contract {
             // through to read_plan_core which returns None for them, so we
             // fall back to the legacy read for full backward compatibility.
             let core = Self::read_plan_core(&env, plan_id);
-            let core = match core {
-                Some(c) => c,
-                None => {
-                    let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
-                    PlanCore {
-                        id: plan.id,
-                        merchant: plan.merchant,
-                        accepted_tokens: plan.accepted_tokens,
-                        amount: plan.amount,
-                        period: plan.period,
-                        active: plan.active,
-                        payout: plan.payout,
-                        keeper_bps: plan.keeper_bps,
-                        referral_bps: plan.referral_bps,
-                        successor_id: plan.successor_id,
-                        available_until: plan.available_until,
-                        max_subscribers: plan.max_subscribers,
-                        retry_window_ledgers: plan.retry_window_ledgers,
-                        allow_partial_charge: plan.allow_partial_charge,
-                    }
+            let core = if let Some(c) = core {
+                c
+            } else {
+                let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+                PlanCore {
+                    id: plan.id,
+                    merchant: plan.merchant,
+                    accepted_tokens: plan.accepted_tokens,
+                    amount: plan.amount,
+                    period: plan.period,
+                    active: plan.active,
+                    payout: plan.payout,
+                    keeper_bps: plan.keeper_bps,
+                    referral_bps: plan.referral_bps,
+                    successor_id: plan.successor_id,
+                    available_until: plan.available_until,
+                    max_subscribers: plan.max_subscribers,
+                    retry_window_ledgers: plan.retry_window_ledgers,
+                    allow_partial_charge: plan.allow_partial_charge,
                 }
             };
             Ok(PlanChargeTerms {
@@ -1833,24 +1835,12 @@ mod contract {
             };
             let p = env.storage().persistent();
             p.set(&DataKey::PlanCore(plan.id), &core);
-            p.extend_ttl(
-                &DataKey::PlanCore(plan.id),
-                PERSIST_THRESHOLD,
-                PERSIST_BUMP,
-            );
+            p.extend_ttl(&DataKey::PlanCore(plan.id), PERSIST_THRESHOLD, PERSIST_BUMP);
             p.set(&DataKey::PlanMeta(plan.id), &meta);
-            p.extend_ttl(
-                &DataKey::PlanMeta(plan.id),
-                PERSIST_THRESHOLD,
-                PERSIST_BUMP,
-            );
+            p.extend_ttl(&DataKey::PlanMeta(plan.id), PERSIST_THRESHOLD, PERSIST_BUMP);
             // Keep the legacy entry so older code versions can still read it.
             p.set(&DataKey::Plan(plan.id), plan);
-            p.extend_ttl(
-                &DataKey::Plan(plan.id),
-                PERSIST_THRESHOLD,
-                PERSIST_BUMP,
-            );
+            p.extend_ttl(&DataKey::Plan(plan.id), PERSIST_THRESHOLD, PERSIST_BUMP);
         }
 
         fn read_next_plan_id(env: &Env) -> Result<u64, Error> {

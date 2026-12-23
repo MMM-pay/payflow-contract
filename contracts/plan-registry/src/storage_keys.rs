@@ -15,8 +15,8 @@ pub enum DataKey {
     /// Counter storing the next sequential plan ID to be allocated.
     NextPlanId,
     /// A published plan record stored by its unique ID (legacy format, kept
-    /// for migration of pre-#359 plans). New plans are stored as PlanCore +
-    /// PlanMeta.
+    /// for migration of pre-#359 plans). New plans are stored as `PlanCore` +
+    /// `PlanMeta`.
     Plan(u64),
     /// Hot path: charge-relevant plan fields (merchant, tokens, amount,
     /// period, active, payout, fees, etc.). Read by `plan_charge_terms` on

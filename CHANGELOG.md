@@ -653,6 +653,24 @@ Redeployed to testnet; the ids are in [`deployments/testnet.env`](deployments/te
   `payflow-docs` need to add the transfer workflow and consume
   `MandateTransferred`; track those downstream issues in the implementation PR.
 
+- **#359: plan-registry lazy-loads plan metadata.** Plan storage is split into a
+  hot `PlanCore` entry (charge fields: merchant, tokens, amount, period, active,
+  payout, fees) and a cold `PlanMeta` entry (display fields: name, description,
+  category, tags, terms URI). `plan_charge_terms` reads only `PlanCore`, so
+  settling a charge no longer loads display metadata; `get_plan` reads both and
+  merges them for a full plan view. Legacy single-entry `Plan` records written
+  before the split remain readable. New types: `PlanCore`, `PlanMeta`.
+  Regenerate bindings.
+- **#219: plan-registry merchant catalogue ownership transfer.** A merchant can
+  propose handing their entire plan catalogue to a new owner
+  (`propose_merchant_owner`), and the new owner accepts it one page at a time
+  (`accept_merchant_owner`, capped at `MAX_PAGE` plans per call). Each page
+  moves plans between the merchants' indexes and updates each plan's `merchant`
+  field; mandates keep paying the frozen payout address. The proposal is
+  consumed only after the final page is transferred. New events:
+  `MerchantOwnershipProposed`, `MerchantPlanTransferred`; new errors:
+  `MerchantOwnerProposalNotFound`, `NotPendingMerchantOwner`. Regenerate bindings.
+
 ### Security
 
 - **Settlement no longer depends on one operator.** A plan may set
