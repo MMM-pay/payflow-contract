@@ -5164,3 +5164,531 @@ fn an_unlisted_reserve_cannot_let_a_mandate_debit_beyond_the_balance() {
     assert_eq!(h.vault.balance(&user, &h.token), 0);
     assert_solvent(&h, &[&bystander, &user]);
 }
+
+// ---------------------------------------------------------------------------
+// #232: fuzz authorization with absent and unrelated signers.
+// ---------------------------------------------------------------------------
+
+/// Configure mock auth so only `signer` signs the exact root invocation.
+fn only_signer<T>(env: &Env, signer: &Address, contract: &Address, fn_name: &str, args: T)
+where
+    T: IntoVal<Env, soroban_sdk::Vec<soroban_sdk::Val>>,
+{
+    env.mock_auths(&[MockAuth {
+        address: signer,
+        invoke: &MockAuthInvoke {
+            contract,
+            fn_name,
+            args: args.into_val(env),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+macro_rules! expect_rejected {
+    ($label:literal, $call:expr) => {
+        assert!(
+            $call.is_err(),
+            concat!($label, " accepted an unauthorized call")
+        );
+    };
+}
+
+/// Every mutating entry point rejects both calls with no auth at all and
+/// calls signed only by an unrelated account, in a deterministic seeded order
+/// over several unrelated signers.
+#[test]
+fn fuzz_mutating_functions_reject_absent_and_wrong_signers() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let user = funded_user(&h, 1_000_000);
+    h.vault.deposit(&user, &h.token, &100_000);
+    let other = funded_user(&h, 10_000);
+    let operator = funded_user(&h, 10_000);
+    h.vault.set_operator(&user, &Some(operator.clone()));
+    let cosigner = Address::generate(&h.env);
+    h.vault.set_withdrawal_cosigner(&user, &cosigner);
+    let next_admin = Address::generate(&h.env);
+    h.vault.propose_admin(&next_admin);
+
+    let wasm_hash = h.env.deployer().upload_contract_wasm(UPGRADE_WASM);
+    let new_subscription = Address::generate(&h.env);
+    let recipient = Address::generate(&h.env);
+    let mandate_id = 1u64;
+    let updates = soroban_sdk::vec![
+        &h.env,
+        ReserveUpdate {
+            mandate_id,
+            amount: 0,
+        },
+    ];
+    let legs = soroban_sdk::vec![&h.env, (recipient.clone(), 10i128)];
+
+    let mut seed = 0x0232_7a17_5eed_0002_u64;
+    let witnesses = [
+        Address::generate(&h.env),
+        Address::generate(&h.env),
+        Address::generate(&h.env),
+    ];
+
+    for _pass in 0..3 {
+        let pick = usize::try_from(next_fuzz_u64(&mut seed)).unwrap();
+        let wrong = &witnesses[pick % witnesses.len()];
+
+        // -- admin configuration ----------------------------------------------
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "set_subscription",
+            h.vault.try_set_subscription(&new_subscription)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "set_subscription",
+            (&new_subscription,),
+        );
+        expect_rejected!(
+            "set_subscription (wrong signer)",
+            h.vault.try_set_subscription(&new_subscription)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "set_allowlist_enabled",
+            h.vault.try_set_allowlist_enabled(&true)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "set_allowlist_enabled",
+            (&true,),
+        );
+        expect_rejected!(
+            "set_allowlist_enabled (wrong signer)",
+            h.vault.try_set_allowlist_enabled(&true)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "set_token_allowed",
+            h.vault.try_set_token_allowed(&h.token, &true)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "set_token_allowed",
+            (&h.token, &true),
+        );
+        expect_rejected!(
+            "set_token_allowed (wrong signer)",
+            h.vault.try_set_token_allowed(&h.token, &true)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "set_deposit_cap",
+            h.vault.try_set_deposit_cap(&user, &h.token, &500_000)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "set_deposit_cap",
+            (&user, &h.token, &500_000i128),
+        );
+        expect_rejected!(
+            "set_deposit_cap (wrong signer)",
+            h.vault.try_set_deposit_cap(&user, &h.token, &500_000)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!("set_min_balance", h.vault.try_set_min_balance(&admin, &100));
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "set_min_balance",
+            (&admin, &100i128),
+        );
+        expect_rejected!(
+            "set_min_balance (wrong signer)",
+            h.vault.try_set_min_balance(&admin, &100)
+        );
+        h.env.mock_all_auths();
+        expect_rejected!(
+            "set_min_balance (unrelated signer)",
+            h.vault.try_set_min_balance(wrong, &100)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "set_large_withdrawal_threshold",
+            h.vault.try_set_large_withdrawal_threshold(&admin, &500)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "set_large_withdrawal_threshold",
+            (&admin, &500i128),
+        );
+        expect_rejected!(
+            "set_large_withdrawal_threshold (wrong signer)",
+            h.vault.try_set_large_withdrawal_threshold(&admin, &500)
+        );
+        h.env.mock_all_auths();
+        expect_rejected!(
+            "set_large_withdrawal_threshold (unrelated signer)",
+            h.vault.try_set_large_withdrawal_threshold(wrong, &500)
+        );
+
+        // -- subscriber operations --------------------------------------------
+        h.env.set_auths(&[]);
+        expect_rejected!("deposit", h.vault.try_deposit(&user, &h.token, &100));
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "deposit",
+            (&user, &h.token, &100i128),
+        );
+        expect_rejected!(
+            "deposit (wrong signer)",
+            h.vault.try_deposit(&user, &h.token, &100)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!("withdraw", h.vault.try_withdraw(&user, &h.token, &100));
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "withdraw",
+            (&user, &h.token, &100i128),
+        );
+        expect_rejected!(
+            "withdraw (wrong signer)",
+            h.vault.try_withdraw(&user, &h.token, &100)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "withdraw_to",
+            h.vault.try_withdraw_to(&user, &h.token, &recipient, &100)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "withdraw_to",
+            (&user, &h.token, &recipient, &100i128),
+        );
+        expect_rejected!(
+            "withdraw_to (wrong signer)",
+            h.vault.try_withdraw_to(&user, &h.token, &recipient, &100)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!("withdraw_all", h.vault.try_withdraw_all(&user, &h.token));
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "withdraw_all",
+            (&user, &h.token),
+        );
+        expect_rejected!(
+            "withdraw_all (wrong signer)",
+            h.vault.try_withdraw_all(&user, &h.token)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "set_operator",
+            h.vault.try_set_operator(&user, &Some(other.clone()))
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "set_operator",
+            (&user, &Some(other.clone())),
+        );
+        expect_rejected!(
+            "set_operator (wrong signer)",
+            h.vault.try_set_operator(&user, &Some(other.clone()))
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "deposit_for",
+            h.vault.try_deposit_for(&operator, &user, &h.token, &100)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "deposit_for",
+            (&operator, &user, &h.token, &100i128),
+        );
+        expect_rejected!(
+            "deposit_for (wrong signer)",
+            h.vault.try_deposit_for(&operator, &user, &h.token, &100)
+        );
+        h.env.mock_all_auths();
+        expect_rejected!(
+            "deposit_for (unrelated signer)",
+            h.vault.try_deposit_for(wrong, &user, &h.token, &100)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "set_withdrawal_cosigner",
+            h.vault.try_set_withdrawal_cosigner(&user, &other)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "set_withdrawal_cosigner",
+            (&user, &other),
+        );
+        expect_rejected!(
+            "set_withdrawal_cosigner (wrong signer)",
+            h.vault.try_set_withdrawal_cosigner(&user, &other)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "remove_withdrawal_cosigner",
+            h.vault.try_remove_withdrawal_cosigner(&user)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "remove_withdrawal_cosigner",
+            (&user,),
+        );
+        expect_rejected!(
+            "remove_withdrawal_cosigner (wrong signer)",
+            h.vault.try_remove_withdrawal_cosigner(&user)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "set_reserve",
+            h.vault.try_set_reserve(&user, &h.token, &mandate_id, &0)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "set_reserve",
+            (&user, &h.token, &mandate_id, &0i128),
+        );
+        expect_rejected!(
+            "set_reserve (wrong signer)",
+            h.vault.try_set_reserve(&user, &h.token, &mandate_id, &0)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "set_reserves",
+            h.vault.try_set_reserves(&user, &h.token, &updates)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "set_reserves",
+            (&user, &h.token, &updates),
+        );
+        expect_rejected!(
+            "set_reserves (wrong signer)",
+            h.vault.try_set_reserves(&user, &h.token, &updates)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "set_spend_limit",
+            h.vault
+                .try_set_spend_limit(&user, &h.token, &10_000, &THIRTY_DAYS)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "set_spend_limit",
+            (&user, &h.token, &10_000i128, &THIRTY_DAYS),
+        );
+        expect_rejected!(
+            "set_spend_limit (wrong signer)",
+            h.vault
+                .try_set_spend_limit(&user, &h.token, &10_000, &THIRTY_DAYS)
+        );
+
+        // -- subscription-only debits -----------------------------------------
+        h.env.set_auths(&[]);
+        expect_rejected!("debit", h.vault.try_debit(&user, &h.token, &recipient, &10));
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "debit",
+            (&user, &h.token, &recipient, &10i128),
+        );
+        expect_rejected!(
+            "debit (wrong signer)",
+            h.vault.try_debit(&user, &h.token, &recipient, &10)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "debit_mandate",
+            h.vault
+                .try_debit_mandate(&user, &h.token, &mandate_id, &recipient, &10)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "debit_mandate",
+            (&user, &h.token, &mandate_id, &recipient, &10i128),
+        );
+        expect_rejected!(
+            "debit_mandate (wrong signer)",
+            h.vault
+                .try_debit_mandate(&user, &h.token, &mandate_id, &recipient, &10)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "debit_split",
+            h.vault
+                .try_debit_split(&user, &h.token, &recipient, &10, &other, &10)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "debit_split",
+            (&user, &h.token, &recipient, &10i128, &other, &10i128),
+        );
+        expect_rejected!(
+            "debit_split (wrong signer)",
+            h.vault
+                .try_debit_split(&user, &h.token, &recipient, &10, &other, &10)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "debit_split_mandate",
+            h.vault.try_debit_split_mandate(
+                &user,
+                &h.token,
+                &mandate_id,
+                &recipient,
+                &10,
+                &other,
+                &10,
+            )
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "debit_split_mandate",
+            (
+                &user,
+                &h.token,
+                &mandate_id,
+                &recipient,
+                &10i128,
+                &other,
+                &10i128,
+            ),
+        );
+        expect_rejected!(
+            "debit_split_mandate (wrong signer)",
+            h.vault.try_debit_split_mandate(
+                &user,
+                &h.token,
+                &mandate_id,
+                &recipient,
+                &10,
+                &other,
+                &10,
+            )
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "debit_multi_mandate",
+            h.vault
+                .try_debit_multi_mandate(&user, &h.token, &mandate_id, &legs)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "debit_multi_mandate",
+            (&user, &h.token, &mandate_id, &legs),
+        );
+        expect_rejected!(
+            "debit_multi_mandate (wrong signer)",
+            h.vault
+                .try_debit_multi_mandate(&user, &h.token, &mandate_id, &legs)
+        );
+
+        // -- admin handover, upgrade and emergency release ---------------------
+        h.env.set_auths(&[]);
+        expect_rejected!("propose_admin", h.vault.try_propose_admin(&next_admin));
+        only_signer(&h.env, wrong, &h.vault_id, "propose_admin", (&next_admin,));
+        expect_rejected!(
+            "propose_admin (wrong signer)",
+            h.vault.try_propose_admin(&next_admin)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!("accept_admin", h.vault.try_accept_admin(&next_admin));
+        only_signer(&h.env, wrong, &h.vault_id, "accept_admin", (&next_admin,));
+        expect_rejected!(
+            "accept_admin (wrong signer)",
+            h.vault.try_accept_admin(&next_admin)
+        );
+        h.env.mock_all_auths();
+        expect_rejected!(
+            "accept_admin (unrelated signer)",
+            h.vault.try_accept_admin(wrong)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!("upgrade_wasm", h.vault.try_upgrade_wasm(&wasm_hash));
+        only_signer(&h.env, wrong, &h.vault_id, "upgrade_wasm", (&wasm_hash,));
+        expect_rejected!(
+            "upgrade_wasm (wrong signer)",
+            h.vault.try_upgrade_wasm(&wasm_hash)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!(
+            "emergency_withdraw",
+            h.vault.try_emergency_withdraw(&user, &h.token)
+        );
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "emergency_withdraw",
+            (&user, &h.token),
+        );
+        expect_rejected!(
+            "emergency_withdraw (wrong signer)",
+            h.vault.try_emergency_withdraw(&user, &h.token)
+        );
+    }
+}

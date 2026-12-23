@@ -7237,3 +7237,572 @@ fn stress_many_plans_from_one_merchant_stay_bounded_and_retrievable() {
     }
     assert_eq!(lookup_ids, expected_ids);
 }
+
+// ---------------------------------------------------------------------------
+// #232: fuzz authorization with absent and unrelated signers.
+// ---------------------------------------------------------------------------
+
+/// Configure mock auth so only `signer` signs the exact root invocation.
+fn only_signer<T>(env: &Env, signer: &Address, contract: &Address, fn_name: &str, args: T)
+where
+    T: IntoVal<Env, soroban_sdk::Vec<soroban_sdk::Val>>,
+{
+    env.mock_auths(&[MockAuth {
+        address: signer,
+        invoke: &MockAuthInvoke {
+            contract,
+            fn_name,
+            args: args.into_val(env),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+/// Same as `only_signer` for invocations with more arguments than a tuple
+/// can carry (`create_plan` takes fourteen).
+fn only_signer_vec(
+    env: &Env,
+    signer: &Address,
+    contract: &Address,
+    fn_name: &str,
+    args: soroban_sdk::Vec<soroban_sdk::Val>,
+) {
+    env.mock_auths(&[MockAuth {
+        address: signer,
+        invoke: &MockAuthInvoke {
+            contract,
+            fn_name,
+            args,
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+macro_rules! expect_rejected {
+    ($label:literal, $call:expr) => {
+        assert!(
+            $call.is_err(),
+            concat!($label, " accepted an unauthorized call")
+        );
+    };
+}
+
+/// Every mutating entry point rejects both calls with no auth at all and
+/// calls signed only by an unrelated account, in a deterministic seeded order
+/// over several unrelated signers.
+#[test]
+fn fuzz_mutating_functions_reject_absent_and_wrong_signers() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let name = String::from_str(&env, "Pro Monthly");
+    let empty = String::from_str(&env, "");
+    let symbol = Symbol::new(&env, "");
+
+    let plan_id = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &1_000,
+        &2_592_000,
+        &name,
+        &empty,
+        &0,
+        &symbol,
+        &empty,
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    let successor = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &1_000,
+        &2_592_000,
+        &String::from_str(&env, "Replacement"),
+        &empty,
+        &0,
+        &symbol,
+        &empty,
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+
+    let new_owner = Address::generate(&env);
+    client.propose_plan_owner(&merchant, &plan_id, &new_owner);
+    let next_admin = Address::generate(&env);
+    client.propose_admin(&next_admin);
+    let wasm_hash = env.deployer().upload_contract_wasm(UPGRADE_WASM);
+
+    let categories = soroban_sdk::vec![&env, String::from_str(&env, "saas")];
+    let plans = soroban_sdk::vec![&env, batch_plan(&env, &token, 1_000, "Batch")];
+    let new_subscription = Address::generate(&env);
+    let accepted_tokens = soroban_sdk::vec![&env, token.clone()];
+    let create_plan_args = soroban_sdk::vec![
+        &env,
+        merchant.clone().into_val(&env),
+        accepted_tokens.clone().into_val(&env),
+        1_000i128.into_val(&env),
+        2_592_000u64.into_val(&env),
+        name.clone().into_val(&env),
+        empty.clone().into_val(&env),
+        0u32.into_val(&env),
+        symbol.into_val(&env),
+        empty.clone().into_val(&env),
+        0u64.into_val(&env),
+        0u32.into_val(&env),
+        None::<Address>.into_val(&env),
+        0u32.into_val(&env),
+        None::<u32>.into_val(&env),
+    ];
+
+    let mut seed = 0x0232_91a0_5eed_0001_u64;
+    let witnesses = [
+        Address::generate(&env),
+        Address::generate(&env),
+        Address::generate(&env),
+    ];
+
+    for _pass in 0..3 {
+        let pick = usize::try_from(next_fuzz_u64(&mut seed)).unwrap();
+        let wrong = &witnesses[pick % witnesses.len()];
+
+        // -- merchant plan creation: signs for itself -------------------------
+        env.set_auths(&[]);
+        expect_rejected!(
+            "create_plan",
+            client.try_create_plan(
+                &merchant,
+                &accepted_tokens,
+                &1_000,
+                &2_592_000,
+                &name,
+                &empty,
+                &0,
+                &symbol,
+                &empty,
+                &0u64,
+                &0u32,
+                &None::<Address>,
+                &0u32,
+                &None::<u32>,
+            )
+        );
+        only_signer_vec(
+            &env,
+            wrong,
+            &client.address,
+            "create_plan",
+            create_plan_args.clone(),
+        );
+        expect_rejected!(
+            "create_plan (wrong signer)",
+            client.try_create_plan(
+                &merchant,
+                &accepted_tokens,
+                &1_000,
+                &2_592_000,
+                &name,
+                &empty,
+                &0,
+                &symbol,
+                &empty,
+                &0u64,
+                &0u32,
+                &None::<Address>,
+                &0u32,
+                &None::<u32>,
+            )
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!("create_plans", client.try_create_plans(&merchant, &plans));
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "create_plans",
+            (&merchant, &plans),
+        );
+        expect_rejected!(
+            "create_plans (wrong signer)",
+            client.try_create_plans(&merchant, &plans)
+        );
+
+        // -- merchant plan edits: must own the plan ---------------------------
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_name",
+            client.try_set_plan_name(&merchant, &plan_id, &name)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_name",
+            (&merchant, &plan_id, &name),
+        );
+        expect_rejected!(
+            "set_plan_name (wrong signer)",
+            client.try_set_plan_name(&merchant, &plan_id, &name)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_name (unrelated signer)",
+            client.try_set_plan_name(wrong, &plan_id, &name)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_categories",
+            client.try_set_plan_categories(&merchant, &plan_id, &categories)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_categories",
+            (&merchant, &plan_id, &categories),
+        );
+        expect_rejected!(
+            "set_plan_categories (wrong signer)",
+            client.try_set_plan_categories(&merchant, &plan_id, &categories)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_categories (unrelated signer)",
+            client.try_set_plan_categories(wrong, &plan_id, &categories)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_partial_charge",
+            client.try_set_plan_partial_charge(&merchant, &plan_id, &true)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_partial_charge",
+            (&merchant, &plan_id, &true),
+        );
+        expect_rejected!(
+            "set_plan_partial_charge (wrong signer)",
+            client.try_set_plan_partial_charge(&merchant, &plan_id, &true)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_partial_charge (unrelated signer)",
+            client.try_set_plan_partial_charge(wrong, &plan_id, &true)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!("delete_plan", client.try_delete_plan(&merchant, &plan_id));
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "delete_plan",
+            (&merchant, &plan_id),
+        );
+        expect_rejected!(
+            "delete_plan (wrong signer)",
+            client.try_delete_plan(&merchant, &plan_id)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "delete_plan (unrelated signer)",
+            client.try_delete_plan(wrong, &plan_id)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_active",
+            client.try_set_plan_active(&merchant, &plan_id, &false)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_active",
+            (&merchant, &plan_id, &false),
+        );
+        expect_rejected!(
+            "set_plan_active (wrong signer)",
+            client.try_set_plan_active(&merchant, &plan_id, &false)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_active (unrelated signer)",
+            client.try_set_plan_active(wrong, &plan_id, &false)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_charges_paused",
+            client.try_set_plan_charges_paused(&merchant, &plan_id, &true)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_charges_paused",
+            (&merchant, &plan_id, &true),
+        );
+        expect_rejected!(
+            "set_plan_charges_paused (wrong signer)",
+            client.try_set_plan_charges_paused(&merchant, &plan_id, &true)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_charges_paused (unrelated signer)",
+            client.try_set_plan_charges_paused(wrong, &plan_id, &true)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_paused",
+            client.try_set_plan_paused(&merchant, &plan_id, &true)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_paused",
+            (&merchant, &plan_id, &true),
+        );
+        expect_rejected!(
+            "set_plan_paused (wrong signer)",
+            client.try_set_plan_paused(&merchant, &plan_id, &true)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_paused (unrelated signer)",
+            client.try_set_plan_paused(wrong, &plan_id, &true)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_grace_period",
+            client.try_set_plan_grace_period(&merchant, &plan_id, &3_600u64)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_grace_period",
+            (&merchant, &plan_id, &3_600u64),
+        );
+        expect_rejected!(
+            "set_plan_grace_period (wrong signer)",
+            client.try_set_plan_grace_period(&merchant, &plan_id, &3_600u64)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_grace_period (unrelated signer)",
+            client.try_set_plan_grace_period(wrong, &plan_id, &3_600u64)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_pre_charge_notice",
+            client.try_set_plan_pre_charge_notice(&merchant, &plan_id, &10u32)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_pre_charge_notice",
+            (&merchant, &plan_id, &10u32),
+        );
+        expect_rejected!(
+            "set_plan_pre_charge_notice (wrong signer)",
+            client.try_set_plan_pre_charge_notice(&merchant, &plan_id, &10u32)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_pre_charge_notice (unrelated signer)",
+            client.try_set_plan_pre_charge_notice(wrong, &plan_id, &10u32)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_minimum_commitment",
+            client.try_set_plan_minimum_commitment(&merchant, &plan_id, &1u32)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_minimum_commitment",
+            (&merchant, &plan_id, &1u32),
+        );
+        expect_rejected!(
+            "set_plan_minimum_commitment (wrong signer)",
+            client.try_set_plan_minimum_commitment(&merchant, &plan_id, &1u32)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_minimum_commitment (unrelated signer)",
+            client.try_set_plan_minimum_commitment(wrong, &plan_id, &1u32)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_successor",
+            client.try_set_successor(&merchant, &plan_id, &successor)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_successor",
+            (&merchant, &plan_id, &successor),
+        );
+        expect_rejected!(
+            "set_successor (wrong signer)",
+            client.try_set_successor(&merchant, &plan_id, &successor)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_successor (unrelated signer)",
+            client.try_set_successor(wrong, &plan_id, &successor)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_profile",
+            client.try_set_profile(&merchant, &name, &empty)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_profile",
+            (&merchant, &name, &empty),
+        );
+        expect_rejected!(
+            "set_profile (wrong signer)",
+            client.try_set_profile(&merchant, &name, &empty)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "deactivate_page",
+            client.try_deactivate_page(&merchant, &0u32, &10u32)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "deactivate_page",
+            (&merchant, &0u32, &10u32),
+        );
+        expect_rejected!(
+            "deactivate_page (wrong signer)",
+            client.try_deactivate_page(&merchant, &0u32, &10u32)
+        );
+
+        // -- plan ownership transfer ------------------------------------------
+        env.set_auths(&[]);
+        expect_rejected!(
+            "propose_plan_owner",
+            client.try_propose_plan_owner(&merchant, &plan_id, &new_owner)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "propose_plan_owner",
+            (&merchant, &plan_id, &new_owner),
+        );
+        expect_rejected!(
+            "propose_plan_owner (wrong signer)",
+            client.try_propose_plan_owner(&merchant, &plan_id, &new_owner)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "propose_plan_owner (unrelated signer)",
+            client.try_propose_plan_owner(wrong, &plan_id, &new_owner)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "accept_plan_owner",
+            client.try_accept_plan_owner(&new_owner, &plan_id)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "accept_plan_owner",
+            (&new_owner, &plan_id),
+        );
+        expect_rejected!(
+            "accept_plan_owner (wrong signer)",
+            client.try_accept_plan_owner(&new_owner, &plan_id)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "accept_plan_owner (unrelated signer)",
+            client.try_accept_plan_owner(wrong, &plan_id)
+        );
+
+        // -- admin functions ---------------------------------------------------
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_subscription_contract",
+            client.try_set_subscription_contract(&new_subscription)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_subscription_contract",
+            (&new_subscription,),
+        );
+        expect_rejected!(
+            "set_subscription_contract (wrong signer)",
+            client.try_set_subscription_contract(&new_subscription)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!("propose_admin", client.try_propose_admin(&next_admin));
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "propose_admin",
+            (&next_admin,),
+        );
+        expect_rejected!(
+            "propose_admin (wrong signer)",
+            client.try_propose_admin(&next_admin)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!("accept_admin", client.try_accept_admin(&next_admin));
+        only_signer(&env, wrong, &client.address, "accept_admin", (&next_admin,));
+        expect_rejected!(
+            "accept_admin (wrong signer)",
+            client.try_accept_admin(&next_admin)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "accept_admin (unrelated signer)",
+            client.try_accept_admin(wrong)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!("upgrade_wasm", client.try_upgrade_wasm(&wasm_hash));
+        only_signer(&env, wrong, &client.address, "upgrade_wasm", (&wasm_hash,));
+        expect_rejected!(
+            "upgrade_wasm (wrong signer)",
+            client.try_upgrade_wasm(&wasm_hash)
+        );
+    }
+}

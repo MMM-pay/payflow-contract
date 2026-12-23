@@ -731,14 +731,15 @@ mod contract {
             Self::set_plan_charges_paused(env, merchant, plan_id, paused)
         }
 
-        /// Set a plan's grace window in seconds (#312). The window is copied
-        /// into each new mandate at sign-up, so a later change affects only
-        /// subscriptions opened after it. `0` disables the grace view.
+        /// Set a plan's grace window in seconds (#312, #469). The window is
+        /// copied into each new mandate at sign-up, so a later change affects
+        /// only subscriptions opened after it. `0` disables the grace window.
         ///
-        /// The window is only a warning period: subscription's
-        /// `is_in_grace_period` reports a mandate as recoverable between its
-        /// due time and the end of the frozen window. It does not cancel or
-        /// otherwise change the mandate.
+        /// After a due charge fails and the mandate is marked `PastDue`, the
+        /// frozen window gives the subscriber time to top up: subscription's
+        /// `is_in_grace_period` reports the recoverable time, a
+        /// `GracePeriodStarted` event announces the deadline, a successful
+        /// `charge` restores the mandate, and an expired window cancels it.
         ///
         /// # Auth
         /// Requires authorization from the plan's merchant.

@@ -361,6 +361,25 @@ fn refunded_layout() {
     );
 }
 #[test]
+fn grace_period_started_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "grace_period_started",
+        super::GracePeriodStarted::spec_xdr(),
+        &super::GracePeriodStarted {
+            mandate_id: 11,
+            merchant: a.clone(),
+            subscriber: a,
+            past_due_since: 1_700_000_000,
+            grace_period_secs: 604_800,
+            expires_at: 1_700_604_800,
+        },
+    );
+}
+
+#[test]
 fn charge_failed_layout() {
     let env = Env::default();
     let a = address(&env);

@@ -405,14 +405,15 @@ export interface Client {
    */
   token_plan_listings(args: { token: string | Address; start: number; limit: number }, options?: MethodOptions): Promise<AssembledTransaction<Array<PlanListing>>>;
   /**
-   * Set a plan's grace window in seconds (#312). The window is copied
-   * into each new mandate at sign-up, so a later change affects only
-   * subscriptions opened after it. `0` disables the grace view.
+   * Set a plan's grace window in seconds (#312, #469). The window is
+   * copied into each new mandate at sign-up, so a later change affects
+   * only subscriptions opened after it. `0` disables the grace window.
    *
-   * The window is only a warning period: subscription's
-   * `is_in_grace_period` reports a mandate as recoverable between its
-   * due time and the end of the frozen window. It does not cancel or
-   * otherwise change the mandate.
+   * After a due charge fails and the mandate is marked `PastDue`, the
+   * frozen window gives the subscriber time to top up: subscription's
+   * `is_in_grace_period` reports the recoverable time, a
+   * `GracePeriodStarted` event announces the deadline, a successful
+   * `charge` restores the mandate, and an expired window cancels it.
    *
    * # Auth
    * Requires authorization from the plan's merchant.
@@ -707,10 +708,10 @@ export class Client extends ContractClient {
         "W2BFcnJvcjo6UGxhbk5vdEZvdW5kYF0gaWYgdGhlIHBsYW4gZG9lcyBub3QgZXhpc3QsIG9yCltgRXJyb3I6Ok5vdFBsYW5Pd25lcmBdIGlmIGBtZXJjaGFudGAgZG9lcyBub3Qgb3duIGl0LgAAAAAAABNzZXRfcGxhbl9jYXRlZ29yaWVzAAAAAAMAAAAAAAAACG1lcmNoYW50AAAAEwAAAAAAAAAHcGxhbl9pZAAAAAAGAAAAAAAAAApjYXRlZ29yaWVzAAAAAAPqAAAAEAAAAAEAAAPpAAAAAgAAB9AAAAAFRXJyb3IAAAA=",
         "AAAAAAAAAHhMaXN0aW5nIHJvd3MgZm9yIHRoZSBwbGFucyBhY2NlcHRpbmcgYHRva2VuYCwgaW4gdGhlIHNhbWUgb3JkZXIgYW5kCnBhZ2luZyBhcyBbYHRva2VuX3BsYW5zYF0oU2VsZjo6dG9rZW5fcGxhbnMpICgjMjg4KS4AAAATdG9rZW5fcGxhbl9saXN0aW5ncwAAAAADAAAAAAAAAAV0b2tlbgAAAAAAABMAAAAAAAAABXN0YXJ0AAAAAAAABAAAAAAAAAAFbGltaXQAAAAAAAAEAAAAAQAAA+oAAAfQAAAAC1BsYW5MaXN0" +
         "aW5nAA==",
-        "AAAAAAAAAnVTZXQgYSBwbGFuJ3MgZ3JhY2Ugd2luZG93IGluIHNlY29uZHMgKCMzMTIpLiBUaGUgd2luZG93IGlzIGNvcGllZAppbnRvIGVhY2ggbmV3IG1hbmRhdGUgYXQgc2lnbi11cCwgc28gYSBsYXRlciBjaGFuZ2UgYWZmZWN0cyBvbmx5CnN1YnNjcmlwdGlvbnMgb3BlbmVkIGFmdGVyIGl0LiBgMGAgZGlzYWJsZXMgdGhlIGdyYWNlIHZpZXcuCgpUaGUgd2luZG93IGlzIG9ubHkgYSB3YXJuaW5nIHBlcmlvZDogc3Vi" +
-        "c2NyaXB0aW9uJ3MKYGlzX2luX2dyYWNlX3BlcmlvZGAgcmVwb3J0cyBhIG1hbmRhdGUgYXMgcmVjb3ZlcmFibGUgYmV0d2VlbiBpdHMKZHVlIHRpbWUgYW5kIHRoZSBlbmQgb2YgdGhlIGZyb3plbiB3aW5kb3cuIEl0IGRvZXMgbm90IGNhbmNlbCBvcgpvdGhlcndpc2UgY2hhbmdlIHRoZSBtYW5kYXRlLgoKIyBBdXRoClJlcXVpcmVzIGF1dGhvcml6YXRpb24gZnJvbSB0aGUgcGxhbidzIG1lcmNoYW50LgoKIyBFdmVudHMK" +
-        "RW1pdHMgW2BQbGFuR3JhY2VQZXJpb2RTZXRgXS4KCiMgRXJyb3JzClJldHVybnMgW2BFcnJvcjo6UGxhbk5vdEZvdW5kYF0gaWYgdGhlIHBsYW4gZG9lcyBub3QgZXhpc3QsIG9yCltgRXJyb3I6Ok5vdFBsYW5Pd25lcmBdIGlmIGBtZXJjaGFudGAgZG9lcyBub3Qgb3duIGl0LgAAAAAAABVzZXRfcGxhbl9ncmFjZV9wZXJpb2QAAAAAAAADAAAAAAAAAAhtZXJjaGFudAAAABMAAAAAAAAAB3BsYW5faWQAAAAABgAAAAAAAAAR" +
-        "Z3JhY2VfcGVyaW9kX3NlY3MAAAAAAAAGAAAAAQAAA+kAAAACAAAH0AAAAAVFcnJvcgAAAA==",
+        "AAAAAAAAAuJTZXQgYSBwbGFuJ3MgZ3JhY2Ugd2luZG93IGluIHNlY29uZHMgKCMzMTIsICM0NjkpLiBUaGUgd2luZG93IGlzCmNvcGllZCBpbnRvIGVhY2ggbmV3IG1hbmRhdGUgYXQgc2lnbi11cCwgc28gYSBsYXRlciBjaGFuZ2UgYWZmZWN0cwpvbmx5IHN1YnNjcmlwdGlvbnMgb3BlbmVkIGFmdGVyIGl0LiBgMGAgZGlzYWJsZXMgdGhlIGdyYWNlIHdpbmRvdy4KCkFmdGVyIGEgZHVlIGNoYXJnZSBmYWlscyBhbmQgdGhl" +
+        "IG1hbmRhdGUgaXMgbWFya2VkIGBQYXN0RHVlYCwgdGhlCmZyb3plbiB3aW5kb3cgZ2l2ZXMgdGhlIHN1YnNjcmliZXIgdGltZSB0byB0b3AgdXA6IHN1YnNjcmlwdGlvbidzCmBpc19pbl9ncmFjZV9wZXJpb2RgIHJlcG9ydHMgdGhlIHJlY292ZXJhYmxlIHRpbWUsIGEKYEdyYWNlUGVyaW9kU3RhcnRlZGAgZXZlbnQgYW5ub3VuY2VzIHRoZSBkZWFkbGluZSwgYSBzdWNjZXNzZnVsCmBjaGFyZ2VgIHJlc3RvcmVzIHRoZSBt" +
+        "YW5kYXRlLCBhbmQgYW4gZXhwaXJlZCB3aW5kb3cgY2FuY2VscyBpdC4KCiMgQXV0aApSZXF1aXJlcyBhdXRob3JpemF0aW9uIGZyb20gdGhlIHBsYW4ncyBtZXJjaGFudC4KCiMgRXZlbnRzCkVtaXRzIFtgUGxhbkdyYWNlUGVyaW9kU2V0YF0uCgojIEVycm9ycwpSZXR1cm5zIFtgRXJyb3I6OlBsYW5Ob3RGb3VuZGBdIGlmIHRoZSBwbGFuIGRvZXMgbm90IGV4aXN0LCBvcgpbYEVycm9yOjpOb3RQbGFuT3duZXJgXSBpZiBg" +
+        "bWVyY2hhbnRgIGRvZXMgbm90IG93biBpdC4AAAAAABVzZXRfcGxhbl9ncmFjZV9wZXJpb2QAAAAAAAADAAAAAAAAAAhtZXJjaGFudAAAABMAAAAAAAAAB3BsYW5faWQAAAAABgAAAAAAAAARZ3JhY2VfcGVyaW9kX3NlY3MAAAAAAAAGAAAAAQAAA+kAAAACAAAH0AAAAAVFcnJvcgAAAA==",
         "AAAAAAAAALtMaXN0aW5nIHJvd3MgZm9yIHRoZSBwbGFucyBgbWVyY2hhbnRgIHB1Ymxpc2hlZCwgaW4gdGhlIHNhbWUgb3JkZXIKYW5kIHBhZ2luZyBhcyBbYG1lcmNoYW50X3BsYW5zYF0oU2VsZjo6bWVyY2hhbnRfcGxhbnMpLiBFYWNoIHJvdwpjYXJyaWVzIHRoZSBwbGFuJ3MgY29tcGxldGUgYWNjZXB0ZWQtdG9rZW4gbGlzdCAoIzI4OCkuAAAAABZtZXJjaGFudF9wbGFuX2xpc3RpbmdzAAAAAAADAAAAAAAAAAhtZXJj" +
         "aGFudAAAABMAAAAAAAAABXN0YXJ0AAAAAAAABAAAAAAAAAAFbGltaXQAAAAAAAAEAAAAAQAAA+oAAAfQAAAAC1BsYW5MaXN0aW5nAA==",
         "AAAAAAAAAEZNaW5pbXVtIGJpbGxpbmcgcGVyaW9kcyByZXF1aXJlZCBiZWZvcmUgY2FuY2VsbGF0aW9uLiBEZWZhdWx0cyB0byBgMGAuAAAAAAAXcGxhbl9taW5pbXVtX2NvbW1pdG1lbnQAAAAAAQAAAAAAAAAHcGxhbl9pZAAAAAAGAAAAAQAAA+kAAAAEAAAH0AAAAAVFcnJvcgAAAA==",
