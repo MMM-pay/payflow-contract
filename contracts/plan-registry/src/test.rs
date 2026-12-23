@@ -6523,10 +6523,7 @@ fn set_plan_tags_stores_tags_and_filters_the_catalogue() {
         listed_ids(&client.list_plans_by_tag(&String::from_str(&env, "saas"), &1, &50)),
         std::vec![tagged]
     );
-    assert_eq!(
-        event_names_since(&env, 0),
-        std::vec!["plan_tags_set"]
-    );
+    assert_eq!(event_names_since(&env, 0), std::vec!["plan_tags_set"]);
 
     // Clearing tags removes the plan from the filtered listing.
     client.set_plan_tags(&merchant, &tagged, &Vec::new(&env));
