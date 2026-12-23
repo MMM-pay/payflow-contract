@@ -5164,3 +5164,201 @@ fn an_unlisted_reserve_cannot_let_a_mandate_debit_beyond_the_balance() {
     assert_eq!(h.vault.balance(&user, &h.token), 0);
     assert_solvent(&h, &[&bystander, &user]);
 }
+
+// ---------------------------------------------------------------- #472
+// Low-balance alert: a charge that leaves the balance under the subscriber's
+// threshold says so, and by how much.
+
+/// The `LowBalance` events the last call emitted, compared as XDR.
+fn low_balance_events(h: &Harness) -> std::vec::Vec<soroban_sdk::xdr::ContractEvent> {
+    h.env
+        .events()
+        .all()
+        .events()
+        .iter()
+        .filter(|event| {
+            let ContractEventBody::V0(body) = &event.body;
+            matches!(
+                body.topics.first(),
+                Some(ScVal::Symbol(ScSymbol(name))) if name.to_utf8_string_lossy() == "low_balance"
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+fn low_balance(h: &Harness, user: &Address, balance: i128, threshold: i128) -> LowBalance {
+    LowBalance {
+        user: user.clone(),
+        token: h.token.clone(),
+        deficit: threshold - balance,
+    }
+}
+
+#[test]
+fn a_charge_below_the_threshold_emits_low_balance_with_the_deficit() {
+    let h = setup();
+    let user = depositor(&h, 10_000);
+    let merchant = Address::generate(&h.env);
+    h.vault.set_low_balance_threshold(&user, &h.token, &5_000);
+
+    // Down to exactly the threshold: not below it, so no alert.
+    h.vault.debit(&user, &h.token, &merchant, &5_000);
+    assert!(low_balance_events(&h).is_empty());
+
+    h.vault.debit(&user, &h.token, &merchant, &1);
+    assert_eq!(
+        low_balance_events(&h),
+        [low_balance(&h, &user, 4_999, 5_000).to_xdr(&h.env, &h.vault_id)]
+    );
+    // Still low on the next charge: reported again with the new deficit.
+    h.vault.debit(&user, &h.token, &merchant, &999);
+    assert_eq!(
+        low_balance_events(&h),
+        [low_balance(&h, &user, 4_000, 5_000).to_xdr(&h.env, &h.vault_id)]
+    );
+}
+
+#[test]
+fn every_debit_path_alerts_once_with_the_final_balance() {
+    let h = setup();
+    let user = depositor(&h, 10_000);
+    let a = Address::generate(&h.env);
+    let b = Address::generate(&h.env);
+    h.vault.set_low_balance_threshold(&user, &h.token, &20_000);
+    let expect = |balance: i128| {
+        assert_eq!(
+            low_balance_events(&h),
+            [low_balance(&h, &user, balance, 20_000).to_xdr(&h.env, &h.vault_id)]
+        );
+    };
+
+    h.vault.debit_mandate(&user, &h.token, &1, &a, &1_000);
+    expect(9_000);
+    h.vault.debit_split(&user, &h.token, &a, &900, &b, &100);
+    expect(8_000);
+    h.vault
+        .debit_split_mandate(&user, &h.token, &1, &a, &900, &b, &100);
+    expect(7_000);
+    h.vault.debit_multi_mandate(
+        &user,
+        &h.token,
+        &1,
+        &soroban_sdk::vec![&h.env, (a, 800i128), (b.clone(), 0i128), (b, 200i128)],
+    );
+    expect(6_000);
+}
+
+#[test]
+fn the_threshold_is_per_user_and_token_and_can_be_updated_or_removed() {
+    let h = setup();
+    let user = depositor(&h, 10_000);
+    let other = depositor(&h, 10_000);
+    let other_token = Address::generate(&h.env);
+    let merchant = Address::generate(&h.env);
+    assert_eq!(h.vault.low_balance_threshold(&user, &h.token), 0);
+
+    for threshold in [9_500, 2_000] {
+        h.vault
+            .set_low_balance_threshold(&user, &h.token, &threshold);
+        let event = LowBalanceThresholdSet {
+            user: user.clone(),
+            token: h.token.clone(),
+            threshold,
+        };
+        assert_eq!(
+            h.env.events().all().events(),
+            [event.to_xdr(&h.env, &h.vault_id)]
+        );
+        assert_eq!(h.vault.low_balance_threshold(&user, &h.token), threshold);
+    }
+    assert_eq!(h.vault.low_balance_threshold(&other, &h.token), 0);
+    assert_eq!(h.vault.low_balance_threshold(&user, &other_token), 0);
+
+    // The lowered threshold is the one in force.
+    h.vault.debit(&user, &h.token, &merchant, &1_000);
+    assert!(low_balance_events(&h).is_empty());
+    // Another subscriber's charges never consult it.
+    h.vault.debit(&other, &h.token, &merchant, &9_999);
+    assert!(low_balance_events(&h).is_empty());
+
+    h.vault.set_low_balance_threshold(&user, &h.token, &0);
+    assert_eq!(h.vault.low_balance_threshold(&user, &h.token), 0);
+    h.vault.debit(&user, &h.token, &merchant, &9_000);
+    assert!(low_balance_events(&h).is_empty());
+}
+
+#[test]
+fn a_threshold_blocks_nothing_and_withdrawals_do_not_alert() {
+    let h = setup();
+    let user = depositor(&h, 10_000);
+    h.vault
+        .set_low_balance_threshold(&user, &h.token, &i128::MAX);
+
+    h.vault.withdraw(&user, &h.token, &4_000);
+    assert!(low_balance_events(&h).is_empty());
+    h.vault
+        .debit(&user, &h.token, &Address::generate(&h.env), &6_000);
+    assert_eq!(
+        low_balance_events(&h),
+        [low_balance(&h, &user, 0, i128::MAX).to_xdr(&h.env, &h.vault_id)]
+    );
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+}
+
+#[test]
+fn set_low_balance_threshold_rejects_a_negative_threshold() {
+    let h = setup();
+    let user = depositor(&h, 10_000);
+    h.vault.set_low_balance_threshold(&user, &h.token, &5_000);
+    assert_eq!(
+        h.vault.try_set_low_balance_threshold(&user, &h.token, &-1),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert_eq!(h.vault.low_balance_threshold(&user, &h.token), 5_000);
+}
+
+#[test]
+fn set_low_balance_threshold_requires_user_auth() {
+    let h = setup();
+    let user = depositor(&h, 10_000);
+    // Not even the vault admin can set it for a subscriber.
+    let admin = h.vault.admin();
+    h.env.mock_auths(&[MockAuth {
+        address: &admin,
+        invoke: &MockAuthInvoke {
+            contract: &h.vault_id,
+            fn_name: "set_low_balance_threshold",
+            args: (&user, &h.token, 5_000i128).into_val(&h.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(h
+        .vault
+        .try_set_low_balance_threshold(&user, &h.token, &5_000)
+        .is_err());
+    assert_eq!(h.vault.low_balance_threshold(&user, &h.token), 0);
+}
+
+#[test]
+fn a_charge_keeps_the_threshold_from_expiring() {
+    let h = setup();
+    let user = depositor(&h, 10_000);
+    h.vault.set_low_balance_threshold(&user, &h.token, &1);
+    let ttl = || {
+        h.env.as_contract(&h.vault_id, || {
+            h.env
+                .storage()
+                .persistent()
+                .get_ttl(&DataKey::LowBalanceThreshold(user.clone(), h.token.clone()))
+        })
+    };
+    let full = ttl();
+    let sequence = h.env.ledger().sequence();
+    h.env.ledger().set_sequence_number(sequence + 40_000);
+    assert_eq!(ttl(), full - 40_000);
+
+    h.vault
+        .debit(&user, &h.token, &Address::generate(&h.env), &1_000);
+    assert_eq!(ttl(), full);
+}

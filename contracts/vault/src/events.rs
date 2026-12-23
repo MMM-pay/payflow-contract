@@ -223,3 +223,41 @@ pub struct CooldownWithdrawal {
     /// Ledger sequence at which the cooldown would have ended.
     pub cooldown_ends_at: u32,
 }
+
+/// Emitted when a subscriber sets, changes or removes the balance below which
+/// their charges raise a [`LowBalance`] alert (#472).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LowBalanceThresholdSet {
+    /// Subscriber whose threshold changed.
+    #[topic]
+    pub user: Address,
+    /// Token the threshold applies to.
+    #[topic]
+    pub token: Address,
+    /// New threshold, in the token's smallest unit. 0 disables the alert.
+    pub threshold: i128,
+}
+
+/// Emitted after a charge that leaves a subscriber's balance below the
+/// threshold they set (#472), so a keeper or frontend can prompt a deposit.
+///
+/// Emitted once per charge, after its `Debit` events, and again on every later
+/// charge that still leaves the balance below the threshold. Withdrawals never
+/// emit it.
+///
+/// Carries only the deficit, to leave room for a full `charge_batch` under the
+/// network's per-transaction event limit. The balance is in the `Debit` just
+/// before it, and the threshold is that balance plus `deficit`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LowBalance {
+    /// Subscriber whose balance is low.
+    #[topic]
+    pub user: Address,
+    /// Token the balance is held in.
+    #[topic]
+    pub token: Address,
+    /// Deposit needed to reach the threshold again: `threshold - balance`.
+    pub deficit: i128,
+}

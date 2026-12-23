@@ -68,4 +68,7 @@ pub enum DataKey {
     /// Ledger sequence at which the (user, token) exit window closes (#430).
     /// Temporary storage: it expires with the window it describes.
     CooldownEndsAt(Address, Address),
+    /// (user, token) balance below which a charge emits `LowBalance` (#472).
+    /// Absent means 0: no alert.
+    LowBalanceThreshold(Address, Address),
 }
