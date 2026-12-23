@@ -147,9 +147,9 @@ pub use error::Error;
 pub use events::{
     Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeReceipt, ChargeUpcoming, Charged,
     CommittedRevenueChanged, ContractUpgraded, DiscountAttached, ExtraChargeCapChanged,
-    ExtraCharged, FeeActivated, FeePending, MandateCancelled, MandateCompleted, MandateDeleted,
-    MandateEnded, MandateTransferred, MandateUpdated, MandateUpgraded, MarkedPastDue,
-    MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
+    ExtraCharged, FeeActivated, FeePending, MandateActivated, MandateCancelled, MandateCompleted,
+    MandateDeleted, MandateEnded, MandateTransferred, MandateUpdated, MandateUpgraded,
+    MarkedPastDue, MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
     ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged,
     Subscribed, Upgraded, UsageReported,
 };
@@ -254,18 +254,17 @@ mod contract {
         ChargeSimulation, ChargeUpcoming, Charged, CommittedRevenueChanged, ContractExecutable,
         ContractHealth, ContractUpgraded, DataKey, DiscountAttached, Env, Error, EstimatedEnd,
         ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending, LegacyMandate, Mandate,
-        MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded, MandateStatus,
-        MandateSummary, MandateTerms, MandateTransferred, MandateUpdated, MandateUpgraded,
-        MarkedPastDue, MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired,
-        PauseChanged, PendingFee, PendingMandateTransfer, Plan, PlanChargeTerms,
+        MandateActivated, MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded,
+        MandateStatus, MandateSummary, MandateTerms, MandateTransferred, MandateUpdated,
+        MandateUpgraded, MarkedPastDue, MaxChargesChanged, OperatorChanged, PartialCharge,
+        PastDueExpired, PauseChanged, PendingFee, PendingMandateTransfer, Plan, PlanChargeTerms,
         PlanRegistryClient, PlanSnapshot, ProrationQuote, ProtocolPauseChanged, ProtocolPaused,
         ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged, String, Subscribed, Symbol,
-        TryFromVal, UpgradeRecord, Upgraded, UsageReported, Val, VaultClient, Vec,
-        BPS_DENOMINATOR, CANCELLED_PLAN_DELETED, CANCEL_REASON_NONE, CLOSED_SLOT_WORD_BITS,
-        DEFAULT_CHARGE_BATCH, DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP, INSTANCE_THRESHOLD,
-        MAX_CANCEL_REASON, MAX_CHARGE_BATCH, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE,
-        MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET, PERSIST_BUMP,
-        PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
+        TryFromVal, UpgradeRecord, Upgraded, UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR,
+        CANCELLED_PLAN_DELETED, CANCEL_REASON_NONE, CLOSED_SLOT_WORD_BITS, DEFAULT_CHARGE_BATCH,
+        DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_CANCEL_REASON,
+        MAX_CHARGE_BATCH, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE, MAX_PLAN_CANCEL_PAGE,
+        MAX_REFERRAL_BPS, MAX_START_OFFSET, PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
     };
     use payflow_common::{
         estimated_last_due, load_instance_or_err, load_or_err, next_due_at, prorated_upgrade,
@@ -408,6 +407,7 @@ mod contract {
                 max_charges,
                 max_total,
                 now,
+                None,
                 referrer,
             )
         }
@@ -468,6 +468,7 @@ mod contract {
                 max_charges,
                 max_total,
                 now,
+                None,
                 referrer,
                 Some(mandate_id),
             )
@@ -542,6 +543,7 @@ mod contract {
                 max_charges,
                 max_total,
                 now,
+                None,
                 referrer,
                 None,
             )
@@ -558,6 +560,13 @@ mod contract {
         /// `Subscribed` carries `start` as `next_charge`, so indexers learn when
         /// billing begins from the event alone.
         ///
+        /// `start_ledger` optionally schedules mandate activation at a ledger
+        /// sequence (#508): before that ledger, `charge`, `charge_batch` and
+        /// `charge_extra` fail with [`Error::NotYetActive`] even when the
+        /// mandate is otherwise due. `None` leaves the mandate active from
+        /// creation. The mandate emits [`MandateActivated`] on its first
+        /// settled charge when a `start_ledger` was set.
+        ///
         /// # Auth
         /// Requires authorization from `subscriber`.
         ///
@@ -566,7 +575,8 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::InvalidStart`] if `start` is before the current
-        /// ledger timestamp or more than `MAX_START_OFFSET` after it,
+        /// ledger timestamp or more than `MAX_START_OFFSET` after it, or if
+        /// `start_ledger` is before the current ledger sequence,
         /// [`Error::InvalidMaxTotal`] if `max_total < 0`,
         /// [`Error::MinimumCommitmentNotMet`] if `max_charges` or `max_total`
         /// would let this mandate end before its plan's commitment, [`Error::PlanInactive`]
@@ -583,6 +593,7 @@ mod contract {
             max_charges: u32,
             max_total: i128,
             start: u64,
+            start_ledger: Option<u32>,
             referrer: Option<Address>,
         ) -> Result<u64, Error> {
             payflow_common::validate_addresses(
@@ -605,6 +616,7 @@ mod contract {
                 max_charges,
                 max_total,
                 start,
+                start_ledger,
                 referrer,
                 None,
             )
@@ -625,6 +637,7 @@ mod contract {
             max_charges: u32,
             max_total: i128,
             start: u64,
+            start_ledger: Option<u32>,
             referrer: Option<Address>,
             requested_id: Option<u64>,
         ) -> Result<u64, Error> {
@@ -636,6 +649,11 @@ mod contract {
             let now = env.ledger().timestamp();
             if start < now || start - now > MAX_START_OFFSET {
                 return Err(Error::InvalidStart);
+            }
+            if let Some(ledger) = start_ledger {
+                if ledger < env.ledger().sequence() {
+                    return Err(Error::InvalidStart);
+                }
             }
 
             if let Some(req_id) = requested_id {
@@ -767,6 +785,7 @@ mod contract {
                     amount: plan.amount,
                     period: plan.period,
                 },
+                start_ledger,
             };
 
             Self::write_mandate(&env, &mandate);
@@ -841,6 +860,7 @@ mod contract {
                 referrer,
                 referral_bps,
                 minimum_commitment,
+                start_ledger,
             }
             .publish(&env);
 
@@ -884,6 +904,8 @@ mod contract {
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
         /// [`Error::MandateNotActive`] if the mandate is cancelled, completed,
         /// or otherwise not active,
+        /// [`Error::NotYetActive`] if the ledger sequence is before the
+        /// mandate's `start_ledger` (#508),
         /// [`Error::NotDue`] if the ledger timestamp is before `next_charge`,
         /// [`Error::MaxChargesReached`] if the mandate reached its cap,
         /// [`Error::PlanChargesPaused`] if the plan's merchant paused charging,
@@ -959,6 +981,9 @@ mod contract {
             if !super::lifecycle::active_at(&mandate, now) {
                 return Err(Error::MandateNotActive);
             }
+            if !super::lifecycle::ledger_active(&mandate, env.ledger().sequence()) {
+                return Err(Error::NotYetActive);
+            }
 
             if now < mandate.next_charge {
                 return Err(Error::NotDue);
@@ -966,6 +991,13 @@ mod contract {
             if mandate.max_charges != 0 && mandate.charges_made >= mandate.max_charges {
                 return Err(Error::MaxChargesReached);
             }
+            // A scheduled mandate emits MandateActivated once, with its first
+            // settled charge (#508). Capture it before charges_made moves.
+            let activating_start_ledger = if mandate.charges_made == 0 {
+                mandate.start_ledger
+            } else {
+                None
+            };
 
             // Determine the effective charge amount, applying metering (#35)
             // and discount (#37) before the total-spend cap check.
@@ -1114,6 +1146,16 @@ mod contract {
                 mandate: mandate.clone(),
             }
             .publish(env);
+
+            if let Some(start_ledger) = activating_start_ledger {
+                MandateActivated {
+                    mandate_id,
+                    subscriber: mandate.subscriber.clone(),
+                    start_ledger,
+                    ledger: env.ledger().sequence(),
+                }
+                .publish(env);
+            }
 
             Charged {
                 mandate_id,
@@ -1275,11 +1317,14 @@ mod contract {
         ///
         /// # Events
         /// Emits [`MandateUpdated`] and [`ExtraCharged`]. If this charge reaches
-        /// a mandate cap, also emits [`MandateCompleted`].
+        /// a mandate cap, also emits [`MandateCompleted`]. When it is the first
+        /// settled charge of a mandate with a `start_ledger`, also emits
+        /// [`MandateActivated`].
         ///
         /// # Errors
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
         /// [`Error::MandateNotActive`] if it is not chargeable,
+        /// [`Error::NotYetActive`] before the mandate's `start_ledger` (#508),
         /// [`Error::ExtraChargeNotAuthorized`] if no authorization is pending,
         /// [`Error::ExtraChargeExceedsCap`] if the amount exceeds its cap,
         /// [`Error::MaxChargesReached`] if a mandate cap would be exceeded,
@@ -1306,6 +1351,14 @@ mod contract {
             if !super::lifecycle::active_at(&mandate, now) {
                 return Err(Error::MandateNotActive);
             }
+            if !super::lifecycle::ledger_active(&mandate, env.ledger().sequence()) {
+                return Err(Error::NotYetActive);
+            }
+            let activating_start_ledger = if mandate.charges_made == 0 {
+                mandate.start_ledger
+            } else {
+                None
+            };
             if mandate.extra_charge_used {
                 return Err(Error::ExtraChargeAlreadyUsed);
             }
@@ -1384,6 +1437,15 @@ mod contract {
                 mandate: mandate.clone(),
             }
             .publish(&env);
+            if let Some(start_ledger) = activating_start_ledger {
+                MandateActivated {
+                    mandate_id,
+                    subscriber: mandate.subscriber.clone(),
+                    start_ledger,
+                    ledger: env.ledger().sequence(),
+                }
+                .publish(&env);
+            }
             ExtraCharged {
                 mandate_id,
                 subscriber: mandate.subscriber.clone(),
@@ -1508,6 +1570,7 @@ mod contract {
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
         /// [`Error::MandateNotActive`] if it is cancelled, completed, or not
         /// active,
+        /// [`Error::NotYetActive`] before the mandate's `start_ledger` (#508),
         /// [`Error::NotDue`] if the ledger timestamp is before `next_charge`,
         /// [`Error::MaxChargesReached`] if it reached a cap,
         /// [`Error::PlanChargesPaused`] if the plan's merchant paused charging,
@@ -1532,6 +1595,9 @@ mod contract {
             let now = env.ledger().timestamp();
             if !super::lifecycle::active_at(&mandate, now) {
                 return Err(Error::MandateNotActive);
+            }
+            if !super::lifecycle::ledger_active(&mandate, env.ledger().sequence()) {
+                return Err(Error::NotYetActive);
             }
             if now < mandate.next_charge {
                 return Err(Error::NotDue);
@@ -1653,6 +1719,7 @@ mod contract {
                 &mandate,
                 grace_period_secs,
                 now,
+                env.ledger().sequence(),
             ))
         }
 
@@ -2886,11 +2953,13 @@ mod contract {
             }))
         }
 
-        /// True when `charge` would succeed on timing and status grounds. Does not
-        /// check vault balance; a funded-ness check is the caller's job.
+        /// True when `charge` would succeed on timing, status and activation
+        /// ledger grounds. Does not check vault balance; a funded-ness check
+        /// is the caller's job.
         pub fn is_due(env: Env, mandate_id: u64) -> Result<bool, Error> {
             let m = Self::read_mandate(&env, mandate_id)?;
-            if !super::views::mandate_is_due(&m, env.ledger().timestamp()) {
+            if !super::views::mandate_is_due(&m, env.ledger().timestamp(), env.ledger().sequence())
+            {
                 return Ok(false);
             }
             Ok(!Self::plan_charges_paused(&env, m.plan_id)?)
@@ -2918,6 +2987,7 @@ mod contract {
             let (fee, _tip, _referral, merchant_amount) = super::charge::split(&m)?;
             let now = env.ledger().timestamp();
             let chargeable = super::lifecycle::active_at(&m, now)
+                && super::lifecycle::ledger_active(&m, env.ledger().sequence())
                 && (m.max_charges == 0 || m.charges_made < m.max_charges)
                 && (m.max_total == 0 || m.total_spent.saturating_add(m.amount) <= m.max_total)
                 && now >= m.next_charge
@@ -3085,6 +3155,7 @@ mod contract {
                 .ok_or(Error::AmountOverflow)?;
             let within_cap = mandate.max_total == 0 || next_total <= mandate.max_total;
             let locally_chargeable = super::lifecycle::active_at(&mandate, now)
+                && super::lifecycle::ledger_active(&mandate, env.ledger().sequence())
                 && (mandate.max_charges == 0 || mandate.charges_made < mandate.max_charges)
                 && within_cap
                 && now >= mandate.next_charge;
@@ -3236,7 +3307,7 @@ mod contract {
                 let Some(mandate) = Self::read_mandate_opt(&env, id) else {
                     continue;
                 };
-                if super::views::mandate_is_due(&mandate, now) {
+                if super::views::mandate_is_due(&mandate, now, env.ledger().sequence()) {
                     due.push_back(id);
                 }
             }
@@ -3275,7 +3346,11 @@ mod contract {
                 let Some(m) = Self::read_mandate_opt(&env, id) else {
                     continue;
                 };
-                if m.token != token || !super::lifecycle::active_at(&m, now) || m.period == 0 {
+                if m.token != token
+                    || !super::lifecycle::active_at(&m, now)
+                    || !super::lifecycle::ledger_active(&m, env.ledger().sequence())
+                    || m.period == 0
+                {
                     continue;
                 }
                 // Integer math only, truncated downwards: a subscriber who plans
@@ -3701,6 +3776,8 @@ mod contract {
         /// and the vault must be unable to cover the charge (balance < amount).
         /// On success the mandate transitions to `PastDue` and the timestamp is
         /// recorded. A subsequent successful `charge` restores `Active`.
+        /// Returns [`Error::NotYetActive`] before the mandate's `start_ledger`
+        /// (#508).
         pub fn mark_past_due(env: Env, mandate_id: u64) -> Result<(), Error> {
             let mut mandate = Self::read_mandate(&env, mandate_id)?;
 
@@ -3714,6 +3791,9 @@ mod contract {
             let now = env.ledger().timestamp();
             if !super::lifecycle::active_at(&mandate, now) {
                 return Err(Error::NotPastDue);
+            }
+            if !super::lifecycle::ledger_active(&mandate, env.ledger().sequence()) {
+                return Err(Error::NotYetActive);
             }
             if now < mandate.next_charge {
                 return Err(Error::NotPastDue);
@@ -4283,6 +4363,7 @@ mod contract {
                     amount: legacy.amount,
                     period: legacy.period,
                 },
+                start_ledger: None,
             }
         }
 
@@ -4670,6 +4751,7 @@ mod contract {
                 };
                 if mandate.token != *token
                     || !super::lifecycle::active_at(&mandate, now)
+                    || !super::lifecycle::ledger_active(&mandate, env.ledger().sequence())
                     || mandate.period == 0
                 {
                     continue;

@@ -88,6 +88,21 @@ change the contract interface.
   `set_plan_categories` and `list_plans`. Regenerate bindings.
 - **subscription: full lifecycle integration test** covering plan creation,
   deposit-and-subscribe, charge after the due date, cancel, and withdrawal.
+- **#508: scheduled mandate activation (future start ledger).**
+  `subscription:subscribe_at` takes a new `start_ledger: Option<u32>` argument
+  after `start`. `None` keeps the old behaviour (active from creation);
+  `Some(ledger)` stores the mandate's first chargeable ledger in
+  `Mandate.start_ledger` and rejects a ledger earlier than the current ledger
+  with `InvalidStart`. Before that ledger, `charge`, `charge_batch`,
+  `charge_extra`, `flag_failed_charge` and `mark_past_due` fail with the new
+  error `NotYetActive` (372), and `is_due`, `quote_charge`,
+  `simulate_charge`, `due_mandates` and the commitment views treat the mandate
+  as not active. On its first settled charge at or after `start_ledger`,
+  `charge` and `charge_extra` emit the new `MandateActivated` event with the
+  `mandate_id`, `subscriber`, `start_ledger` and settling `ledger`. The event
+  fires once per mandate; mandates created without a `start_ledger` never
+  emit it. `Mandate` and `Subscribed` gain `start_ledger`, and `subscribe_at`
+  signatures and event decoders must be regenerated.
 - **subscription: `ChargeReceipt` event.** Emitted on every successful `charge`
   and for each mandate settled by `charge_batch`, alongside `Charged`. Carries
   the gross amount debited, protocol fee, keeper tip, referral, merchant net

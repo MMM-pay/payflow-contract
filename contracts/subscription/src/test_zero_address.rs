@@ -146,14 +146,32 @@ fn every_address_argument_refuses_the_zero_address() {
         );
         assert!(
             matches!(
-                c.try_subscribe_at(&zero, &0u64, &real, &0u32, &0i128, &0u64, &None::<Address>),
+                c.try_subscribe_at(
+                    &zero,
+                    &0u64,
+                    &real,
+                    &0u32,
+                    &0i128,
+                    &0u64,
+                    &None,
+                    &None::<Address>
+                ),
                 Err(Ok(Error::InvalidAddress))
             ),
             "subscribe_at accepted a zero `subscriber` ({strkey})"
         );
         assert!(
             matches!(
-                c.try_subscribe_at(&real, &0u64, &zero, &0u32, &0i128, &0u64, &None::<Address>),
+                c.try_subscribe_at(
+                    &real,
+                    &0u64,
+                    &zero,
+                    &0u32,
+                    &0i128,
+                    &0u64,
+                    &None,
+                    &None::<Address>
+                ),
                 Err(Ok(Error::InvalidAddress))
             ),
             "subscribe_at accepted a zero `token` ({strkey})"
@@ -167,6 +185,7 @@ fn every_address_argument_refuses_the_zero_address() {
                     &0u32,
                     &0i128,
                     &0u64,
+                    &None,
                     &Some(zero.clone())
                 ),
                 Err(Ok(Error::InvalidAddress))
