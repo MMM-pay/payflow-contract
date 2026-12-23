@@ -24,7 +24,7 @@ Measured with `to_xdr` on the test fixtures' default plan and mandate:
 | Struct | Fields | Serialized size | Stored as |
 |---|---:|---:|---|
 | `Mandate` (subscription) | 32 | 1268 bytes | one entry, `Mandate(id)` |
-| `Plan` (`payflow-shared`, stored by the registry) | 21 | 760 bytes | one entry, `Plan(id)` |
+| `Plan` (`payflow-shared`, stored by the registry) | 19 | 680 bytes | one entry, `Plan(id)` |
 
 Each struct body is already a single entry. The packable slots are the
 **satellite entries** stored beside it, keyed by the same id.
@@ -61,7 +61,7 @@ Plan registry, for one plan:
 |---|---|---:|
 | `Plan(id)` | always | 1 |
 | `PlanIndex(id)`, `MerchantPlan` slot, one `TokenPlan` slot per accepted token | always | 2 + tokens |
-| `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanMinimumCommitment(id)`, `PlanPreChargeNotice(id)` | when the merchant set that option | 0–4 |
+| `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanMinimumCommitment(id)`, `PlanPreChargeNotice(id)`, `PlanTrialPeriod(id)`, `PlanSetupFee(id)` | when the merchant set that option | 0–6 |
 | `PlanOwnerProposal(id)` | while an ownership transfer is pending | 0–1 |
 
 ## Candidates, and what was done
@@ -110,7 +110,7 @@ case. Doing it without that read needs a way to tell old mandates from new ones
 them), for example an instance-storage cut-over marker written by an explicit
 migration.
 
-### 3. Plan options: 0–4 entries → 0–1 (proposed)
+### 3. Plan options: 0–6 entries → 0–1 (proposed)
 
 The four per-plan option entries could be one `PlanSettings` entry. Each setter
 would then read-modify-write that entry instead of writing its own key, and the
@@ -144,6 +144,6 @@ in `Plan`. It was rejected:
 |---|---:|---:|---:|
 | Pending mandate transfer | 2 | **1** | 1 |
 | Mandate sign-up terms (both set) | 2 | 2 | 1 |
-| Plan options (all set) | 4 | 4 | 1 |
+| Plan options (all set) | 6 | 6 | 1 |
 | `Mandate` struct body | 1 | 1 | 1 |
 | `Plan` struct body | 1 | 1 | 1 |

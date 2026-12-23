@@ -6802,9 +6802,6 @@ fn create_plans_stores_trial_and_setup_fee_and_emits_them() {
         ]
     );
 
-    let plan = client.get_plan(&plan_id);
-    assert_eq!(plan.trial_period_secs, 604_800);
-    assert_eq!(plan.setup_fee, 2_500);
     assert_eq!(client.plan_trial_period(&plan_id), 604_800);
     assert_eq!(client.plan_setup_fee(&plan_id), 2_500);
 }
@@ -6872,7 +6869,6 @@ fn set_plan_trial_period_updates_the_plan_and_emits_an_event() {
         }
         .to_xdr(&env, &client.address)]
     );
-    assert_eq!(client.get_plan(&id).trial_period_secs, 86_400);
     assert_eq!(client.plan_trial_period(&id), 86_400);
 
     // Zero clears the trial again.
@@ -6949,7 +6945,6 @@ fn set_plan_setup_fee_updates_the_plan_and_emits_an_event() {
         }
         .to_xdr(&env, &client.address)]
     );
-    assert_eq!(client.get_plan(&id).setup_fee, 4_000);
     assert_eq!(client.plan_setup_fee(&id), 4_000);
 
     // Zero disables the setup fee.

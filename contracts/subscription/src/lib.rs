@@ -651,6 +651,8 @@ mod contract {
 
             let registry: Address = Self::cfg_address(&env, DataKey::PlanRegistry)?;
             let plan = Self::read_plan(&env, &registry, plan_id)?;
+            let trial_period_secs = Self::read_plan_trial_period(&env, &registry, plan_id);
+            let setup_fee = Self::read_plan_setup_fee(&env, &registry, plan_id);
             if !Self::plan_accepts_token(&plan, &token) {
                 return Err(Error::TokenNotAccepted);
             }
@@ -695,7 +697,7 @@ mod contract {
             // The first debit is the plan price plus any one-time setup fee.
             let first_debit = plan
                 .amount
-                .checked_add(plan.setup_fee)
+                .checked_add(setup_fee)
                 .ok_or(Error::AmountOverflow)?;
             if unreserved < first_debit {
                 return Err(Error::InsufficientBalance);
@@ -704,7 +706,7 @@ mod contract {
             // A trial pushes the first charge out by its length. A schedule
             // past u64::MAX is a schedule overflow, not an amount overflow.
             let first_charge = start
-                .checked_add(plan.trial_period_secs)
+                .checked_add(trial_period_secs)
                 .ok_or(Error::ScheduleOverflow)?;
 
             // Freeze the plan's current grace window into this mandate. The
@@ -786,11 +788,11 @@ mod contract {
             // Freeze the plan's trial length and setup fee the same way
             // (#217): both are read once at sign-up, so a later plan edit
             // cannot change an open mandate's first charge.
-            if plan.trial_period_secs != 0 {
-                Self::write_trial_period(&env, id, plan.trial_period_secs);
+            if trial_period_secs != 0 {
+                Self::write_trial_period(&env, id, trial_period_secs);
             }
-            if plan.setup_fee != 0 {
-                Self::write_setup_fee(&env, id, plan.setup_fee);
+            if setup_fee != 0 {
+                Self::write_setup_fee(&env, id, setup_fee);
             }
             // Freeze the plan's retry window the same way (#343): the registry
             // is the source of truth at sign-up, and a later plan edit cannot
@@ -860,8 +862,8 @@ mod contract {
                 referrer,
                 referral_bps,
                 minimum_commitment,
-                trial_period_secs: plan.trial_period_secs,
-                setup_fee: plan.setup_fee,
+                trial_period_secs,
+                setup_fee,
             }
             .publish(&env);
 
@@ -4098,6 +4100,28 @@ mod contract {
         fn read_plan_minimum_commitment(env: &Env, registry: &Address, plan_id: u64) -> u32 {
             match PlanRegistryClient::new(env, registry).try_plan_minimum_commitment(&plan_id) {
                 Ok(Ok(periods)) => periods,
+                _ => 0,
+            }
+        }
+
+        /// The plan's free trial length in seconds (#217). Callers read the
+        /// plan first, so the plan is known to exist: a failure here means the
+        /// registry predates `plan_trial_period`, which is read as no trial so
+        /// the two contracts can be upgraded in either order.
+        fn read_plan_trial_period(env: &Env, registry: &Address, plan_id: u64) -> u64 {
+            match PlanRegistryClient::new(env, registry).try_plan_trial_period(&plan_id) {
+                Ok(Ok(seconds)) => seconds,
+                _ => 0,
+            }
+        }
+
+        /// The plan's one-time setup fee (#217). Callers read the plan first,
+        /// so the plan is known to exist: a failure here means the registry
+        /// predates `plan_setup_fee`, which is read as no fee so the two
+        /// contracts can be upgraded in either order.
+        fn read_plan_setup_fee(env: &Env, registry: &Address, plan_id: u64) -> i128 {
+            match PlanRegistryClient::new(env, registry).try_plan_setup_fee(&plan_id) {
+                Ok(Ok(fee)) => fee,
                 _ => 0,
             }
         }

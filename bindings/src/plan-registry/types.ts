@@ -832,13 +832,6 @@ export interface Plan {
    */
   retry_window_ledgers: number | null;
   /**
-   * One-time setup fee in the token's smallest unit (#217), added to
-   * the mandate's first charge. `0` means no setup fee. Frozen into
-   * each mandate at sign-up, so a later change affects only new
-   * mandates.
-   */
-  setup_fee: bigint;
-  /**
    * The plan that replaces this one, if the merchant retired it. Set by
    * `set_successor` and read through `get_plan`, so apps can point a
    * subscriber at the replacement without a second lookup. 0 means the plan
@@ -853,13 +846,6 @@ export interface Plan {
    * profile URL: the contract does not verify it.
    */
   terms_uri: string;
-  /**
-   * Length of the free trial in seconds, counted from the mandate's
-   * first scheduled charge (#217). `0` means no trial: the first charge
-   * is due immediately. Frozen into each mandate at sign-up, so a later
-   * change affects only new mandates.
-   */
-  trial_period_secs: bigint;
 }
 
 /**

@@ -52,4 +52,9 @@ pub enum DataKey {
     /// may be emitted for mandates on the plan (#437). Missing means zero:
     /// notices are off.
     PlanPreChargeNotice(u64),
+    /// Free trial length in seconds for a plan (#217). Missing means zero:
+    /// no trial.
+    PlanTrialPeriod(u64),
+    /// One-time setup fee for a plan (#217). Missing means zero: no fee.
+    PlanSetupFee(u64),
 }

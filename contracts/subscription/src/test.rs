@@ -14229,9 +14229,8 @@ fn setup_fee_only_is_due_on_the_first_charge() {
 fn trial_and_setup_fee_default_to_zero() {
     let w = world();
     let plan_id = w.plan();
-    let plan = w.registry.get_plan(&plan_id);
-    assert_eq!(plan.trial_period_secs, 0);
-    assert_eq!(plan.setup_fee, 0);
+    assert_eq!(w.registry.plan_trial_period(&plan_id), 0);
+    assert_eq!(w.registry.plan_setup_fee(&plan_id), 0);
 
     let user = w.subscriber(100_000);
     let now = w.env.ledger().timestamp();

@@ -248,16 +248,6 @@ mod plan {
         /// default, skips such a charge entirely. The shortfall is not carried
         /// over, and the next cycle is billed at the full price again.
         pub allow_partial_charge: bool,
-        /// Length of the free trial in seconds, counted from the mandate's
-        /// first scheduled charge (#217). `0` means no trial: the first charge
-        /// is due immediately. Frozen into each mandate at sign-up, so a later
-        /// change affects only new mandates.
-        pub trial_period_secs: u64,
-        /// One-time setup fee in the token's smallest unit (#217), added to
-        /// the mandate's first charge. `0` means no setup fee. Frozen into
-        /// each mandate at sign-up, so a later change affects only new
-        /// mandates.
-        pub setup_fee: i128,
     }
 
     /// The slice of a plan that settling a charge needs, returned by the

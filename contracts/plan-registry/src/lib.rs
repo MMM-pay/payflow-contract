@@ -580,14 +580,13 @@ mod contract {
             payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
-            let key = DataKey::Plan(plan_id);
-            let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
             if plan.merchant != merchant {
                 return Err(Error::NotPlanOwner);
             }
 
-            plan.trial_period_secs = trial_period_secs;
-            env.storage().persistent().set(&key, &plan);
+            let key = DataKey::PlanTrialPeriod(plan_id);
+            env.storage().persistent().set(&key, &trial_period_secs);
             env.storage()
                 .persistent()
                 .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
@@ -606,8 +605,12 @@ mod contract {
         /// # Errors
         /// Returns [`Error::PlanNotFound`] if the plan does not exist.
         pub fn plan_trial_period(env: Env, plan_id: u64) -> Result<u64, Error> {
-            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
-            Ok(plan.trial_period_secs)
+            let _ = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            Ok(env
+                .storage()
+                .persistent()
+                .get(&DataKey::PlanTrialPeriod(plan_id))
+                .unwrap_or(0))
         }
 
         /// Set a plan's one-time setup fee (#217), in the token's smallest
@@ -635,8 +638,7 @@ mod contract {
             payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
-            let key = DataKey::Plan(plan_id);
-            let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
             if plan.merchant != merchant {
                 return Err(Error::NotPlanOwner);
             }
@@ -644,8 +646,8 @@ mod contract {
                 return Err(Error::InvalidSetupFee);
             }
 
-            plan.setup_fee = setup_fee;
-            env.storage().persistent().set(&key, &plan);
+            let key = DataKey::PlanSetupFee(plan_id);
+            env.storage().persistent().set(&key, &setup_fee);
             env.storage()
                 .persistent()
                 .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
@@ -665,8 +667,13 @@ mod contract {
         /// # Errors
         /// Returns [`Error::PlanNotFound`] if the plan does not exist.
         pub fn plan_setup_fee(env: Env, plan_id: u64) -> Result<i128, Error> {
-            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
-            Ok(plan.setup_fee)
+            let _ = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            let fee: i128 = env
+                .storage()
+                .persistent()
+                .get(&DataKey::PlanSetupFee(plan_id))
+                .unwrap_or(0);
+            Ok(fee)
         }
 
         /// Permanently delete a plan and cancel the mandates open against it
@@ -715,6 +722,8 @@ mod contract {
             p.remove(&DataKey::PlanGracePeriod(plan_id));
             p.remove(&DataKey::PlanMinimumCommitment(plan_id));
             p.remove(&DataKey::PlanPreChargeNotice(plan_id));
+            p.remove(&DataKey::PlanTrialPeriod(plan_id));
+            p.remove(&DataKey::PlanSetupFee(plan_id));
 
             // The plan's details travel with the call: the subscription
             // contract cannot read them back, because Soroban forbids
@@ -1835,8 +1844,6 @@ mod contract {
                 max_subscribers: params.max_subscribers,
                 retry_window_ledgers: params.retry_window_ledgers,
                 allow_partial_charge: params.allow_partial_charge,
-                trial_period_secs: params.trial_period_secs,
-                setup_fee: params.setup_fee,
             };
 
             env.storage().persistent().set(&DataKey::Plan(id), &plan);
@@ -1853,6 +1860,17 @@ mod contract {
             Self::index_push(env, merchant, id);
 
             let p = env.storage().persistent();
+
+            if params.trial_period_secs != 0 {
+                let key = DataKey::PlanTrialPeriod(id);
+                p.set(&key, &params.trial_period_secs);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            }
+            if params.setup_fee != 0 {
+                let key = DataKey::PlanSetupFee(id);
+                p.set(&key, &params.setup_fee);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            }
 
             for token in params.accepted_tokens.iter() {
                 let token_count_key = DataKey::TokenPlanCount(token.clone());

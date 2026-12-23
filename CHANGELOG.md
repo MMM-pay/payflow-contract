@@ -9,8 +9,10 @@ change the contract interface.
 
 ### Added
 
-- **#217: per-plan trial length and setup fee.** `Plan` and `PlanParams` gain
-  `trial_period_secs` and `setup_fee` (appended, defaults `0`). New merchant
+- **#217: per-plan trial length and setup fee.** `PlanParams` gains
+  `trial_period_secs` and `setup_fee` (defaults `0`). They are stored per plan
+  under `PlanTrialPeriod(id)` and `PlanSetupFee(id)` so existing `Plan`
+  records keep decoding. New merchant
   entry points `set_plan_trial_period`, `set_plan_setup_fee`,
   `plan_trial_period` and `plan_setup_fee`, with events `PlanTrialPeriodSet`
   and `PlanSetupFeeSet`; `PlanCreated` now carries both fields. A negative or
