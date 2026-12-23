@@ -12025,6 +12025,175 @@ fn expire_past_due_fails_without_grace_period() {
     assert_eq!(w.sub.try_expire_past_due(&id), Err(Ok(Error::NotPastDue)));
 }
 
+// ── Issue #469: grace period before cancellation ─────────────────────────────
+
+/// Contract events from the most recent invocation whose name topic matches.
+fn events_named(env: &Env, name: &str) -> std::vec::Vec<soroban_sdk::xdr::ContractEvent> {
+    env.events()
+        .all()
+        .events()
+        .iter()
+        .filter(|event| {
+            let ContractEventBody::V0(body) = &event.body;
+            matches!(
+                body.topics.first(),
+                Some(ScVal::Symbol(ScSymbol(topic))) if topic.to_utf8_string_lossy() == name
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn grace_period_start_emits_an_event_with_its_deadline() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_grace_period(&w.merchant, &plan_id, &WEEK);
+    let user = w.subscriber(PRICE);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.vault.withdraw(&user, &w.token, &(PRICE - 1));
+
+    w.advance(MONTH);
+    let now = w.env.ledger().timestamp();
+    w.sub.mark_past_due(&id);
+
+    let started = events_named(&w.env, "grace_period_started");
+    assert_eq!(started.len(), 1);
+    assert_eq!(event_field_u64(&w.env, "past_due_since"), Some(now));
+    assert_eq!(event_field_u64(&w.env, "grace_period_secs"), Some(WEEK));
+    assert_eq!(last_event_field_u64(&w.env, "expires_at"), Some(now + WEEK));
+    let ContractEventBody::V0(body) = &started[0].body;
+    assert_eq!(
+        Address::try_from_val(&w.env, &body.topics[2]).ok(),
+        Some(w.merchant.clone())
+    );
+    assert_eq!(
+        Address::try_from_val(&w.env, &body.topics[3]).ok(),
+        Some(user)
+    );
+}
+
+#[test]
+fn plan_without_grace_emits_no_grace_period_start() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(PRICE);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.vault.withdraw(&user, &w.token, &(PRICE - 1));
+
+    w.advance(MONTH);
+    w.sub.mark_past_due(&id);
+
+    assert!(events_named(&w.env, "grace_period_started").is_empty());
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::PastDue);
+}
+
+#[test]
+fn expired_grace_cancels_mandate_on_the_keeper_flag() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_grace_period(&w.merchant, &plan_id, &WEEK);
+    let user = w.subscriber(PRICE);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.vault.withdraw(&user, &w.token, &(PRICE - 1));
+
+    w.advance(MONTH);
+    w.sub.mark_past_due(&id);
+    w.advance(WEEK + 1);
+
+    // The keeper's next failed-charge call finishes the lapse itself.
+    assert!(!w.sub.flag_failed_charge(&id));
+    assert_eq!(events_named(&w.env, "past_due_expired").len(), 1);
+    assert_eq!(events_named(&w.env, "cancelled").len(), 1);
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Cancelled);
+    // Cancellation releases the plan seat and is not repeated.
+    assert_eq!(w.sub.plan_subscriber_count(&plan_id), 0);
+    assert_eq!(w.sub.try_expire_past_due(&id), Err(Ok(Error::NotPastDue)));
+}
+
+#[test]
+fn expired_grace_cancels_mandate_when_mark_past_due_is_repeated() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_grace_period(&w.merchant, &plan_id, &WEEK);
+    let user = w.subscriber(PRICE);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.vault.withdraw(&user, &w.token, &(PRICE - 1));
+
+    w.advance(MONTH);
+    w.sub.mark_past_due(&id);
+    // Before the deadline a repeated call is still rejected.
+    w.advance(WEEK - 1);
+    assert_eq!(w.sub.try_mark_past_due(&id), Err(Ok(Error::NotPastDue)));
+
+    w.advance(1);
+    w.sub.mark_past_due(&id);
+    assert_eq!(events_named(&w.env, "past_due_expired").len(), 1);
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Cancelled);
+}
+
+#[test]
+fn charge_after_grace_expiry_is_rejected_even_when_funded() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_grace_period(&w.merchant, &plan_id, &WEEK);
+    let user = w.subscriber(PRICE);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.vault.withdraw(&user, &w.token, &(PRICE - 1));
+
+    w.advance(MONTH);
+    w.sub.mark_past_due(&id);
+    w.advance(WEEK + 1);
+    // A late top-up does not revive a lapsed mandate.
+    w.vault.deposit(&user, &w.token, &PRICE);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::MandatePastDue))
+    );
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(mandate.status, MandateStatus::PastDue);
+    assert_eq!(mandate.charges_made, 0);
+}
+
+#[test]
+fn successful_charge_inside_grace_restores_the_mandate() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_grace_period(&w.merchant, &plan_id, &WEEK);
+    let user = w.subscriber(PRICE);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.vault.withdraw(&user, &w.token, &(PRICE - 1));
+
+    w.advance(MONTH);
+    w.sub.mark_past_due(&id);
+    w.advance(WEEK / 2);
+    w.vault.deposit(&user, &w.token, &PRICE);
+    w.sub.charge(&w.keeper, &id);
+
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Active);
+    // Even after the old grace deadline passes, the settled mandate stays open.
+    w.advance(WEEK);
+    assert_eq!(w.sub.try_expire_past_due(&id), Err(Ok(Error::NotPastDue)));
+    assert_eq!(w.sub.try_mark_past_due(&id), Err(Ok(Error::NotPastDue)));
+}
+
 // ── Issue #35: metered billing ────────────────────────────────────────────────
 
 #[test]
@@ -14144,5 +14313,586 @@ fn charge_fee_never_exceeds_gross_at_rounding_boundaries() {
             assert_eq!(w.token_client.balance(&w.fee_to), result.fee);
             assert_eq!(w.vault.balance(&user, &w.token), 0);
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// #232: fuzz authorization with absent and unrelated signers.
+// ---------------------------------------------------------------------------
+
+/// Configure the mock auth context so only `signer` signs the exact root
+/// invocation `fn_name(args)`. Any `require_auth` for another address fails.
+fn only_signer<T>(env: &Env, signer: &Address, contract: &Address, fn_name: &str, args: T)
+where
+    T: IntoVal<Env, soroban_sdk::Vec<soroban_sdk::Val>>,
+{
+    env.mock_auths(&[MockAuth {
+        address: signer,
+        invoke: &MockAuthInvoke {
+            contract,
+            fn_name,
+            args: args.into_val(env),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+macro_rules! expect_rejected {
+    ($label:literal, $call:expr) => {
+        assert!(
+            $call.is_err(),
+            concat!($label, " accepted an unauthorized call")
+        );
+    };
+}
+
+/// Every mutating entry point that requires authorization rejects both calls
+/// with no auth at all and calls signed only by an unrelated account. The
+/// cases are driven in a deterministic seeded order over several unrelated
+/// signers, so a missing `require_auth` or a missing ownership check fails the
+/// test instead of slipping through a single fixed witness.
+#[test]
+fn fuzz_mutating_functions_reject_absent_and_wrong_signers() {
+    let w = world();
+    let plan_id = w.plan();
+    let upgrade_plan = w.plan_priced(PRICE * 2);
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    // Additional state so each mutator has a live, otherwise-valid target.
+    let admin = w.sub.admin();
+    let operator = Address::generate(&w.env);
+    w.sub.set_operator(&admin, &operator);
+    let next_admin = Address::generate(&w.env);
+    w.sub.propose_admin(&next_admin);
+    let new_owner = Address::generate(&w.env);
+    w.sub.propose_mandate_owner(&user, &id, &new_owner, &0u32);
+
+    let extra = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.set_extra_charge_cap(&user, &extra, &PRICE);
+
+    let paid_user = w.subscriber(100_000);
+    let paid = w
+        .sub
+        .subscribe(&paid_user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &paid);
+
+    let cancelled_user = w.subscriber(100_000);
+    let cancelled = w.sub.subscribe(
+        &cancelled_user,
+        &plan_id,
+        &w.token,
+        &0,
+        &0,
+        &None::<Address>,
+    );
+    w.sub.cancel(&cancelled_user, &cancelled);
+
+    let wasm_hash = w.env.deployer().upload_contract_wasm(UPGRADE_WASM);
+    let tokens = soroban_sdk::vec![&w.env, w.token.clone()];
+    let start = w.env.ledger().timestamp();
+    let effective_at = u64::from(w.env.ledger().sequence()) + 100;
+    let new_mandate_id = 9_999_999u64;
+
+    let mut seed = 0x0232_a11c_e5ee_d5ee_u64;
+    let witnesses = [
+        Address::generate(&w.env),
+        Address::generate(&w.env),
+        Address::generate(&w.env),
+    ];
+
+    for _pass in 0..3 {
+        let pick = usize::try_from(next_fuzz_u64(&mut seed)).unwrap();
+        let wrong = &witnesses[pick % witnesses.len()];
+
+        // -- mandate creation: the subscriber must sign for itself -----------
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "subscribe",
+            w.sub
+                .try_subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>)
+        );
+        only_signer(
+            &w.env,
+            wrong,
+            &w.sub.address,
+            "subscribe",
+            (&user, &plan_id, &w.token, &0u32, &0i128, &None::<Address>),
+        );
+        expect_rejected!(
+            "subscribe (wrong signer)",
+            w.sub
+                .try_subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "subscribe_with_id",
+            w.sub.try_subscribe_with_id(
+                &user,
+                &plan_id,
+                &w.token,
+                &new_mandate_id,
+                &0,
+                &0,
+                &None::<Address>
+            )
+        );
+        only_signer(
+            &w.env,
+            wrong,
+            &w.sub.address,
+            "subscribe_with_id",
+            (
+                &user,
+                &plan_id,
+                &w.token,
+                &new_mandate_id,
+                &0u32,
+                &0i128,
+                &None::<Address>,
+            ),
+        );
+        expect_rejected!(
+            "subscribe_with_id (wrong signer)",
+            w.sub.try_subscribe_with_id(
+                &user,
+                &plan_id,
+                &w.token,
+                &new_mandate_id,
+                &0,
+                &0,
+                &None::<Address>
+            )
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "subscribe_with_deposit",
+            w.sub.try_subscribe_with_deposit(
+                &user,
+                &plan_id,
+                &w.token,
+                &0,
+                &0,
+                &PRICE,
+                &None::<Address>
+            )
+        );
+        only_signer(
+            &w.env,
+            wrong,
+            &w.sub.address,
+            "subscribe_with_deposit",
+            (
+                &user,
+                &plan_id,
+                &w.token,
+                &0u32,
+                &0i128,
+                &PRICE,
+                &None::<Address>,
+            ),
+        );
+        expect_rejected!(
+            "subscribe_with_deposit (wrong signer)",
+            w.sub.try_subscribe_with_deposit(
+                &user,
+                &plan_id,
+                &w.token,
+                &0,
+                &0,
+                &PRICE,
+                &None::<Address>
+            )
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "subscribe_at",
+            w.sub
+                .try_subscribe_at(&user, &plan_id, &w.token, &0, &0, &start, &None::<Address>)
+        );
+        only_signer(
+            &w.env,
+            wrong,
+            &w.sub.address,
+            "subscribe_at",
+            (
+                &user,
+                &plan_id,
+                &w.token,
+                &0u32,
+                &0i128,
+                &start,
+                &None::<Address>,
+            ),
+        );
+        expect_rejected!(
+            "subscribe_at (wrong signer)",
+            w.sub
+                .try_subscribe_at(&user, &plan_id, &w.token, &0, &0, &start, &None::<Address>)
+        );
+
+        // -- charging: only the keeper's own signature, never another's -------
+        w.env.set_auths(&[]);
+        expect_rejected!("charge", w.sub.try_charge(&w.keeper, &id));
+        only_signer(&w.env, wrong, &w.sub.address, "charge", (&w.keeper, &id));
+        expect_rejected!("charge (wrong signer)", w.sub.try_charge(&w.keeper, &id));
+
+        let batch = soroban_sdk::vec![&w.env, id];
+        w.env.set_auths(&[]);
+        expect_rejected!("charge_batch", w.sub.try_charge_batch(&operator, &batch));
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "charge_batch (unrelated operator)",
+            w.sub.try_charge_batch(wrong, &batch)
+        );
+        only_signer(
+            &w.env,
+            wrong,
+            &w.sub.address,
+            "charge_batch",
+            (&operator, &batch),
+        );
+        expect_rejected!(
+            "charge_batch (wrong signer)",
+            w.sub.try_charge_batch(&operator, &batch)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "charge_extra",
+            w.sub.try_charge_extra(&w.keeper, &extra, &100)
+        );
+        only_signer(
+            &w.env,
+            wrong,
+            &w.sub.address,
+            "charge_extra",
+            (&w.keeper, &extra, &100i128),
+        );
+        expect_rejected!(
+            "charge_extra (wrong signer)",
+            w.sub.try_charge_extra(&w.keeper, &extra, &100)
+        );
+
+        // -- subscriber-only mandate changes ----------------------------------
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "set_extra_charge_cap",
+            w.sub.try_set_extra_charge_cap(&user, &id, &100)
+        );
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "set_extra_charge_cap (unrelated signer)",
+            w.sub.try_set_extra_charge_cap(wrong, &id, &100)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("upgrade", w.sub.try_upgrade(&user, &id, &upgrade_plan));
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "upgrade (unrelated signer)",
+            w.sub.try_upgrade(wrong, &id, &upgrade_plan)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("cancel", w.sub.try_cancel(&user, &id));
+        w.env.mock_all_auths();
+        expect_rejected!("cancel (unrelated signer)", w.sub.try_cancel(wrong, &id));
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "cancel_with_reason",
+            w.sub.try_cancel_with_reason(&user, &id, &1u32)
+        );
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "cancel_with_reason (unrelated signer)",
+            w.sub.try_cancel_with_reason(wrong, &id, &1u32)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "propose_mandate_owner",
+            w.sub
+                .try_propose_mandate_owner(&user, &id, &new_owner, &0u32)
+        );
+        only_signer(
+            &w.env,
+            wrong,
+            &w.sub.address,
+            "propose_mandate_owner",
+            (&user, &id, &new_owner, &0u32),
+        );
+        expect_rejected!(
+            "propose_mandate_owner (wrong signer)",
+            w.sub
+                .try_propose_mandate_owner(&user, &id, &new_owner, &0u32)
+        );
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "propose_mandate_owner (unrelated signer)",
+            w.sub
+                .try_propose_mandate_owner(wrong, &id, &new_owner, &0u32)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "accept_mandate_owner",
+            w.sub.try_accept_mandate_owner(&new_owner, &id)
+        );
+        only_signer(
+            &w.env,
+            wrong,
+            &w.sub.address,
+            "accept_mandate_owner",
+            (&new_owner, &id),
+        );
+        expect_rejected!(
+            "accept_mandate_owner (wrong signer)",
+            w.sub.try_accept_mandate_owner(&new_owner, &id)
+        );
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "accept_mandate_owner (unrelated signer)",
+            w.sub.try_accept_mandate_owner(wrong, &id)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "delete_mandate",
+            w.sub.try_delete_mandate(&cancelled_user, &cancelled)
+        );
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "delete_mandate (unrelated signer)",
+            w.sub.try_delete_mandate(wrong, &cancelled)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("set_paused", w.sub.try_set_paused(&user, &id, &true));
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "set_paused (unrelated signer)",
+            w.sub.try_set_paused(wrong, &id, &true)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "pause_until",
+            w.sub.try_pause_until(&user, &id, &(start + MONTH))
+        );
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "pause_until (unrelated signer)",
+            w.sub.try_pause_until(wrong, &id, &(start + MONTH))
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("set_seats", w.sub.try_set_seats(&user, &id, &1u32));
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "set_seats (unrelated signer)",
+            w.sub.try_set_seats(wrong, &id, &1u32)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "set_max_charges",
+            w.sub.try_set_max_charges(&user, &id, &3u32)
+        );
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "set_max_charges (unrelated signer)",
+            w.sub.try_set_max_charges(wrong, &id, &3u32)
+        );
+
+        // -- merchant-only mandate changes ------------------------------------
+        w.env.set_auths(&[]);
+        expect_rejected!("end_mandate", w.sub.try_end_mandate(&w.merchant, &id));
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "end_mandate (unrelated signer)",
+            w.sub.try_end_mandate(wrong, &id)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("refund", w.sub.try_refund(&w.merchant, &paid, &1));
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "refund (unrelated signer)",
+            w.sub.try_refund(wrong, &paid, &1)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "attach_discount",
+            w.sub.try_attach_discount(&w.merchant, &id, &500u32, &1u32)
+        );
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "attach_discount (unrelated signer)",
+            w.sub.try_attach_discount(wrong, &id, &500u32, &1u32)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "report_usage",
+            w.sub.try_report_usage(&w.merchant, &id, &100)
+        );
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "report_usage (unrelated signer)",
+            w.sub.try_report_usage(wrong, &id, &100)
+        );
+
+        // -- admin and operator functions -------------------------------------
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "set_fee_bps",
+            w.sub.try_set_fee_bps(&admin, &200u32, &effective_at)
+        );
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "set_fee_bps (unrelated signer)",
+            w.sub.try_set_fee_bps(wrong, &200u32, &effective_at)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("set_operator", w.sub.try_set_operator(&admin, &operator));
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "set_operator (unrelated signer)",
+            w.sub.try_set_operator(wrong, &operator)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("remove_operator", w.sub.try_remove_operator(&admin));
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "remove_operator (unrelated signer)",
+            w.sub.try_remove_operator(wrong)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "set_charge_batch_limit",
+            w.sub.try_set_charge_batch_limit(&operator, &2u32)
+        );
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "set_charge_batch_limit (unrelated signer)",
+            w.sub.try_set_charge_batch_limit(wrong, &2u32)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("pause_protocol", w.sub.try_pause_protocol(&admin));
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "pause_protocol (unrelated signer)",
+            w.sub.try_pause_protocol(wrong)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("unpause_protocol", w.sub.try_unpause_protocol(&admin));
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "unpause_protocol (unrelated signer)",
+            w.sub.try_unpause_protocol(wrong)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("set_protocol_paused", w.sub.try_set_protocol_paused(&true));
+        only_signer(
+            &w.env,
+            wrong,
+            &w.sub.address,
+            "set_protocol_paused",
+            (&true,),
+        );
+        expect_rejected!(
+            "set_protocol_paused (wrong signer)",
+            w.sub.try_set_protocol_paused(&true)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("cancel_page", w.sub.try_cancel_page(&user, &0u32, &10u32));
+        only_signer(
+            &w.env,
+            wrong,
+            &w.sub.address,
+            "cancel_page",
+            (&user, &0u32, &10u32),
+        );
+        expect_rejected!(
+            "cancel_page (wrong signer)",
+            w.sub.try_cancel_page(&user, &0u32, &10u32)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!(
+            "cancel_plan_mandates",
+            w.sub
+                .try_cancel_plan_mandates(&plan_id, &w.merchant, &tokens, &MONTH)
+        );
+        only_signer(
+            &w.env,
+            wrong,
+            &w.sub.address,
+            "cancel_plan_mandates",
+            (&plan_id, &w.merchant, &tokens, &MONTH),
+        );
+        expect_rejected!(
+            "cancel_plan_mandates (wrong signer)",
+            w.sub
+                .try_cancel_plan_mandates(&plan_id, &w.merchant, &tokens, &MONTH)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("upgrade_wasm", w.sub.try_upgrade_wasm(&wasm_hash));
+        only_signer(&w.env, wrong, &w.sub.address, "upgrade_wasm", (&wasm_hash,));
+        expect_rejected!(
+            "upgrade_wasm (wrong signer)",
+            w.sub.try_upgrade_wasm(&wasm_hash)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("propose_admin", w.sub.try_propose_admin(&next_admin));
+        only_signer(
+            &w.env,
+            wrong,
+            &w.sub.address,
+            "propose_admin",
+            (&next_admin,),
+        );
+        expect_rejected!(
+            "propose_admin (wrong signer)",
+            w.sub.try_propose_admin(&next_admin)
+        );
+
+        w.env.set_auths(&[]);
+        expect_rejected!("accept_admin", w.sub.try_accept_admin(&next_admin));
+        only_signer(
+            &w.env,
+            wrong,
+            &w.sub.address,
+            "accept_admin",
+            (&next_admin,),
+        );
+        expect_rejected!(
+            "accept_admin (wrong signer)",
+            w.sub.try_accept_admin(&next_admin)
+        );
+        w.env.mock_all_auths();
+        expect_rejected!(
+            "accept_admin (unrelated signer)",
+            w.sub.try_accept_admin(wrong)
+        );
     }
 }

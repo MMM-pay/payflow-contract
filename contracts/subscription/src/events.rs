@@ -612,7 +612,37 @@ pub struct MarkedPastDue {
     pub past_due_since: u64,
 }
 
+/// Emitted when a mandate enters its grace period after a failed charge (#469).
+///
+/// The grace period starts when `mark_past_due` moves a due, unpaid mandate to
+/// `PastDue` and the mandate has a non-zero frozen grace window. A successful
+/// `charge` before `expires_at` restores `Active`; otherwise the mandate is
+/// cancelled once the window closes.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GracePeriodStarted {
+    /// ID of the mandate in its grace period.
+    #[topic]
+    pub mandate_id: u64,
+    /// Merchant owed the missed charge.
+    #[topic]
+    pub merchant: Address,
+    /// Subscriber who can still top up and settle the charge.
+    #[topic]
+    pub subscriber: Address,
+    /// Unix seconds when the mandate was marked past due.
+    pub past_due_since: u64,
+    /// Frozen grace window in seconds. Zero never emits this event.
+    pub grace_period_secs: u64,
+    /// Unix seconds when the grace period ends and cancellation is allowed.
+    pub expires_at: u64,
+}
+
 /// Emitted when a past-due mandate is cancelled after the grace period (#34).
+///
+/// Published by `expire_past_due`, and also by `mark_past_due` or
+/// `flag_failed_charge` when the frozen grace window has already elapsed
+/// (#469). It is followed by `Cancelled`.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PastDueExpired {

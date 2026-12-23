@@ -96,8 +96,8 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 347 | `InvalidAddress` | An address argument is the zero account or contract address (#442), including an optional `referrer`; or a configured address is the contract itself or invalid for the required role (for example, vault equals plan registry). |
 | 348 | `RetryWindowActive` | `flag_failed_charge` was called inside the mandate's frozen retry window (#343); the charge may still succeed. |
 | 349 | `InvalidDiscount` | A discount of 10,000 basis points or more would make the charge amount zero or negative (#37). |
-| 350 | `MandatePastDue` | The mandate is in the `PastDue` state: it missed a charge and the vault balance is too low to settle it (#34). |
-| 351 | `NotPastDue` | `mark_past_due` was called on a mandate that is not due or whose vault balance covers the charge, or `expire_past_due` ran before the grace window elapsed (#34). |
+| 350 | `MandatePastDue` | The mandate is `PastDue` and its frozen grace window has elapsed: `charge` or `charge_extra` refuses to revive it, and `expire_past_due`, `mark_past_due` or `flag_failed_charge` cancels it (#34, #469). |
+| 351 | `NotPastDue` | `mark_past_due` was called on a mandate that is not due or whose vault balance covers the charge, or on a `PastDue` mandate whose grace window has not elapsed; or `expire_past_due` ran before the grace window elapsed or without a grace window (#34, #469). |
 | 352 | `UsageNotForMerchant` | The mandate passed to `report_usage` does not belong to the calling merchant (#35). |
 | 353 | `UsageExceedsMaxAmount` | `report_usage` was given a negative amount or one above the mandate's `max_amount` (#35). |
 | 354 | `UsageAlreadyReported` | Usage was already reported for this mandate's current billing period (#35). |

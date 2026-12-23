@@ -93,6 +93,27 @@ These are understood tradeoffs, not undiscovered bugs:
 
 ## Externally visible behaviour changes
 
+### Authorization fuzzing covers every mutating entry point (#232)
+
+No externally visible behaviour changed. Each of `plan-registry`,
+`subscription` and `vault` now has a deterministic seeded fuzz test
+(`fuzz_mutating_functions_reject_absent_and_wrong_signers`) that drives every
+mutating entry point with no authorization, with an unrelated signer, and —
+where the function operates on stored state — with an unrelated account in the
+role argument. Every case must be rejected. The existing `require_auth` and
+ownership checks in the contracts already satisfy the assertion; the tests
+are the regression guard so a removed or misplaced check fails `cargo test`.
+
+### Grace period expiry now cancels a past-due mandate (#469)
+
+A plan's frozen grace window now drives the past-due lifecycle. `mark_past_due`
+emits the new `GracePeriodStarted` event with the deadline; a successful
+`charge` before the deadline still restores `Active`. After the deadline,
+`charge` and `charge_extra` fail with `MandatePastDue`, and `expire_past_due`,
+a repeated `mark_past_due` or `flag_failed_charge` cancels the mandate and
+emits `PastDueExpired` then `Cancelled`. Plans with a zero grace window keep
+the previous behaviour.
+
 ### Cancelled mandates are explicitly rejected by charge (#270)
 
 `charge` and `flag_failed_charge` already rejected cancelled or completed

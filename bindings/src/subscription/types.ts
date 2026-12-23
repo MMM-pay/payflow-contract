@@ -240,13 +240,17 @@ export const Error = {
    */
   349 : { message: "InvalidDiscount" },
   /**
-   * A mandate has entered the `PastDue` lifecycle state: it has missed a
-   * charge and the subscriber's vault balance is too low to settle it (#34).
+   * A mandate is `PastDue` and its frozen grace window has elapsed without
+   * a successful charge (#34, #469). `charge` and `charge_extra` refuse to
+   * revive it; the lapse is finalised by `expire_past_due`, a repeated
+   * `mark_past_due` or `flag_failed_charge`.
    */
   350 : { message: "MandatePastDue" },
   /**
-   * `mark_past_due` was called on a mandate that is not currently due, or
-   * whose vault balance is sufficient to cover the charge (#34).
+   * `mark_past_due` was called on a mandate that is not currently due,
+   * whose vault balance is sufficient to cover the charge, or on a
+   * `PastDue` mandate whose grace window has not elapsed; or
+   * `expire_past_due` ran before the grace window elapsed (#34, #469).
    */
   351 : { message: "NotPastDue" },
   /**
@@ -1598,6 +1602,10 @@ export interface MandateUpdatedEvent {
 
 /**
  * Emitted when a past-due mandate is cancelled after the grace period (#34).
+ *
+ * Published by `expire_past_due`, and also by `mark_past_due` or
+ * `flag_failed_charge` when the frozen grace window has already elapsed
+ * (#469). It is followed by `Cancelled`.
  */
 export interface PastDueExpiredEvent {
   name: "PastDueExpired";
@@ -1764,6 +1772,44 @@ export interface MaxChargesChangedEvent {
 }
 
 /**
+ * Emitted when a mandate enters its grace period after a failed charge (#469).
+ *
+ * The grace period starts when `mark_past_due` moves a due, unpaid mandate to
+ * `PastDue` and the mandate has a non-zero frozen grace window. A successful
+ * `charge` before `expires_at` restores `Active`; otherwise the mandate is
+ * cancelled once the window closes.
+ */
+export interface GracePeriodStartedEvent {
+  name: "GracePeriodStarted";
+  data: {
+    /**
+     * ID of the mandate in its grace period.
+     */
+    mandate_id: bigint;
+    /**
+     * Merchant owed the missed charge.
+     */
+    merchant: string;
+    /**
+     * Subscriber who can still top up and settle the charge.
+     */
+    subscriber: string;
+    /**
+     * Unix seconds when the mandate was marked past due.
+     */
+    past_due_since?: bigint;
+    /**
+     * Frozen grace window in seconds. Zero never emits this event.
+     */
+    grace_period_secs?: bigint;
+    /**
+     * Unix seconds when the grace period ends and cancellation is allowed.
+     */
+    expires_at?: bigint;
+  };
+}
+
+/**
  * Emitted when a mandate's ownership moves from one subscriber to another via
  * `propose_mandate_owner` / `accept_mandate_owner`. Future charges are debited
  * from the new subscriber's vault; all frozen mandate terms and the merchant
@@ -1899,5 +1945,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
+    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | GracePeriodStartedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
     

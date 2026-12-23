@@ -357,6 +357,19 @@ Emitted when the admin schedules a protocol fee change (#426). A later `FeePendi
 | `new_fee_bps` | `u32` |  | Protocol fee in basis points from `effective_at` on. |
 | `effective_at` | `u64` |  | First ledger sequence at which the new fee applies. |
 
+### `GracePeriodStarted` (`grace_period_started`)
+
+Emitted when a mandate enters its grace period after a failed charge (#469). The grace period starts when `mark_past_due` moves a due, unpaid mandate to `PastDue` and the mandate has a non-zero frozen grace window. A successful `charge` before `expires_at` restores `Active`; otherwise the mandate is cancelled once the window closes.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate in its grace period. |
+| `merchant` | `Address` | yes | Merchant owed the missed charge. |
+| `subscriber` | `Address` | yes | Subscriber who can still top up and settle the charge. |
+| `past_due_since` | `u64` |  | Unix seconds when the mandate was marked past due. |
+| `grace_period_secs` | `u64` |  | Frozen grace window in seconds. Zero never emits this event. |
+| `expires_at` | `u64` |  | Unix seconds when the grace period ends and cancellation is allowed. |
+
 ### `MandateCancelled` (`mandate_cancelled`)
 
 Emitted for each mandate cancelled without its subscriber asking, because its plan is gone (#428).
@@ -462,7 +475,7 @@ Emitted with `Charged` when a charge settles for less than the full price becaus
 
 ### `PastDueExpired` (`past_due_expired`)
 
-Emitted when a past-due mandate is cancelled after the grace period (#34).
+Emitted when a past-due mandate is cancelled after the grace period (#34). Published by `expire_past_due`, and also by `mark_past_due` or `flag_failed_charge` when the frozen grace window has already elapsed (#469). It is followed by `Cancelled`.
 
 | Field | Type | Topic | Description |
 | --- | --- | --- | --- |
