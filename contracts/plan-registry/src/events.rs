@@ -50,6 +50,21 @@ pub struct PlanCreated {
     pub setup_fee: i128,
 }
 
+/// Emitted when a new version of an existing plan is created.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanVersionCreated {
+    #[topic]
+    pub merchant: Address,
+    #[topic]
+    pub plan_id: u64,
+    #[topic]
+    pub version: u32,
+    pub amount: i128,
+    pub period: u64,
+    pub name: String,
+}
+
 /// Emitted once after a successful `create_plans` batch. Individual
 /// [`PlanCreated`] events precede it; this event lets an indexer group the
 /// plans that were created by one call.
@@ -319,7 +334,7 @@ pub struct PlanExpired {
 
 /// Emitted when a merchant publishes or replaces a plan's metadata hashes
 /// (#474), carrying the complete new set so an indexer needs no follow-up
-/// read. A `None` hash means that piece of metadata is not published.
+    /// read. A `None` hash means that piece of metadata is not published.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlanMetadataUpdated {

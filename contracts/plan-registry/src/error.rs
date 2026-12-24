@@ -102,6 +102,8 @@ pub enum Error {
     /// The address accepting ownership is not the one the merchant proposed
     /// in `propose_merchant_owner` (#219).
     NotPendingMerchantOwner = 137,
+    /// The requested plan version does not exist.
+    PlanVersionNotFound = 138,
 }
 
 impl From<Error> for ErrorCode {
