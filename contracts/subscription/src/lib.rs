@@ -86,6 +86,7 @@
 //! | `cancel_plan_mandates` | 1 (PlanRegistry) | 0 | ≤50 (index slots + Mandates) | ≤25 Mandates + cursor, seat count, revenue | Registry only (#428) |
 //! | `cancel_deleted_plan_page` | 0 | 0 | ≤50 (index slots + Mandates) | ≤25 Mandates + cursor, seat count | Permissionless (#428) |
 //! | `quote_charge` | 0 | 0 | 1–3 (Mandate, Plan, retry window) | 0 | |
+//! | `estimate_storage_cost` | 0 | 0 | 0 | 0 | Pure view (#487); no storage access |
 //! | `is_in_grace_period` | 0 | 0 | 1–2 (Mandate, MandateGracePeriod) | 0 | |
 //! | `notify_upcoming_charge` | 1 (PlanRegistry) | 0 | 2 (Mandate, ChargeNoticeSent) + registry notice and pause reads | 1 (ChargeNoticeSent) | Permissionless (#437); emits ChargeUpcoming once per cycle |
 //! | `can_notify_upcoming_charge` | 1 (PlanRegistry) | 0 | 2 (Mandate, ChargeNoticeSent) + registry notice and pause reads | 0 | |
@@ -292,6 +293,25 @@ mod contract {
                 &env,
                 concat!(env!("CARGO_PKG_NAME"), "@", env!("CARGO_PKG_VERSION")),
             )
+        }
+
+        /// Estimate the XLM rent, in stroops, of the storage a Payflow
+        /// operation creates (#487): publishing a plan, opening a vault
+        /// balance or opening a mandate.
+        ///
+        /// A pure view: it reads nothing from storage, writes nothing and
+        /// charges no authorization, so a UI can call it before a user signs
+        /// and show the expected cost. It covers the rent of the entries the
+        /// operation writes for their 90-day lifetime, and nothing else. See
+        /// [`payflow_common::estimate_storage_cost`] for the model.
+        ///
+        /// # Auth
+        /// None.
+        ///
+        /// # Events
+        /// Emits no events.
+        pub fn estimate_storage_cost(operation: payflow_common::StorageOperation) -> i128 {
+            payflow_common::estimate_storage_cost(operation)
         }
 
         /// Read-only deployment identity and linked contract addresses.
@@ -912,7 +932,8 @@ mod contract {
         /// Emits [`MandateUpdated`], [`Charged`] and [`ChargeReceipt`], then
         /// [`PartialCharge`] if the vault could not cover the full price and
         /// the plan allows partial charges (#429). If this charge completes
-        /// the mandate, also emits [`MandateCompleted`].
+        /// the mandate, also emits [`MandateCompleted`] and the structured
+        /// [`MandateExpiring`] notice (#486).
         ///
         /// # Errors
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
@@ -1227,6 +1248,20 @@ mod contract {
             }
 
             if completed {
+                // Structured expiry notice (#486), in the same transaction as
+                // the completion it reports.
+                crate::events::MandateExpiring {
+                    mandate_id,
+                    subscriber: mandate.subscriber.clone(),
+                    merchant: mandate.merchant.clone(),
+                    plan_id: mandate.plan_id,
+                    token: mandate.token.clone(),
+                    charges_made: mandate.charges_made,
+                    last_charge: now,
+                    max_charges_reached: mandate.max_charges != 0
+                        && mandate.charges_made >= mandate.max_charges,
+                }
+                .publish(env);
                 MandateCompleted {
                     mandate_id,
                     subscriber: mandate.subscriber,
@@ -1331,7 +1366,8 @@ mod contract {
         ///
         /// # Events
         /// Emits [`MandateUpdated`] and [`ExtraCharged`]. If this charge reaches
-        /// a mandate cap, also emits [`MandateCompleted`]. When it is the first
+        /// a mandate cap, also emits [`MandateCompleted`] and [`MandateExpiring`]
+        /// (#486). When it is the first
         /// settled charge of a mandate with a `start_ledger`, also emits
         /// [`MandateActivated`].
         ///
@@ -1475,6 +1511,20 @@ mod contract {
             }
             .publish(&env);
             if completed {
+                // Structured expiry notice (#486): an extra charge that
+                // reaches a cap ends the mandate just as a recurring one can.
+                crate::events::MandateExpiring {
+                    mandate_id,
+                    subscriber: mandate.subscriber.clone(),
+                    merchant: mandate.merchant.clone(),
+                    plan_id: mandate.plan_id,
+                    token: mandate.token.clone(),
+                    charges_made: mandate.charges_made,
+                    last_charge: now,
+                    max_charges_reached: mandate.max_charges != 0
+                        && mandate.charges_made >= mandate.max_charges,
+                }
+                .publish(&env);
                 MandateCompleted {
                     mandate_id,
                     subscriber: mandate.subscriber,

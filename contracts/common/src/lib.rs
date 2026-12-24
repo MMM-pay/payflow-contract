@@ -9,7 +9,7 @@
 #![no_std]
 #![deny(missing_docs)]
 
-use soroban_sdk::{Address, Env, IntoVal, TryFromVal, Val, Vec};
+use soroban_sdk::{contracttype, Address, Env, IntoVal, TryFromVal, Val, Vec};
 
 /// Number of ledgers in a day, assuming ~5 second close times.
 pub const DAY_IN_LEDGERS: u32 = 17_280;
@@ -131,6 +131,98 @@ where
     env.storage().instance().get::<K, V>(key).ok_or(error)
 }
 
+/// A Payflow operation whose ledger-storage rent can be estimated (#487).
+///
+/// Each variant names the entries a successful call creates and then keeps
+/// alive for [`PERSIST_BUMP`] ledgers (90 days). See [`estimate_storage_cost`].
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StorageOperation {
+    /// Publishing a plan through `plan-registry`: the `Plan` entry and the
+    /// merchant and token index entries written with it.
+    Plan,
+    /// Opening a vault balance for one token: the `Balance` entry and the
+    /// per-token cap and limit entries beside it.
+    Vault,
+    /// Opening a mandate through `subscription`: the `Mandate` entry, its
+    /// subscriber, merchant and plan index slots, the seat counter and the
+    /// merchant-slot position entry.
+    Mandate,
+}
+
+impl StorageOperation {
+    /// Ledger entries the operation writes, and the serialized bytes of its
+    /// main entry. Each further entry contributes only the fixed
+    /// [`LEDGER_ENTRY_OVERHEAD_BYTES`] of key and framing.
+    const fn rent_shape(self) -> (i128, i128) {
+        match self {
+            Self::Plan => (5, PLAN_ENTRY_BYTES),
+            Self::Vault => (3, VAULT_ENTRY_BYTES),
+            Self::Mandate => (7, MANDATE_ENTRY_BYTES),
+        }
+    }
+}
+
+/// Serialized size of a stored `Plan` entry, measured in
+/// `docs/storage-layout.md`.
+const PLAN_ENTRY_BYTES: i128 = 680;
+
+/// Serialized size of a stored `Mandate` entry, measured in
+/// `docs/storage-layout.md`.
+const MANDATE_ENTRY_BYTES: i128 = 1_268;
+
+/// Serialized size of a vault `Balance` entry for one token: an amount, a
+/// deposit total and their ledger keys.
+const VAULT_ENTRY_BYTES: i128 = 152;
+
+/// Bytes of ledger-entry framing and key every Soroban entry pays rent for on
+/// top of its value. This is the fixed 64-byte allowance the rent formula adds
+/// to an entry's serialized size.
+pub const LEDGER_ENTRY_OVERHEAD_BYTES: i128 = 64;
+
+/// Rent rate per 1 KiB of entry data per rented ledger, in stroops (#487).
+///
+/// This is `MINIMUM_RENT_FEE_PER_1KB` of CAP-0066, the floor mainnet charges
+/// while live state stays below the target size. The network raises the rate as
+/// state grows, so the estimate is a lower bound: an upgrade that follows a
+/// rate rise should update this constant.
+pub const RENT_RATE_PER_1KB_PER_LEDGER: i128 = 1_000;
+
+/// Divisor applied to persistent-entry rent (#487). CAP-0066 divides by the
+/// network's `persistentRentRateDenominator`, 1,215 on mainnet, which makes a
+/// persistent entry rent for about 25 days for the price of one write.
+pub const PERSISTENT_RENT_RATE_DENOMINATOR: i128 = 1_215;
+
+/// Bytes in one KiB, the unit [`RENT_RATE_PER_1KB_PER_LEDGER`] is priced in.
+const BYTES_PER_KIB: i128 = 1_024;
+
+/// Estimate the XLM rent, in stroops, that the contracts pay to create and keep
+/// the entries of `operation` for [`PERSIST_BUMP`] ledgers (90 days) (#487).
+///
+/// The model is the CAP-0066 persistent-entry rent formula:
+///
+/// ```text
+/// rent = ceil(ledger_bytes * ledgers * rent_rate_per_1kb
+///             / (1024 * persistent_rent_rate_denominator))
+/// ```
+///
+/// where `ledger_bytes` is the serialized bytes of the operation's entries plus
+/// [`LEDGER_ENTRY_OVERHEAD_BYTES`] per entry. The result is a pure function of
+/// compile-time constants, so every read of the same operation returns the same
+/// amount and a UI can show the expected cost before a user signs.
+///
+/// The estimate covers rent only. It excludes the transaction fee, the event and
+/// instruction fees, and the one-off write fee, and it is not a refund amount:
+/// rent already paid is not returned when an entry is removed.
+pub fn estimate_storage_cost(operation: StorageOperation) -> i128 {
+    let (entries, payload_bytes) = operation.rent_shape();
+    let ledger_bytes = payload_bytes + entries * LEDGER_ENTRY_OVERHEAD_BYTES;
+    let numerator = ledger_bytes * i128::from(PERSIST_BUMP) * RENT_RATE_PER_1KB_PER_LEDGER;
+    let denominator = BYTES_PER_KIB * PERSISTENT_RENT_RATE_DENOMINATOR;
+    // Ceiling division: rent is always charged, never rounded away to zero.
+    (numerator + denominator - 1) / denominator
+}
+
 /// The all-zero account strkey: a well-formed Stellar address that no key can
 /// ever sign for (#236, #442).
 pub const ZERO_ACCOUNT_STRKEY: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
@@ -232,6 +324,33 @@ pub fn validate_address_list<E>(env: &Env, addresses: &Vec<Address>, error: E) -
 /// self-referential address.
 pub fn is_valid_token_address(env: &Env, token: &Address) -> bool {
     !is_zero_address(env, token) && *token != env.current_contract_address()
+}
+
+#[cfg(test)]
+mod storage_cost_tests {
+    use super::*;
+
+    #[test]
+    fn estimates_are_positive_and_ordered_by_entry_size() {
+        let plan = estimate_storage_cost(StorageOperation::Plan);
+        let vault = estimate_storage_cost(StorageOperation::Vault);
+        let mandate = estimate_storage_cost(StorageOperation::Mandate);
+
+        assert!(vault > 0);
+        assert!(plan > vault, "a plan writes more bytes than a vault balance");
+        assert!(mandate > plan, "a mandate writes more bytes than a plan");
+    }
+
+    #[test]
+    fn mandate_estimate_matches_the_cap_0066_formula() {
+        // 1 268 payload bytes + 7 entries x 64 bytes, at the mainnet floor.
+        let ledger_bytes = 1_268 + 7 * LEDGER_ENTRY_OVERHEAD_BYTES;
+        let denominator = BYTES_PER_KIB * PERSISTENT_RENT_RATE_DENOMINATOR;
+        let numerator = ledger_bytes * i128::from(PERSIST_BUMP) * RENT_RATE_PER_1KB_PER_LEDGER;
+        let expected = (numerator + denominator - 1) / denominator;
+
+        assert_eq!(estimate_storage_cost(StorageOperation::Mandate), expected);
+    }
 }
 
 #[cfg(test)]

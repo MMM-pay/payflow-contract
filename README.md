@@ -161,6 +161,9 @@ the trust assumptions and attack surface for charge, vault debit and refund.
 
 See the [event contribution guide](docs/adding-events.md) to add or change a
 typed contract event, test its wire layout and regenerate bindings.
+[`docs/notifications.md`](docs/notifications.md) lists the notification events
+an off-chain service can subscribe to: charge upcoming, charge succeeded,
+charge failed and mandate expiring, with their schemas.
 
 The complete numeric error reference is in [`docs/ERRORS.md`](docs/ERRORS.md), including the trigger condition for every contract error.
 

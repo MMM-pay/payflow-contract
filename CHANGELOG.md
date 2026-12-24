@@ -78,6 +78,26 @@ change the contract interface.
 
 ### Added
 
+- **#486: `MandateExpiring`, a structured notification event.** Emitted when a
+  settled charge leaves its mandate with no further charge possible, in the
+  same transaction as `MandateCompleted`, by `charge`, `charge_batch` and
+  `charge_extra`. Topics are `mandate_id`, `subscriber` and `merchant`; the data
+  carries `plan_id`, `token`, `charges_made`, `last_charge` and
+  `max_charges_reached`. Open-ended mandates never emit it, so a notifier sees
+  it exactly once per capped mandate. The notification set as a whole —
+  pre-charge notice (`ChargeUpcoming`), charge success (`Charged` /
+  `ChargeReceipt`), failure (`ChargeFailed`) and expiry (`MandateExpiring`) —
+  is documented in `docs/notifications.md`. Interface change: regenerate
+  bindings.
+- **#487: `estimate_storage_cost(operation)`, a pure storage-rent view.**
+  `plan-registry`, `subscription` and `vault` each expose the same view, so a
+  UI can price the entries an operation creates before the user signs. The
+  argument is the new shared enum `payflow_common::StorageOperation` (`Plan`,
+  `Vault`, `Mandate`), and the result is XLM in stroops for the entries' 90-day
+  lifetime, using the CAP-0066 persistent-rent formula at the mainnet floor
+  rate. It reads and writes no storage and needs no authorization; it excludes
+  the transaction fee, event and instruction fees and write fees. Interface
+  change: regenerate bindings.
 - **#481: vault balance snapshots.** The vault records a (user, token)
   balance snapshot when a balance is written and at least
   `snapshot_interval()` ledgers (default 17,280, about a day) have passed

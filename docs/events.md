@@ -441,6 +441,21 @@ Emitted when the merchant ends a mandate, for example because it stopped offerin
 | `subscriber` | `Address` |  | Subscriber whose mandate was ended. |
 | `charges_made` | `u32` |  | Total number of charges completed before ending. |
 
+### `MandateExpiring` (`mandate_expiring`)
+
+Structured notification (#486): emitted when a settled charge leaves its mandate with no further charge possible, so the mandate expires. A capped mandate reaches this on the charge that meets its `max_charges` or its `max_total`; `MandateCompleted` records the same settlement, and both ride in the same transaction. An off-chain system that renews subscribers or keeps a dunning list can act on this one event instead of recomputing every mandate's remaining schedule. Open-ended mandates never emit it.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate that expires. |
+| `subscriber` | `Address` | yes | Subscriber who will not be charged again under this mandate. |
+| `merchant` | `Address` | yes | Merchant that stops receiving charges under this mandate. |
+| `plan_id` | `u64` |  | Plan the mandate billed against. |
+| `token` | `Address` |  | Token the mandate billed in. |
+| `charges_made` | `u32` |  | Charges settled under the mandate, including this final one. |
+| `last_charge` | `u64` |  | Unix seconds of the final settled charge. |
+| `max_charges_reached` | `bool` |  | `true` when the mandate ended at its charge cap, `false` when it ended at its spend cap. |
+
 ### `MandateTransferred` (`mandate_transferred`)
 
 Emitted when a mandate's ownership moves from one subscriber to another via `propose_mandate_owner` / `accept_mandate_owner`. Future charges are debited from the new subscriber's vault; all frozen mandate terms and the merchant index are unchanged.

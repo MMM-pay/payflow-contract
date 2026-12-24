@@ -14467,3 +14467,179 @@ fn clearing_a_plan_expiry_lets_subscribers_back_in() {
         .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
     assert_eq!(w.sub.get_mandate(&id).plan_id, plan_id);
 }
+
+// ---------------------------------------------------------------------------
+// A fee change applies only to future charges (#225)
+// ---------------------------------------------------------------------------
+
+/// Fee paid on one `PRICE` charge at the mandate's frozen 1% rate.
+fn frozen_fee() -> i128 {
+    PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR
+}
+
+/// An in-flight mandate bills at the rate frozen into it at sign-up, however
+/// often the admin changes the protocol fee while it is open. The change moves
+/// `fee_bps()` for new mandates; it never reaches an open one.
+#[test]
+fn an_in_flight_mandate_keeps_its_frozen_fee_across_later_fee_changes() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w.open(plan_id, &user);
+
+    // First charge at the 1% the mandate was opened with.
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.token_client.balance(&w.fee_to), frozen_fee());
+
+    // The admin raises the fee to the ceiling, then drops it to zero, while the
+    // mandate is in flight. Both changes are real and visible on the view.
+    w.set_fee(MAX_FEE_BPS);
+    assert_eq!(w.sub.fee_bps(), MAX_FEE_BPS);
+    w.advance(MONTH);
+    w.sub.charge(&w.keeper, &id);
+
+    w.set_fee(0);
+    assert_eq!(w.sub.fee_bps(), 0);
+    w.advance(MONTH);
+    w.sub.charge(&w.keeper, &id);
+
+    // All three charges paid 1%: never 10% and never nothing.
+    assert_eq!(w.token_client.balance(&w.fee_to), frozen_fee() * 3);
+    assert_eq!(w.token_client.balance(&w.merchant), (PRICE - frozen_fee()) * 3);
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(mandate.fee_bps, FEE_BPS);
+    assert_eq!(mandate.charges_made, 3);
+    assert_eq!(mandate.total_spent, PRICE * 3);
+}
+
+/// A fee change never reprices a charge that already settled: the split paid to
+/// the fee recipient and the merchant, and the mandate's recorded spend, stay
+/// exactly as the charge left them.
+#[test]
+fn a_fee_change_never_reprices_a_settled_charge() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w.open(plan_id, &user);
+    w.sub.charge(&w.keeper, &id);
+
+    let fee_paid = w.token_client.balance(&w.fee_to);
+    let merchant_paid = w.token_client.balance(&w.merchant);
+    let vault_balance = w.vault.balance(&user, &w.token);
+    let mandate_before = w.sub.get_mandate(&id);
+
+    // Raise the fee to the ceiling after the charge settled.
+    w.set_fee(MAX_FEE_BPS);
+
+    // Nothing is taken retroactively, and nothing is refunded.
+    assert_eq!(w.token_client.balance(&w.fee_to), fee_paid);
+    assert_eq!(w.token_client.balance(&w.merchant), merchant_paid);
+    assert_eq!(w.vault.balance(&user, &w.token), vault_balance);
+    let mandate_after = w.sub.get_mandate(&id);
+    assert_eq!(mandate_after.fee_bps, mandate_before.fee_bps);
+    assert_eq!(mandate_after.total_spent, PRICE);
+    assert_eq!(mandate_after.charges_made, 1);
+}
+
+/// Failure path: a charge rejected for being early moves no money after a fee
+/// change, and leaves the mandate's frozen rate and counters untouched.
+#[test]
+fn a_rejected_charge_moves_no_fee_after_a_fee_change() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w.open(plan_id, &user);
+    w.sub.charge(&w.keeper, &id);
+
+    w.set_fee(MAX_FEE_BPS);
+
+    // A second charge before the next due date is refused ...
+    assert_eq!(w.sub.try_charge(&w.keeper, &id), Err(Ok(Error::NotDue)));
+    // ... and takes nothing with it, at either rate.
+    assert_eq!(w.token_client.balance(&w.fee_to), frozen_fee());
+    assert_eq!(w.token_client.balance(&w.merchant), PRICE - frozen_fee());
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(mandate.charges_made, 1);
+    assert_eq!(mandate.fee_bps, FEE_BPS);
+}
+
+/// Authorization path: only the admin may change the fee. A fee change signed by
+/// anyone else is refused and cannot touch an open mandate's frozen rate.
+#[test]
+fn a_non_admin_fee_change_cannot_touch_an_open_mandate() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w.open(plan_id, &user);
+
+    let stranger = Address::generate(&w.env);
+    assert_eq!(
+        w.sub.try_set_fee_bps(&stranger, &MAX_FEE_BPS, &u64::MAX),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(w.sub.fee_bps(), FEE_BPS);
+    assert_eq!(w.sub.get_mandate(&id).fee_bps, FEE_BPS);
+
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.token_client.balance(&w.fee_to), frozen_fee());
+}
+
+/// The timelocked path: a scheduled fee change that has not reached its
+/// effective ledger cannot reprice a charge, and activating it later still
+/// leaves the in-flight mandate on its frozen rate.
+#[test]
+fn an_inactive_fee_change_leaves_in_flight_charges_at_the_frozen_rate() {
+    let w = world_with_fee_delay(FEE_DELAY);
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w.open(plan_id, &user);
+
+    let effective_at = u64::from(w.env.ledger().sequence() + FEE_DELAY);
+    w.sub.set_fee_bps(&w.sub.admin(), &MAX_FEE_BPS, &effective_at);
+
+    // One charge before the change is effective: 1%.
+    w.sub.charge(&w.keeper, &id);
+    // One charge after it is effective: still 1%, because this mandate is open.
+    let next_ledger = w.env.ledger().sequence() + FEE_DELAY;
+    w.env.ledger().set_sequence_number(next_ledger);
+    assert_eq!(w.sub.activate_fee(), MAX_FEE_BPS);
+    assert_eq!(w.sub.fee_bps(), MAX_FEE_BPS);
+    w.advance(MONTH);
+    w.sub.charge(&w.keeper, &id);
+
+    assert_eq!(w.token_client.balance(&w.fee_to), frozen_fee() * 2);
+    assert_eq!(w.sub.get_mandate(&id).fee_bps, FEE_BPS);
+}
+
+/// A charge that reaches the mandate's cap emits the structured expiry notice
+/// (#486) in the same transaction as `MandateCompleted`.
+#[test]
+fn a_completing_charge_emits_the_mandate_expiring_notice() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &1, &0, &None::<Address>);
+
+    w.sub.charge(&w.keeper, &id);
+
+    let names = w.event_names();
+    assert!(names.contains(&std::string::String::from("mandate_expiring")));
+    assert!(names.contains(&std::string::String::from("mandate_completed")));
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Completed);
+}
+
+/// An open-ended mandate never expires, so it never emits the notice.
+#[test]
+fn an_open_ended_charge_emits_no_expiry_notice() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w.open(plan_id, &user);
+
+    w.sub.charge(&w.keeper, &id);
+
+    let names = w.event_names();
+    assert!(!names.contains(&std::string::String::from("mandate_expiring")));
+}
