@@ -14507,7 +14507,10 @@ fn an_in_flight_mandate_keeps_its_frozen_fee_across_later_fee_changes() {
 
     // All three charges paid 1%: never 10% and never nothing.
     assert_eq!(w.token_client.balance(&w.fee_to), frozen_fee() * 3);
-    assert_eq!(w.token_client.balance(&w.merchant), (PRICE - frozen_fee()) * 3);
+    assert_eq!(
+        w.token_client.balance(&w.merchant),
+        (PRICE - frozen_fee()) * 3
+    );
     let mandate = w.sub.get_mandate(&id);
     assert_eq!(mandate.fee_bps, FEE_BPS);
     assert_eq!(mandate.charges_made, 3);
@@ -14597,7 +14600,8 @@ fn an_inactive_fee_change_leaves_in_flight_charges_at_the_frozen_rate() {
     let id = w.open(plan_id, &user);
 
     let effective_at = u64::from(w.env.ledger().sequence() + FEE_DELAY);
-    w.sub.set_fee_bps(&w.sub.admin(), &MAX_FEE_BPS, &effective_at);
+    w.sub
+        .set_fee_bps(&w.sub.admin(), &MAX_FEE_BPS, &effective_at);
 
     // One charge before the change is effective: 1%.
     w.sub.charge(&w.keeper, &id);

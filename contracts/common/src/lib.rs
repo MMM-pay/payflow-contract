@@ -337,7 +337,10 @@ mod storage_cost_tests {
         let mandate = estimate_storage_cost(StorageOperation::Mandate);
 
         assert!(vault > 0);
-        assert!(plan > vault, "a plan writes more bytes than a vault balance");
+        assert!(
+            plan > vault,
+            "a plan writes more bytes than a vault balance"
+        );
         assert!(mandate > plan, "a mandate writes more bytes than a plan");
     }
 
