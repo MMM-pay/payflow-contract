@@ -18,8 +18,14 @@ pub struct ExampleChanged {
     pub entity_id: u64,
     /// New value recorded by the event.
     pub value: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 ```
+
+Every event ends with a trailing `version: u32` field set to
+`payflow_shared::EVENT_SCHEMA_VERSION` at the publish site. See
+[`event-versioning.md`](./event-versioning.md) for when to bump the version.
 
 Treat topic and field order as an API decision. Prefer carrying the data
 indexers need over requiring one contract read per event.
@@ -27,9 +33,10 @@ indexers need over requiring one contract read per event.
 ## 2. Emit it with the state change
 
 Import the event into the contract module and call `.publish(&env)` when the
-corresponding state transition succeeds. Keep the event in the same invocation
-as the state change so a failed transaction cannot leave a partial update.
-Document the event on the public entry point.
+corresponding state transition succeeds, setting `version: EVENT_SCHEMA_VERSION`.
+Keep the event in the same invocation as the state change so a failed
+transaction cannot leave a partial update. Document the event on the public
+entry point.
 
 ## 3. Pin its layout
 

@@ -43,4 +43,17 @@ pub enum DataKey {
     /// Proposed successor admin awaiting their acceptance (#238). Missing
     /// means no handover is pending.
     PendingAdmin,
+    /// Early termination fee amount and minimum billing periods for a plan
+    /// (#475). Missing means the plan charges no early termination fee.
+    PlanEarlyTermination(u64),
+    /// Configured admin multisig signers (#478). Missing means the admin is
+    /// still a single signer and critical operations run directly.
+    AdminSigners,
+    /// Number of distinct signer approvals required by the admin multisig
+    /// (#478). Missing while the multisig is not configured.
+    AdminThreshold,
+    /// Pending admin operation awaiting signer approvals (#478).
+    PendingAdminOp(u64),
+    /// Next sequential pending-admin-operation ID (#478).
+    NextAdminOpId,
 }

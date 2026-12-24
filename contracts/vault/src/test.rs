@@ -3699,3 +3699,147 @@ fn legacy_vault_balance_and_subscription_pointer_remain_readable() {
     assert_eq!(h.vault.balance(&user, &h.token), 4_321);
     assert_eq!(h.vault.subscription(), h.subscription);
 }
+
+// ---------------------------------------------------------------------------
+// #476 spending delegate and #478 admin multisig
+// ---------------------------------------------------------------------------
+
+#[test]
+fn delegate_can_spend_to_third_parties_but_not_to_self_or_owner() {
+    let h = setup();
+    let owner = funded_user(&h, 10_000);
+    let delegate = Address::generate(&h.env);
+    let recipient = Address::generate(&h.env);
+    h.vault.deposit(&owner, &h.token, &5_000);
+    h.vault.set_delegate(&owner, &Some(delegate.clone()));
+    assert_eq!(h.vault.delegate(&owner), Some(delegate.clone()));
+
+    h.vault
+        .delegate_debit(&delegate, &owner, &h.token, &recipient, &1_000);
+    assert_eq!(h.vault.balance(&owner, &h.token), 4_000);
+    assert_eq!(h.token_client.balance(&recipient), 1_000);
+
+    assert_eq!(
+        h.vault
+            .try_delegate_debit(&delegate, &owner, &h.token, &delegate, &100),
+        Err(Ok(Error::InvalidAddress))
+    );
+    assert_eq!(
+        h.vault
+            .try_delegate_debit(&delegate, &owner, &h.token, &owner, &100),
+        Err(Ok(Error::InvalidAddress))
+    );
+
+    let stranger = Address::generate(&h.env);
+    assert_eq!(
+        h.vault
+            .try_delegate_debit(&stranger, &owner, &h.token, &recipient, &100),
+        Err(Ok(Error::NotDelegate))
+    );
+
+    h.vault.revoke_delegate(&owner);
+    assert_eq!(h.vault.delegate(&owner), None);
+    assert_eq!(
+        h.vault
+            .try_delegate_debit(&delegate, &owner, &h.token, &recipient, &100),
+        Err(Ok(Error::NotDelegate))
+    );
+}
+
+#[test]
+fn set_delegate_requires_owner_auth() {
+    let h = setup();
+    let owner = funded_user(&h, 10_000);
+    let delegate = Address::generate(&h.env);
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_set_delegate(&owner, &Some(delegate)).is_err());
+    assert_eq!(h.vault.delegate(&owner), None);
+}
+
+#[test]
+fn revoke_delegate_requires_owner_auth() {
+    let h = setup();
+    let owner = funded_user(&h, 10_000);
+    let delegate = Address::generate(&h.env);
+    h.vault.set_delegate(&owner, &Some(delegate.clone()));
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_revoke_delegate(&owner).is_err());
+    assert_eq!(h.vault.delegate(&owner), Some(delegate));
+}
+
+#[test]
+fn delegate_debit_requires_delegate_auth() {
+    let h = setup();
+    let owner = funded_user(&h, 10_000);
+    let delegate = Address::generate(&h.env);
+    let recipient = Address::generate(&h.env);
+    h.vault.deposit(&owner, &h.token, &5_000);
+    h.vault.set_delegate(&owner, &Some(delegate.clone()));
+    h.env.set_auths(&[]);
+    assert!(h.vault
+        .try_delegate_debit(&delegate, &owner, &h.token, &recipient, &100)
+        .is_err());
+    assert_eq!(h.vault.balance(&owner, &h.token), 5_000);
+}
+
+#[test]
+fn configure_admin_signers_requires_admin_auth() {
+    let h = setup();
+    let signers = soroban_sdk::vec![&h.env, Address::generate(&h.env)];
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_configure_admin_signers(&signers, &1).is_err());
+    assert_eq!(h.vault.admin_threshold(), 0);
+}
+
+#[test]
+fn propose_admin_op_requires_proposer_auth() {
+    let h = setup();
+    let s1 = Address::generate(&h.env);
+    let s2 = Address::generate(&h.env);
+    h.vault
+        .configure_admin_signers(&soroban_sdk::vec![&h.env, s1.clone(), s2.clone()], &2);
+    h.env.set_auths(&[]);
+    assert!(h.vault
+        .try_propose_admin_op(&s1, &AdminOperation::SetAllowlistEnabled(true))
+        .is_err());
+    assert!(h.vault.pending_admin_op(&1).is_none());
+}
+
+#[test]
+fn approve_admin_op_requires_approver_auth() {
+    let h = setup();
+    let s1 = Address::generate(&h.env);
+    let s2 = Address::generate(&h.env);
+    h.vault
+        .configure_admin_signers(&soroban_sdk::vec![&h.env, s1.clone(), s2.clone()], &2);
+    let op_id = h
+        .vault
+        .propose_admin_op(&s1, &AdminOperation::SetAllowlistEnabled(true));
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_approve_admin_op(&s2, &op_id).is_err());
+    assert!(!h.vault.allowlist_enabled());
+}
+
+#[test]
+fn admin_multisig_controls_config_and_blocks_direct_calls() {
+    let h = setup();
+    let s1 = Address::generate(&h.env);
+    let s2 = Address::generate(&h.env);
+    h.vault
+        .configure_admin_signers(&soroban_sdk::vec![&h.env, s1.clone(), s2.clone()], &2);
+
+    assert_eq!(
+        h.vault.try_set_allowlist_enabled(&true),
+        Err(Ok(Error::MultisigRequired))
+    );
+    let op_id = h
+        .vault
+        .propose_admin_op(&s1, &AdminOperation::SetAllowlistEnabled(true));
+    assert_eq!(op_id, 1);
+    assert!(h.vault.pending_admin_op(&op_id).is_some());
+    assert!(!h.vault.allowlist_enabled());
+
+    h.vault.approve_admin_op(&s2, &op_id);
+    assert!(h.vault.allowlist_enabled());
+    assert!(h.vault.pending_admin_op(&op_id).is_none());
+}

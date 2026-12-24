@@ -1,6 +1,6 @@
 //! Data types and storage keys for the subscription contract.
 
-use soroban_sdk::{contracttype, Address, String};
+use soroban_sdk::{contracttype, Address, BytesN, String, Vec};
 
 /// Values from a settled charge. `merchant_amount` matches `Charged.amount`:
 /// the merchant's share after the protocol fee and keeper tip.
@@ -23,7 +23,7 @@ pub struct ChargeResult {
 /// A field added to or removed from the registry's plan therefore changes the
 /// type this contract decodes, and the subscription build fails instead of
 /// silently failing to decode `get_plan` at runtime.
-pub use payflow_shared::{Plan, PlanChargeTerms};
+pub use payflow_shared::{EarlyTerminationTerms, Plan, PlanChargeTerms};
 
 /// Lifecycle status of a subscription mandate.
 #[contracttype]
@@ -111,6 +111,13 @@ pub struct Mandate {
     pub referral_bps: u32,
     /// Current lifecycle state of the mandate.
     pub status: MandateStatus,
+    /// Billing periods from the plan's minimum commitment frozen at sign-up
+    /// (#475). Cancelling before this many completed charges charges
+    /// `early_termination_fee`. Zero waives the fee.
+    pub minimum_commitment: u32,
+    /// Early termination fee frozen from the plan at sign-up (#475), in the
+    /// token's smallest unit. Zero disables the fee.
+    pub early_termination_fee: i128,
 }
 
 /// Read-only preview of what `charge` would pay right now.
@@ -232,3 +239,32 @@ pub struct UpgradeRecord {
 
 // Keep the historical types::DataKey path available to existing consumers.
 pub use crate::storage_keys::DataKey;
+
+/// Critical admin operation that can be proposed, approved and executed by the
+/// admin multisig (#478).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AdminOperation {
+    /// Change the protocol fee in basis points.
+    SetFeeBps(u32),
+    /// Pause or resume the protocol.
+    SetProtocolPaused(bool),
+    /// Replace the contract's wasm with the given hash.
+    UpgradeWasm(BytesN<32>),
+    /// Replace the multisig signer set and threshold.
+    SetAdminSigners(Vec<Address>, u32),
+}
+
+/// A pending admin operation with the signers that have approved it (#478).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingOperation {
+    /// Unique operation identifier.
+    pub id: u64,
+    /// Signer that proposed the operation.
+    pub proposer: Address,
+    /// Operation to execute once the threshold is met.
+    pub operation: AdminOperation,
+    /// Distinct signers that have approved the operation so far.
+    pub approvals: Vec<Address>,
+}

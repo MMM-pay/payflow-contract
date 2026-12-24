@@ -69,6 +69,26 @@ pub enum Error {
     NotPendingAdmin = 1026,
     /// A configured token address is zero/burn or otherwise invalid (#235).
     InvalidAddress = 1027,
+    /// A critical admin operation was called directly while an admin multisig
+    /// is configured (#478). Propose and approve it instead.
+    MultisigRequired = 1028,
+    /// A multisig operation was proposed before any admin signers were
+    /// configured (#478).
+    MultisigNotConfigured = 1029,
+    /// The caller is not in the configured admin signer set (#478).
+    NotAdminSigner = 1030,
+    /// The admin multisig threshold is zero or larger than the signer set
+    /// (#478).
+    InvalidAdminThreshold = 1031,
+    /// The admin signer set is empty, too large, or contains duplicates
+    /// (#478).
+    InvalidAdminSigners = 1032,
+    /// No pending admin operation exists for the given ID (#478).
+    PendingAdminOpNotFound = 1033,
+    /// This signer has already approved the pending admin operation (#478).
+    AdminOpAlreadyApproved = 1034,
+    /// The pending admin operation ID counter would overflow `u64` (#478).
+    AdminOpIdOverflow = 1035,
 }
 
 impl From<Error> for ErrorCode {

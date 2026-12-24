@@ -1,5 +1,9 @@
 //! Events emitted by the plan registry contract.
+//!
+//! Every event carries `version`, the schema version described in
+//! `docs/event-versioning.md` (#482).
 
+use crate::types::AdminOperation;
 use soroban_sdk::{contractevent, Address, BytesN, String, Symbol, Vec};
 
 /// Emitted when a merchant publishes a new plan.
@@ -44,6 +48,8 @@ pub struct PlanCreated {
     /// Ledgers after a charge falls due during which a failure may be retried
     /// before it is flagged (#343). `None` means the plan has no retry window.
     pub retry_window_ledgers: Option<u32>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted once after a successful `create_plans` batch. Individual
@@ -57,6 +63,8 @@ pub struct PlansCreated {
     pub merchant: Address,
     /// IDs of the created plans, in request order.
     pub plan_ids: Vec<u64>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a plan's current owner proposes transferring it to a new owner.
@@ -69,6 +77,8 @@ pub struct PlanOwnershipProposed {
     #[topic]
     pub plan_id: u64,
     pub new_owner: Address,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the proposed owner accepts and the plan becomes theirs. The
@@ -81,6 +91,8 @@ pub struct PlanTransferred {
     #[topic]
     pub plan_id: u64,
     pub new_owner: Address,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant activates or deactivates a plan.
@@ -95,6 +107,8 @@ pub struct PlanStatusChanged {
     pub plan_id: u64,
     /// Whether the plan is active and accepting new subscriptions.
     pub active: bool,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant pauses or resumes charging for one plan (#315).
@@ -111,6 +125,8 @@ pub struct PlanChargesPausedChanged {
     pub plan_id: u64,
     /// Whether charging is now paused (`true`) or resumed (`false`).
     pub paused: bool,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant changes a plan's grace window (#312). Only new
@@ -126,6 +142,8 @@ pub struct PlanGracePeriodSet {
     pub plan_id: u64,
     /// Grace window in seconds. `0` disables the grace view.
     pub grace_period_secs: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant points a plan at the plan that replaces it, if any.
@@ -140,6 +158,8 @@ pub struct PlanSuccessorSet {
     pub plan_id: u64,
     /// ID of the successor replacement plan.
     pub successor_id: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant sets or updates its self-declared profile. The
@@ -154,6 +174,8 @@ pub struct ProfileUpdated {
     pub name: String,
     /// Website or terms URL of the merchant.
     pub url: String,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant renames a plan.
@@ -165,6 +187,8 @@ pub struct PlanRenamed {
     #[topic]
     pub plan_id: u64,
     pub name: String,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the admin replaces this contract's wasm. Persistent state is
@@ -175,4 +199,89 @@ pub struct ContractUpgraded {
     #[topic]
     pub admin: Address,
     pub new_wasm_hash: BytesN<32>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when a merchant configures a plan's early termination fee and
+/// minimum commitment periods (#475).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanEarlyTerminationSet {
+    /// Merchant owning the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose early termination terms changed.
+    #[topic]
+    pub plan_id: u64,
+    /// Fee charged when a subscriber cancels before the commitment completes.
+    pub fee_amount: i128,
+    /// Billing periods required before cancellation is free.
+    pub minimum_periods: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when the admin configures the admin multisig signer set and
+/// threshold (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminSignersSet {
+    /// Admin that configured the signer set.
+    #[topic]
+    pub admin: Address,
+    /// Signer addresses that may propose and approve operations.
+    pub signers: Vec<Address>,
+    /// Number of distinct approvals required to execute an operation.
+    pub threshold: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when a signer proposes a critical admin operation (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminOperationProposed {
+    /// Signer that proposed the operation.
+    #[topic]
+    pub proposer: Address,
+    /// Pending operation identifier.
+    #[topic]
+    pub op_id: u64,
+    /// Operation awaiting approvals.
+    pub operation: AdminOperation,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when another signer approves a pending admin operation, before the
+/// threshold is met (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminOperationApproved {
+    /// Signer that approved the operation.
+    #[topic]
+    pub approver: Address,
+    /// Pending operation identifier.
+    #[topic]
+    pub op_id: u64,
+    /// Number of distinct approvals recorded so far.
+    pub approvals: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when a pending admin operation reaches the threshold and executes
+/// (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminOperationExecuted {
+    /// Signer whose approval completed the threshold and executed it.
+    #[topic]
+    pub executor: Address,
+    /// Executed operation identifier.
+    #[topic]
+    pub op_id: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }

@@ -71,4 +71,14 @@ pub enum DataKey {
     /// flagged. Appended last so the keys above keep their serialized
     /// variant indices.
     MandateRetryWindow(u64),
+    /// Configured admin multisig signers (#478). Missing means the admin is
+    /// still a single signer and critical operations run directly.
+    AdminSigners,
+    /// Number of distinct signer approvals required by the admin multisig
+    /// (#478). Missing while the multisig is not configured.
+    AdminThreshold,
+    /// Pending admin operation awaiting signer approvals (#478).
+    PendingAdminOp(u64),
+    /// Next sequential pending-admin-operation ID (#478).
+    NextAdminOpId,
 }

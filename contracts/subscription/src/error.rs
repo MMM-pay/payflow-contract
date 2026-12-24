@@ -138,6 +138,26 @@ pub enum Error {
     /// (#343). The charge may still succeed, so no failure is recorded until
     /// the window closes.
     RetryWindowActive = 2048,
+    /// A critical admin operation was called directly while an admin multisig
+    /// is configured (#478). Propose and approve it instead.
+    MultisigRequired = 2049,
+    /// A multisig operation was proposed before any admin signers were
+    /// configured (#478).
+    MultisigNotConfigured = 2050,
+    /// The caller is not in the configured admin signer set (#478).
+    NotAdminSigner = 2051,
+    /// The admin multisig threshold is zero or larger than the signer set
+    /// (#478).
+    InvalidAdminThreshold = 2052,
+    /// The admin signer set is empty, too large, or contains duplicates
+    /// (#478).
+    InvalidAdminSigners = 2053,
+    /// No pending admin operation exists for the given ID (#478).
+    PendingAdminOpNotFound = 2054,
+    /// This signer has already approved the pending admin operation (#478).
+    AdminOpAlreadyApproved = 2055,
+    /// The pending admin operation ID counter would overflow `u64` (#478).
+    AdminOpIdOverflow = 2056,
 }
 
 impl From<Error> for ErrorCode {

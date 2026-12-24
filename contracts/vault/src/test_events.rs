@@ -78,6 +78,7 @@ fn deposit_layout() {
             token: a,
             amount: 1_250,
             balance: 9_750,
+            version: 1,
         },
     );
 }
@@ -94,6 +95,7 @@ fn withdraw_layout() {
             token: a,
             amount: 250,
             balance: 9_500,
+            version: 1,
         },
     );
 }
@@ -111,6 +113,7 @@ fn withdraw_to_layout() {
             token: a,
             amount: 250,
             balance: 9_500,
+            version: 1,
         },
     );
 }
@@ -128,6 +131,7 @@ fn debit_layout() {
             to: a,
             amount: 500,
             balance: 9_000,
+            version: 1,
         },
     );
 }
@@ -145,6 +149,7 @@ fn reserve_set_layout() {
             mandate_id: 7,
             amount: 3_000,
             reserved_total: 4_500,
+            version: 1,
         },
     );
 }
@@ -159,6 +164,7 @@ fn emergency_withdraw_layout() {
         &super::EmergencyWithdraw {
             subscriber: a,
             amount: 4_500,
+            version: 1,
         },
     );
 }

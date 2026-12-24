@@ -93,6 +93,7 @@ fn plan_created_layout() {
             payout: a.clone(),
             max_subscribers: 0,
             retry_window_ledgers: None,
+            version: 1,
         },
     );
 }
@@ -108,6 +109,7 @@ fn plans_created_layout() {
         &super::PlansCreated {
             merchant: address(&env),
             plan_ids: soroban_sdk::vec![&env, 7, 8, 9],
+            version: 1,
         },
     );
 }
@@ -124,6 +126,7 @@ fn plan_status_changed_layout() {
             merchant: address(&env),
             plan_id: 7,
             active: true,
+            version: 1,
         },
     );
 }
@@ -140,6 +143,7 @@ fn plan_charges_paused_changed_layout() {
             merchant: address(&env),
             plan_id: 7,
             paused: true,
+            version: 1,
         },
     );
 }
@@ -156,6 +160,7 @@ fn plan_grace_period_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             grace_period_secs: 172_800,
+            version: 1,
         },
     );
 }
@@ -172,6 +177,7 @@ fn profile_updated_layout() {
             merchant: address(&env),
             name: String::from_str(&env, "Sample Merchant"),
             url: String::from_str(&env, "https://example.test"),
+            version: 1,
         },
     );
 }
@@ -188,6 +194,7 @@ fn plan_successor_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             successor_id: 8,
+            version: 1,
         },
     );
 }
@@ -204,6 +211,7 @@ fn plan_ownership_proposed_layout() {
             merchant: address(&env),
             plan_id: 7,
             new_owner: address(&env),
+            version: 1,
         },
     );
 }
@@ -220,6 +228,7 @@ fn plan_transferred_layout() {
             merchant: address(&env),
             plan_id: 7,
             new_owner: address(&env),
+            version: 1,
         },
     );
 }
@@ -236,6 +245,7 @@ fn plan_renamed_layout() {
             merchant: address(&env),
             plan_id: 7,
             name: String::from_str(&env, "New Name"),
+            version: 1,
         },
     );
 }

@@ -16,6 +16,43 @@ change the contract interface.
 
 ### Added
 
+- **#475: plan early termination fees.** Merchants can configure a per-plan
+  `EarlyTerminationTerms { fee_amount, minimum_periods }` with
+  `plan_registry:set_plan_early_termination(merchant, plan_id, fee_amount,
+  minimum_periods)` and read it back with `plan_early_termination(plan_id)`
+  (defaults to zero terms). The terms are frozen into each `Mandate` at
+  subscribe time (`minimum_commitment`, `early_termination_fee`). Cancelling
+  through `cancel`, `cancel_with_reason`, or `cancel_page` before the minimum
+  commitment is met debits the fee from the subscriber's vault to the merchant
+  via `debit_mandate` and emits `EarlyTerminationCharged`; the fee is waived
+  once the commitment is met or when the plan sets zero terms.
+- **#476: vault spending delegates.** `vault:set_delegate(owner, delegate)`
+  appoints or replaces one spending agent per vault owner, `revoke_delegate`
+  removes it, and `delegate(owner)` reads it back. The delegate can call
+  `delegate_debit(delegate, owner, token, to, amount)` to pay third-party
+  recipients from the owner's unreserved balance under the owner's existing
+  spend limit; self/owner destinations are rejected and the delegate cannot
+  withdraw or set reserves. Emits `DelegateSet` and `DelegateRevoked`.
+- **#478: admin multisig for critical operations.** All three contracts add a
+  per-contract M-of-N admin multisig bootstrapped by
+  `configure_admin_signers(signers, threshold)` (up to 20 signers) with
+  `admin_signers`, `admin_threshold`, `pending_admin_op`, and `next_admin_op_id`
+  views. Signers propose operations with `propose_admin_op` and approve them
+  with `approve_admin_op`; an operation executes when distinct approvals reach
+  the threshold and emits `AdminOperationProposed`, `AdminOperationApproved`,
+  and `AdminOperationExecuted`. Critical direct entry points
+  (`set_fee_bps`, `set_protocol_paused`, `upgrade_wasm` in subscription;
+  `upgrade_wasm` in plan-registry; `set_subscription`, `set_allowlist_enabled`,
+  `set_token_allowed`, `set_deposit_cap`, `emergency_withdraw`, `upgrade_wasm`
+  in vault) return `MultisigRequired` once signers are configured, preserving
+  existing single-admin behaviour while unconfigured. Changing the signer set
+  later must itself go through `AdminOperation::SetAdminSigners`.
+- **#482: event schema versioning.** Every event struct across all three
+  contracts now carries a trailing `version: u32` field stamped from
+  `payflow_shared::EVENT_SCHEMA_VERSION` (currently `1`). New shared constant,
+  updated event snapshots and spec XDR, and [`docs/event-versioning.md`](docs/event-versioning.md)
+  documenting compatibility rules and the rollout path for future breaking
+  layout changes.
 - **CI: contract interface spec.** Each contract's spec JSON is generated in
   CI and committed under `spec/`. A PR that changes a contract interface
   without updating `spec/` fails CI, and the spec diff is shown in the job

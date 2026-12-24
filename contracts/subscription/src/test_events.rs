@@ -94,6 +94,7 @@ fn subscribed_layout() {
             keeper_bps: 100,
             referrer: None,
             referral_bps: 0,
+            version: 1,
         },
     );
 }
@@ -118,6 +119,7 @@ fn charged_layout() {
             next_charge: 1_700_086_400,
             referral: 0,
             referrer: None,
+            version: 1,
         },
     );
 }
@@ -134,6 +136,7 @@ fn cancelled_layout() {
             subscriber: a,
             charges_made: 2,
             reason: 2,
+            version: 1,
         },
     );
 }
@@ -150,6 +153,7 @@ fn mandate_ended_layout() {
             merchant: a.clone(),
             subscriber: a,
             charges_made: 2,
+            version: 1,
         },
     );
 }
@@ -164,6 +168,7 @@ fn pause_changed_layout() {
             mandate_id: 11,
             subscriber: address(&env),
             paused: true,
+            version: 1,
         },
     );
 }
@@ -178,6 +183,7 @@ fn mandate_completed_layout() {
             mandate_id: 11,
             subscriber: address(&env),
             charges_made: 24,
+            version: 1,
         },
     );
 }
@@ -192,6 +198,7 @@ fn fee_changed_layout() {
             admin: address(&env),
             old_fee_bps: 250,
             new_fee_bps: 300,
+            version: 1,
         },
     );
 }
@@ -210,6 +217,7 @@ fn refunded_layout() {
             merchant: a,
             amount: 400,
             refunded_total: 900,
+            version: 1,
         },
     );
 }
@@ -231,6 +239,7 @@ fn charge_failed_layout() {
             due_at: 1_700_000_000,
             failed_at: 1_700_003_600,
             charges_made: 2,
+            version: 1,
         },
     );
 }
@@ -245,6 +254,7 @@ fn protocol_pause_changed_layout() {
         &super::ProtocolPauseChanged {
             admin: address(&env),
             paused: true,
+            version: 1,
         },
     );
 }
@@ -286,6 +296,7 @@ fn mandate_deleted_layout() {
         &super::MandateDeleted {
             mandate_id: 11,
             subscriber: address(&env),
+            version: 1,
         },
     );
 }

@@ -29,6 +29,12 @@ pub const MAX_REFERRAL_BPS: u32 = 2_000;
 /// follow-ups"). At most `MAX_DESCRIPTION_LEN` bytes; may be empty.
 pub const MAX_DESCRIPTION_LEN: u32 = 280;
 
+/// Schema version stamped into every emitted contract event (#482).
+///
+/// Bump this only when an event layout changes in a way existing indexers
+/// cannot decode. `docs/event-versioning.md` documents the rollout path.
+pub const EVENT_SCHEMA_VERSION: u32 = 1;
+
 /// Protocol-level minimum charge amount in the token's smallest unit.
 /// Plans with an amount below this are rejected at creation to avoid
 /// dust charges that cost more in fees than they transfer.
@@ -257,6 +263,23 @@ mod plan {
     }
 }
 pub use plan::{Plan, PlanChargeTerms};
+
+/// Optional early termination fee configured on a plan (#475).
+///
+/// A subscriber who cancels after fewer than `minimum_periods` completed
+/// billing periods pays `fee_amount` from their vault balance. The terms are
+/// copied into each mandate at sign-up, so later plan edits never change an
+/// open mandate's exit cost.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EarlyTerminationTerms {
+    /// Fee charged on early cancellation, in the token's smallest unit.
+    /// Zero disables the fee.
+    pub fee_amount: i128,
+    /// Billing periods that must complete before cancellation is free.
+    /// Zero waives the fee for every mandate.
+    pub minimum_periods: u32,
+}
 
 #[cfg(test)]
 mod test {

@@ -1,6 +1,6 @@
 //! Data types and storage keys for the plan registry contract.
 
-use soroban_sdk::{contracttype, Address, String, Symbol};
+use soroban_sdk::{contracttype, Address, BytesN, String, Symbol, Vec};
 
 /// `Plan` is defined once in `payflow-shared` and used by both this contract
 /// and the subscription contract that decodes it, so the two cannot drift.
@@ -13,7 +13,7 @@ use soroban_sdk::{contracttype, Address, String, Symbol};
 /// `payflow-shared`; this crate re-exports that definition, so no local
 /// change to the struct is required here. The subscription contract's mirror
 /// of `Plan` must be updated in lockstep with `payflow-shared`.
-pub use payflow_shared::{Plan, PlanChargeTerms};
+pub use payflow_shared::{EarlyTerminationTerms, Plan, PlanChargeTerms};
 
 /// The mutable inputs shared by `create_plan` and `create_plans`.
 ///
@@ -105,4 +105,29 @@ pub struct PlanListing {
     pub period: u64,
     /// Whether the plan accepts new subscribers.
     pub active: bool,
+}
+
+/// Critical admin operation that can be proposed, approved and executed by the
+/// admin multisig (#478).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AdminOperation {
+    /// Replace the contract's wasm with the given hash.
+    UpgradeWasm(BytesN<32>),
+    /// Replace the multisig signer set and threshold.
+    SetAdminSigners(Vec<Address>, u32),
+}
+
+/// A pending admin operation with the signers that have approved it (#478).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingOperation {
+    /// Unique operation identifier.
+    pub id: u64,
+    /// Signer that proposed the operation.
+    pub proposer: Address,
+    /// Operation to execute once the threshold is met.
+    pub operation: AdminOperation,
+    /// Distinct signers that have approved the operation so far.
+    pub approvals: Vec<Address>,
 }

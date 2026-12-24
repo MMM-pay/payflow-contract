@@ -29,6 +29,15 @@ fn every_error_code_is_in_the_vault_range() {
         (Error::PendingAdminNotFound, 20),
         (Error::NotPendingAdmin, 21),
         (Error::InvalidAddress, 22),
+        (Error::NotDelegate, 23),
+        (Error::MultisigRequired, 24),
+        (Error::MultisigNotConfigured, 25),
+        (Error::NotAdminSigner, 26),
+        (Error::InvalidAdminThreshold, 27),
+        (Error::InvalidAdminSigners, 28),
+        (Error::PendingAdminOpNotFound, 29),
+        (Error::AdminOpAlreadyApproved, 30),
+        (Error::AdminOpIdOverflow, 31),
     ];
 
     let mut seen = std::vec::Vec::new();

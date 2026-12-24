@@ -54,6 +54,14 @@ fn every_error_code_is_in_the_subscription_range() {
         (Error::InvalidMandateId, 45),
         (Error::MandateStillActive, 46),
         (Error::InvalidAddress, 47),
+        (Error::MultisigRequired, 49),
+        (Error::MultisigNotConfigured, 50),
+        (Error::NotAdminSigner, 51),
+        (Error::InvalidAdminThreshold, 52),
+        (Error::InvalidAdminSigners, 53),
+        (Error::PendingAdminOpNotFound, 54),
+        (Error::AdminOpAlreadyApproved, 55),
+        (Error::AdminOpIdOverflow, 56),
     ];
 
     let mut seen = std::vec::Vec::new();

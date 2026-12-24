@@ -1,5 +1,9 @@
 //! Events emitted by the vault contract.
+//!
+//! Every event carries `version`, the schema version described in
+//! `docs/event-versioning.md` (#482).
 
+use crate::types::AdminOperation;
 use soroban_sdk::{contractevent, Address, BytesN};
 
 /// Emitted when a subscriber funds their vault balance.
@@ -16,6 +20,8 @@ pub struct Deposit {
     pub amount: i128,
     /// Updated spendable balance of the subscriber for this token.
     pub balance: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when one account pays into another account's vault balance, for
@@ -32,6 +38,8 @@ pub struct DepositFor {
     pub token: Address,
     pub amount: i128,
     pub balance: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a subscriber pulls funds back out.
@@ -48,6 +56,8 @@ pub struct Withdraw {
     pub amount: i128,
     /// Remaining spendable balance of the subscriber for this token.
     pub balance: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a subscriber pulls funds out to a destination other than
@@ -69,6 +79,8 @@ pub struct WithdrawTo {
     pub amount: i128,
     /// Remaining spendable balance of the subscriber for this token.
     pub balance: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the admin sets the per-token deposit cap of a subscriber.
@@ -83,6 +95,8 @@ pub struct DepositCapSet {
     pub token: Address,
     /// The new cap. Zero means unlimited.
     pub cap: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the subscription contract debits a subscriber to pay a merchant.
@@ -102,6 +116,8 @@ pub struct Debit {
     pub amount: i128,
     /// Remaining spendable balance of the subscriber for this token.
     pub balance: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a subscriber sets, changes or releases the reserve earmarked
@@ -127,6 +143,8 @@ pub struct ReserveSet {
     pub amount: i128,
     /// Total reserved by `user` in `token` across all mandates afterwards.
     pub reserved_total: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the admin replaces this contract's wasm. Persistent state is
@@ -137,6 +155,8 @@ pub struct ContractUpgraded {
     #[topic]
     pub admin: Address,
     pub new_wasm_hash: BytesN<32>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the vault admin releases all per-mandate reserves for a
@@ -149,4 +169,100 @@ pub struct EmergencyWithdraw {
     pub subscriber: Address,
     /// Sum of released reserves across all mandates for the token.
     pub amount: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when a vault owner appoints or replaces the spending delegate for
+/// their balance (#476).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DelegateSet {
+    /// Vault owner that granted the delegation.
+    #[topic]
+    pub owner: Address,
+    /// Address authorized to spend the owner's vault balance as a delegate.
+    #[topic]
+    pub delegate: Address,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when a vault owner revokes the spending delegate for their balance
+/// (#476).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DelegateRevoked {
+    /// Vault owner that revoked the delegation.
+    #[topic]
+    pub owner: Address,
+    /// The delegate that was removed.
+    #[topic]
+    pub delegate: Address,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when the admin configures the admin multisig signer set and
+/// threshold (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminSignersSet {
+    /// Admin that configured the signer set.
+    #[topic]
+    pub admin: Address,
+    /// Signer addresses that may propose and approve operations.
+    pub signers: soroban_sdk::Vec<Address>,
+    /// Number of distinct approvals required to execute an operation.
+    pub threshold: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when a signer proposes a critical admin operation (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminOperationProposed {
+    /// Signer that proposed the operation.
+    #[topic]
+    pub proposer: Address,
+    /// Pending operation identifier.
+    #[topic]
+    pub op_id: u64,
+    /// Operation awaiting approvals.
+    pub operation: AdminOperation,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when another signer approves a pending admin operation, before the
+/// threshold is met (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminOperationApproved {
+    /// Signer that approved the operation.
+    #[topic]
+    pub approver: Address,
+    /// Pending operation identifier.
+    #[topic]
+    pub op_id: u64,
+    /// Number of distinct approvals recorded so far.
+    pub approvals: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when a pending admin operation reaches the threshold and executes
+/// (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminOperationExecuted {
+    /// Signer whose approval completed the threshold and executed it.
+    #[topic]
+    pub executor: Address,
+    /// Executed operation identifier.
+    #[topic]
+    pub op_id: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }

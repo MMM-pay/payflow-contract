@@ -1,9 +1,44 @@
 //! Storage keys for the vault contract.
 
-use soroban_sdk::{contracttype, String};
+use soroban_sdk::{contracttype, Address, BytesN, String, Vec};
 
 // Keep the historical types::DataKey path available to existing consumers.
 pub use crate::storage_keys::DataKey;
+
+/// Critical admin operation that can be proposed, approved and executed by the
+/// admin multisig (#478).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AdminOperation {
+    /// Point the vault at the subscription contract allowed to debit it.
+    SetSubscription(Address),
+    /// Turn the token allowlist on or off.
+    SetAllowlistEnabled(bool),
+    /// Add or remove one token from the allowlist.
+    SetTokenAllowed(Address, bool),
+    /// Cap how much a subscriber may hold for one token.
+    SetDepositCap(Address, Address, i128),
+    /// Release every per-mandate reserve held for a subscriber in a token.
+    EmergencyWithdraw(Address, Address),
+    /// Replace the contract's wasm with the given hash.
+    UpgradeWasm(BytesN<32>),
+    /// Replace the multisig signer set and threshold.
+    SetAdminSigners(Vec<Address>, u32),
+}
+
+/// A pending admin operation with the signers that have approved it (#478).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingOperation {
+    /// Unique operation identifier.
+    pub id: u64,
+    /// Signer that proposed the operation.
+    pub proposer: Address,
+    /// Operation to execute once the threshold is met.
+    pub operation: AdminOperation,
+    /// Distinct signers that have approved the operation so far.
+    pub approvals: Vec<Address>,
+}
 
 /// A subscriber's optional ceiling on total debits per fixed time window,
 /// across all of their mandates for one token. Set by the subscriber

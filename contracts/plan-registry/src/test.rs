@@ -5419,3 +5419,129 @@ fn plan_listings_paginate_exactly_once_under_concurrent_creates() {
         0
     );
 }
+
+// ---------------------------------------------------------------------------
+// #475 early termination terms and #478 admin multisig
+// ---------------------------------------------------------------------------
+
+fn create_plan_for_terms(env: &Env, client: &PlanRegistryClient<'_>, merchant: &Address) -> u64 {
+    let token = Address::generate(env);
+    client.create_plan(
+        merchant,
+        &token,
+        &1_000,
+        &2_592_000,
+        &String::from_str(env, "Terms Plan"),
+        &String::from_str(env, ""),
+        &0,
+        &Symbol::new(env, ""),
+        &String::from_str(env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    )
+}
+
+#[test]
+fn plan_early_termination_defaults_to_zero_and_round_trips() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = create_plan_for_terms(&env, &client, &merchant);
+
+    let defaults = client.plan_early_termination(&id);
+    assert_eq!(defaults.fee_amount, 0);
+    assert_eq!(defaults.minimum_periods, 0);
+
+    client.set_plan_early_termination(&merchant, &id, &2_500, &3);
+    let terms = client.plan_early_termination(&id);
+    assert_eq!(terms.fee_amount, 2_500);
+    assert_eq!(terms.minimum_periods, 3);
+
+    assert_eq!(
+        client.try_set_plan_early_termination(&merchant, &id, &-1, &1),
+        Err(Ok(Error::InvalidAmount))
+    );
+}
+
+#[test]
+fn set_plan_early_termination_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = create_plan_for_terms(&env, &client, &merchant);
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_early_termination(&merchant, &id, &100, &1)
+        .is_err());
+}
+
+#[test]
+fn configure_admin_signers_requires_admin_auth() {
+    let (env, client, _) = setup();
+    let signers = soroban_sdk::vec![&env, Address::generate(&env)];
+    env.set_auths(&[]);
+    assert!(client.try_configure_admin_signers(&signers, &1).is_err());
+    assert_eq!(client.admin_threshold(), 0);
+    assert_eq!(client.admin_signers().len(), 0);
+}
+
+#[test]
+fn propose_admin_op_requires_proposer_auth() {
+    let (env, client, _) = setup();
+    let s1 = Address::generate(&env);
+    let s2 = Address::generate(&env);
+    let signers = soroban_sdk::vec![&env, s1.clone(), s2.clone()];
+    client.configure_admin_signers(&signers, &2);
+
+    let op = AdminOperation::SetAdminSigners(
+        soroban_sdk::vec![&env, s1.clone(), s2.clone(), Address::generate(&env)],
+        1,
+    );
+    env.set_auths(&[]);
+    assert!(client.try_propose_admin_op(&s1, &op).is_err());
+    assert!(client.pending_admin_op(&1).is_none());
+}
+
+#[test]
+fn approve_admin_op_requires_approver_auth() {
+    let (env, client, _) = setup();
+    let s1 = Address::generate(&env);
+    let s2 = Address::generate(&env);
+    let signers = soroban_sdk::vec![&env, s1.clone(), s2.clone()];
+    client.configure_admin_signers(&signers, &2);
+    let op = AdminOperation::SetAdminSigners(
+        soroban_sdk::vec![&env, s1.clone(), s2.clone(), Address::generate(&env)],
+        1,
+    );
+    let op_id = client.propose_admin_op(&s1, &op);
+
+    env.set_auths(&[]);
+    assert!(client.try_approve_admin_op(&s2, &op_id).is_err());
+    assert_eq!(client.admin_threshold(), 2);
+}
+
+#[test]
+fn admin_multisig_executes_when_threshold_is_reached() {
+    let (env, client, _) = setup();
+    let s1 = Address::generate(&env);
+    let s2 = Address::generate(&env);
+    let s3 = Address::generate(&env);
+    client.configure_admin_signers(&soroban_sdk::vec![&env, s1.clone(), s2.clone()], &2);
+    assert_eq!(client.admin_threshold(), 2);
+    assert_eq!(client.admin_signers().len(), 2);
+
+    let op = AdminOperation::SetAdminSigners(
+        soroban_sdk::vec![&env, s1.clone(), s2.clone(), s3.clone()],
+        1,
+    );
+    let op_id = client.propose_admin_op(&s1, &op);
+    assert_eq!(op_id, 1);
+    assert!(client.pending_admin_op(&op_id).is_some());
+    assert_eq!(client.admin_threshold(), 2);
+
+    client.approve_admin_op(&s2, &op_id);
+    assert!(client.pending_admin_op(&op_id).is_none());
+    assert_eq!(client.admin_threshold(), 1);
+    assert_eq!(client.admin_signers().len(), 3);
+}

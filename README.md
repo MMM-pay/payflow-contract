@@ -141,7 +141,9 @@ cross-contract calls (Subscription → PlanRegistry → Vault → token) for
 events each flow emits, and what the protocol pause blocks.
 
 See the [event contribution guide](docs/adding-events.md) to add or change a
-typed contract event, test its wire layout and regenerate bindings.
+typed contract event, test its wire layout and regenerate bindings, and
+[`docs/event-versioning.md`](docs/event-versioning.md) for the `version` field
+stamped into every event and when to bump the schema version.
 
 The complete numeric error reference is in [`docs/ERRORS.md`](docs/ERRORS.md), including the trigger condition for every contract error.
 

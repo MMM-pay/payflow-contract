@@ -73,6 +73,29 @@ pub enum Error {
     /// A configured address is the contract itself or otherwise invalid for
     /// this role (#282).
     InvalidAddress = 3022,
+    /// The caller is not the stored spending delegate for the vault owner
+    /// (#476).
+    NotDelegate = 3023,
+    /// A critical admin operation was called directly while an admin multisig
+    /// is configured (#478). Propose and approve it instead.
+    MultisigRequired = 3024,
+    /// A multisig operation was proposed before any admin signers were
+    /// configured (#478).
+    MultisigNotConfigured = 3025,
+    /// The caller is not in the configured admin signer set (#478).
+    NotAdminSigner = 3026,
+    /// The admin multisig threshold is zero or larger than the signer set
+    /// (#478).
+    InvalidAdminThreshold = 3027,
+    /// The admin signer set is empty, too large, or contains duplicates
+    /// (#478).
+    InvalidAdminSigners = 3028,
+    /// No pending admin operation exists for the given ID (#478).
+    PendingAdminOpNotFound = 3029,
+    /// This signer has already approved the pending admin operation (#478).
+    AdminOpAlreadyApproved = 3030,
+    /// The pending admin operation ID counter would overflow `u64` (#478).
+    AdminOpIdOverflow = 3031,
 }
 
 impl From<Error> for ErrorCode {

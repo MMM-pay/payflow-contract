@@ -10078,3 +10078,100 @@ fn subscribe_with_id_respects_protocol_paused_while_delete_mandate_works() {
     w.sub.delete_mandate(&user, &id);
     assert!(w.sub.is_mandate_tombstoned(&id));
 }
+
+// ---------------------------------------------------------------------------
+// #475 early termination fee and #478 admin multisig
+// ---------------------------------------------------------------------------
+
+#[test]
+fn early_termination_fee_is_charged_before_minimum_commitment() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_early_termination(&w.merchant, &plan_id, &1_500, &3);
+
+    let user = w.subscriber(100_000);
+    let id = w.sub.subscribe(&user, &plan_id, &0, &0, &None::<Address>);
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(mandate.early_termination_fee, 1_500);
+    assert_eq!(mandate.minimum_commitment, 3);
+
+    w.sub.cancel(&user, &id);
+    assert_eq!(w.vault.balance(&user, &w.token), 98_500);
+    assert_eq!(w.token_client.balance(&w.merchant), 1_500);
+}
+
+#[test]
+fn early_termination_fee_is_waived_after_minimum_commitment() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_early_termination(&w.merchant, &plan_id, &1_500, &3);
+
+    let user = w.subscriber(100_000);
+    let id = w.sub.subscribe(&user, &plan_id, &0, &0, &None::<Address>);
+    for _ in 0..3 {
+        w.advance(MONTH);
+        w.sub.charge(&w.keeper, &id);
+    }
+    let before = w.vault.balance(&user, &w.token);
+    w.sub.cancel(&user, &id);
+    assert_eq!(w.vault.balance(&user, &w.token), before);
+}
+
+#[test]
+fn configure_admin_signers_requires_admin_auth() {
+    let w = world();
+    let signers = soroban_sdk::vec![&w.env, Address::generate(&w.env)];
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_configure_admin_signers(&signers, &1).is_err());
+    assert_eq!(w.sub.admin_threshold(), 0);
+}
+
+#[test]
+fn propose_admin_op_requires_proposer_auth() {
+    let w = world();
+    let s1 = Address::generate(&w.env);
+    let s2 = Address::generate(&w.env);
+    w.sub
+        .configure_admin_signers(&soroban_sdk::vec![&w.env, s1.clone(), s2.clone()], &2);
+    let op = AdminOperation::SetFeeBps(200);
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_propose_admin_op(&s1, &op).is_err());
+    assert!(w.sub.pending_admin_op(&1).is_none());
+}
+
+#[test]
+fn approve_admin_op_requires_approver_auth() {
+    let w = world();
+    let s1 = Address::generate(&w.env);
+    let s2 = Address::generate(&w.env);
+    w.sub
+        .configure_admin_signers(&soroban_sdk::vec![&w.env, s1.clone(), s2.clone()], &2);
+    let op_id = w.sub.propose_admin_op(&s1, &AdminOperation::SetFeeBps(200));
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_approve_admin_op(&s2, &op_id).is_err());
+    assert_eq!(w.sub.fee_bps(), FEE_BPS);
+}
+
+#[test]
+fn admin_multisig_controls_fee_and_blocks_direct_calls() {
+    let w = world();
+    let s1 = Address::generate(&w.env);
+    let s2 = Address::generate(&w.env);
+    w.sub
+        .configure_admin_signers(&soroban_sdk::vec![&w.env, s1.clone(), s2.clone()], &2);
+
+    assert_eq!(
+        w.sub.try_set_fee_bps(&200),
+        Err(Ok(Error::MultisigRequired))
+    );
+    let op_id = w.sub.propose_admin_op(&s1, &AdminOperation::SetFeeBps(200));
+    assert_eq!(op_id, 1);
+    assert!(w.sub.pending_admin_op(&op_id).is_some());
+    assert_eq!(w.sub.fee_bps(), FEE_BPS);
+
+    w.sub.approve_admin_op(&s2, &op_id);
+    assert_eq!(w.sub.fee_bps(), 200);
+    assert!(w.sub.pending_admin_op(&op_id).is_none());
+}

@@ -33,6 +33,15 @@ fn every_error_code_is_in_the_plan_registry_range() {
         (Error::PlanIdOverflow, 24),
         (Error::PendingAdminNotFound, 25),
         (Error::NotPendingAdmin, 26),
+        (Error::InvalidAddress, 27),
+        (Error::MultisigRequired, 28),
+        (Error::MultisigNotConfigured, 29),
+        (Error::NotAdminSigner, 30),
+        (Error::InvalidAdminThreshold, 31),
+        (Error::InvalidAdminSigners, 32),
+        (Error::PendingAdminOpNotFound, 33),
+        (Error::AdminOpAlreadyApproved, 34),
+        (Error::AdminOpIdOverflow, 35),
     ];
 
     let mut seen = std::vec::Vec::new();
