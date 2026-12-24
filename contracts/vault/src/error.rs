@@ -101,6 +101,15 @@ pub enum Error {
     /// `__constructor` was given a cooldown above `MAX_COOLDOWN_LEDGERS`
     /// (#430).
     InvalidCooldown = 231,
+    /// A cross-vault transfer was attempted between vaults that do not share
+    /// the same admin/owner (#485).
+    VaultOwnerMismatch = 232,
+    /// The source vault of a `credit_from_vault` call is not registered as a
+    /// trusted peer vault by the destination vault's admin (#485).
+    VaultNotTrusted = 233,
+    /// `set_snapshot_interval` was given an interval above
+    /// `MAX_SNAPSHOT_INTERVAL_LEDGERS` (#481).
+    InvalidSnapshotInterval = 234,
 }
 
 impl From<Error> for ErrorCode {

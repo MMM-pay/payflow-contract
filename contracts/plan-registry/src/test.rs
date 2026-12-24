@@ -90,6 +90,8 @@ fn batch_plan(env: &Env, token: &Address, amount: i128, name: &str) -> PlanParam
         max_subscribers: 0,
         retry_window_ledgers: None,
         allow_partial_charge: false,
+        trial_period_secs: 0,
+        setup_fee: 0,
     }
 }
 
@@ -3572,6 +3574,10 @@ fn upgrade_preserves_every_stored_value() {
     client.set_profile(&merchant, &profile_name, &profile_url);
     client.propose_plan_owner(&merchant, &id, &heir);
     client.propose_admin(&pending_admin);
+    let expiry = env.ledger().sequence() + 1_000;
+    client.set_plan_expiry(&merchant, &id, &Some(expiry));
+    let metadata = sample_metadata(&env);
+    client.set_plan_metadata(&merchant, &id, &metadata);
 
     let wasm_hash = env.deployer().upload_contract_wasm(UPGRADE_WASM);
     client.upgrade_wasm(&wasm_hash);
@@ -3627,6 +3633,14 @@ fn upgrade_preserves_every_stored_value() {
             Some(heir.clone())
         );
         assert_eq!(p.get::<_, u32>(&DataKey::PlanIndex(id)), Some(0));
+        assert_eq!(
+            p.get::<_, u32>(&DataKey::PlanExpiryLedger(id)),
+            Some(expiry)
+        );
+        assert_eq!(
+            p.get::<_, PlanMetadata>(&DataKey::PlanMetadata(id)),
+            Some(metadata.clone())
+        );
         assert_eq!(
             env.storage()
                 .instance()
@@ -4486,6 +4500,8 @@ fn view_registry() -> (Env, PlanRegistryClient<'static>, Address, Address, [u64;
         &String::from_str(&env, "Acme"),
         &String::from_str(&env, "https://example.com"),
     );
+    client.set_plan_expiry(&merchant, &active, &Some(env.ledger().sequence() + 1_000));
+    client.set_plan_metadata(&merchant, &active, &sample_metadata(&env));
     (env, client, merchant, token, [active, paused, retired])
 }
 
@@ -4516,6 +4532,9 @@ fn every_registry_view_leaves_storage_events_and_auth_untouched() {
         assert_read_only(env, "plan_paused", || c.plan_paused(&id));
         assert_read_only(env, "plan_charges_paused", || c.plan_charges_paused(&id));
         assert_read_only(env, "plan_grace_period", || c.plan_grace_period(&id));
+        assert_read_only(env, "plan_expiry_ledger", || c.plan_expiry_ledger(&id));
+        assert_read_only(env, "plan_expired", || c.plan_expired(&id));
+        assert_read_only(env, "plan_metadata", || c.plan_metadata(&id));
     }
 
     // Pages past the end and unknown keys.
@@ -6589,9 +6608,9 @@ fn list_plans_filters_by_category() {
     assert_eq!(only("media"), std::vec![2, 3]);
     assert_eq!(only("services"), std::vec![5]);
     // Matching is exact and case-sensitive.
-    assert!(only("SaaS").is_empty());
-    assert!(only("saa").is_empty());
-    assert!(only("unknown").is_empty());
+    assert_eq!(only("SaaS").len(), 0);
+    assert_eq!(only("saa").len(), 0);
+    assert_eq!(only("unknown").len(), 0);
 }
 
 #[test]
@@ -7534,4 +7553,301 @@ fn merchant_owner_transfer_is_scoped_per_merchant() {
     // merchant_b's plans are untouched.
     let plan_b = client.get_plan(&id_b);
     assert_eq!(&plan_b.merchant, &merchant_b);
+}
+
+// ---------------------------------------------------------------------------
+// Plan expiry by ledger (#479) and metadata hashes (#474)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_new_plan_never_expires_and_has_no_metadata() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+
+    assert_eq!(client.plan_expiry_ledger(&id), None);
+    assert!(!client.plan_expired(&id));
+    assert_eq!(client.plan_metadata(&id), None);
+    assert_eq!(
+        client.try_plan_expiry_ledger(&999),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.try_plan_expired(&999), Err(Ok(Error::PlanNotFound)));
+    assert_eq!(client.try_plan_metadata(&999), Err(Ok(Error::PlanNotFound)));
+}
+
+#[test]
+fn set_plan_expiry_stores_moves_and_clears_the_expiry() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let expiry = env.ledger().sequence() + 1_000;
+
+    client.set_plan_expiry(&merchant, &id, &Some(expiry));
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanExpirySet {
+            merchant: merchant.clone(),
+            plan_id: id,
+            expiry_ledger: Some(expiry),
+        }
+        .to_xdr(&env, &client.address)]
+    );
+    assert_eq!(client.plan_expiry_ledger(&id), Some(expiry));
+    assert!(!client.plan_expired(&id));
+
+    // Moving it later, then clearing it, both take effect at once.
+    client.set_plan_expiry(&merchant, &id, &Some(expiry + 500));
+    assert_eq!(client.plan_expiry_ledger(&id), Some(expiry + 500));
+    client.set_plan_expiry(&merchant, &id, &None);
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanExpirySet {
+            merchant: merchant.clone(),
+            plan_id: id,
+            expiry_ledger: None,
+        }
+        .to_xdr(&env, &client.address)]
+    );
+    assert_eq!(client.plan_expiry_ledger(&id), None);
+    env.ledger().set_sequence_number(expiry + 1_000);
+    assert!(!client.plan_expired(&id));
+}
+
+#[test]
+fn set_plan_expiry_rejects_a_ledger_that_is_not_in_the_future() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    env.ledger().set_sequence_number(100);
+
+    for expiry in [99, 100] {
+        assert_eq!(
+            client.try_set_plan_expiry(&merchant, &id, &Some(expiry)),
+            Err(Ok(Error::InvalidExpiryLedger)),
+            "expiry {expiry} at sequence 100 should be rejected"
+        );
+    }
+    assert_eq!(client.plan_expiry_ledger(&id), None);
+    client.set_plan_expiry(&merchant, &id, &Some(101));
+    assert_eq!(client.plan_expiry_ledger(&id), Some(101));
+}
+
+#[test]
+fn only_the_plan_owner_can_set_the_expiry() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let other = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let expiry = env.ledger().sequence() + 100;
+
+    assert_eq!(
+        client.try_set_plan_expiry(&other, &id, &Some(expiry)),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_expiry(&merchant, &999, &Some(expiry)),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.plan_expiry_ledger(&id), None);
+}
+
+#[test]
+fn set_plan_expiry_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let expiry = env.ledger().sequence() + 100;
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_expiry(&merchant, &id, &Some(expiry))
+        .is_err());
+    env.mock_all_auths();
+    assert_eq!(client.plan_expiry_ledger(&id), None);
+}
+
+#[test]
+fn plan_expired_is_emitted_once_on_the_first_get_plan_after_expiry() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let expiry = env.ledger().sequence() + 10;
+    client.set_plan_expiry(&merchant, &id, &Some(expiry));
+
+    // Before the expiry, reading the plan announces nothing.
+    env.ledger().set_sequence_number(expiry - 1);
+    assert!(!client.plan_expired(&id));
+    let _ = client.get_plan(&id);
+    assert_eq!(env.events().all().events().len(), 0);
+
+    // At the expiry the plan is expired; the pure view says so without
+    // announcing it, and the first successful get_plan emits PlanExpired.
+    env.ledger().set_sequence_number(expiry);
+    assert!(client.plan_expired(&id));
+    assert_eq!(env.events().all().events().len(), 0);
+    let _ = client.get_plan(&id);
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanExpired {
+            merchant: merchant.clone(),
+            plan_id: id,
+            expiry_ledger: expiry,
+        }
+        .to_xdr(&env, &client.address)]
+    );
+
+    // Once only: later reads are quiet.
+    let _ = client.get_plan(&id);
+    assert_eq!(env.events().all().events().len(), 0);
+
+    // Moving the expiry re-arms the announcement for the new ledger.
+    let later = expiry + 100;
+    client.set_plan_expiry(&merchant, &id, &Some(later));
+    assert!(!client.plan_expired(&id));
+    env.ledger().set_sequence_number(later);
+    let _ = client.get_plan(&id);
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanExpired {
+            merchant: merchant.clone(),
+            plan_id: id,
+            expiry_ledger: later,
+        }
+        .to_xdr(&env, &client.address)]
+    );
+}
+
+#[test]
+fn clearing_an_expiry_after_it_passes_announces_nothing() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let expiry = env.ledger().sequence() + 10;
+    client.set_plan_expiry(&merchant, &id, &Some(expiry));
+
+    // The expiry passes unread; clearing it must not first announce the
+    // expiry being removed, and no later read announces it either.
+    env.ledger().set_sequence_number(expiry + 5);
+    client.set_plan_expiry(&merchant, &id, &None);
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanExpirySet {
+            merchant: merchant.clone(),
+            plan_id: id,
+            expiry_ledger: None,
+        }
+        .to_xdr(&env, &client.address)]
+    );
+    let _ = client.get_plan(&id);
+    assert_eq!(env.events().all().events().len(), 0);
+    assert!(!client.plan_expired(&id));
+}
+
+fn sample_metadata(env: &Env) -> PlanMetadata {
+    PlanMetadata {
+        name_hash: Some(BytesN::from_array(env, &[1; 32])),
+        description_hash: Some(BytesN::from_array(env, &[2; 32])),
+        image_hash: Some(BytesN::from_array(env, &[3; 32])),
+    }
+}
+
+#[test]
+fn set_plan_metadata_stores_updates_and_emits_the_hashes() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let metadata = sample_metadata(&env);
+
+    client.set_plan_metadata(&merchant, &id, &metadata);
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanMetadataUpdated {
+            merchant: merchant.clone(),
+            plan_id: id,
+            name_hash: metadata.name_hash.clone(),
+            description_hash: metadata.description_hash.clone(),
+            image_hash: metadata.image_hash.clone(),
+        }
+        .to_xdr(&env, &client.address)]
+    );
+    assert_eq!(client.plan_metadata(&id), Some(metadata));
+
+    // An update replaces the whole set: a hash left out is unpublished.
+    let partial = PlanMetadata {
+        name_hash: Some(BytesN::from_array(&env, &[9; 32])),
+        description_hash: None,
+        image_hash: None,
+    };
+    client.set_plan_metadata(&merchant, &id, &partial);
+    assert_eq!(client.plan_metadata(&id), Some(partial));
+
+    // The plan itself is untouched: metadata is presentation, not terms.
+    assert_eq!(client.get_plan(&id).amount, 1_000);
+}
+
+#[test]
+fn only_the_plan_owner_can_set_metadata() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let other = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+
+    assert_eq!(
+        client.try_set_plan_metadata(&other, &id, &sample_metadata(&env)),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_metadata(&merchant, &999, &sample_metadata(&env)),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.plan_metadata(&id), None);
+}
+
+#[test]
+fn set_plan_metadata_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_metadata(&merchant, &id, &sample_metadata(&env))
+        .is_err());
+    env.mock_all_auths();
+    assert_eq!(client.plan_metadata(&id), None);
+}
+
+#[test]
+fn delete_plan_removes_the_expiry_and_metadata() {
+    let (env, client, _) = setup();
+    client.set_subscription_contract(&env.register(SubscriptionStub, ()));
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    client.set_plan_expiry(&merchant, &id, &Some(env.ledger().sequence() + 100));
+    client.set_plan_metadata(&merchant, &id, &sample_metadata(&env));
+
+    assert_eq!(client.delete_plan(&merchant, &id), 7);
+    env.as_contract(&client.address, || {
+        let p = env.storage().persistent();
+        assert_eq!(p.get::<_, u32>(&DataKey::PlanExpiryLedger(id)), None);
+        assert_eq!(p.get::<_, bool>(&DataKey::PlanExpiryNotified(id)), None);
+        assert_eq!(p.get::<_, PlanMetadata>(&DataKey::PlanMetadata(id)), None);
+    });
+    assert_eq!(
+        client.try_plan_expiry_ledger(&id),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.try_plan_metadata(&id), Err(Ok(Error::PlanNotFound)));
 }

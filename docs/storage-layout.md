@@ -40,6 +40,8 @@ Subscription contract, for one mandate:
 | `MandateMerchantSlot(id)`, merchant-index position (#444) | from sign-up until cancelled | – | 1 |
 | `MandateGracePeriod(id)` | plan had a grace period at sign-up | 0–1 | 0–1 |
 | `MandateRetryWindow(id)` | plan had a retry window at sign-up | 0–1 | 0–1 |
+| `MandateTrialPeriod(id)` | plan had a trial at sign-up (#217) | 0–1 | 0–1 |
+| `MandateSetupFee(id)` | plan had a setup fee at sign-up, until first charge settles it (#217) | 0–1 | 0–1 |
 | `PendingMandateOwner(id)` + `PendingSubscriberPosition(id)` | while an ownership transfer is pending | **0–2** | **0–1** |
 | `FirstFailedCharge`, `PastDueSince`, `PendingUsage`, `ChargeNoticeSent`, `PartialShortfall` | while that state applies | 0–5 | 0–5 |
 | `MandateTombstone(id)` | after `delete_mandate` | 0–1 | 0–1 |
@@ -59,7 +61,8 @@ Plan registry, for one plan:
 |---|---|---:|
 | `Plan(id)` | always | 1 |
 | `PlanIndex(id)`, `MerchantPlan` slot, one `TokenPlan` slot per accepted token | always | 2 + tokens |
-| `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanMinimumCommitment(id)`, `PlanPreChargeNotice(id)` | when the merchant set that option | 0–4 |
+| `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanMinimumCommitment(id)`, `PlanPreChargeNotice(id)`, `PlanExpiryLedger(id)`, `PlanMetadata(id)` | when the merchant set that option | 0–6 |
+| `PlanExpiryNotified(id)` | after the plan's expiry was announced (#479) | 0–1 |
 | `PlanOwnerProposal(id)` | while an ownership transfer is pending | 0–1 |
 
 ## Candidates, and what was done
@@ -108,7 +111,7 @@ case. Doing it without that read needs a way to tell old mandates from new ones
 them), for example an instance-storage cut-over marker written by an explicit
 migration.
 
-### 3. Plan options: 0–4 entries → 0–1 (proposed)
+### 3. Plan options: 0–6 entries → 0–1 (proposed)
 
 The four per-plan option entries could be one `PlanSettings` entry. Each setter
 would then read-modify-write that entry instead of writing its own key, and the
@@ -142,6 +145,6 @@ in `Plan`. It was rejected:
 |---|---:|---:|---:|
 | Pending mandate transfer | 2 | **1** | 1 |
 | Mandate sign-up terms (both set) | 2 | 2 | 1 |
-| Plan options (all set) | 4 | 4 | 1 |
+| Plan options (all set) | 6 | 6 | 1 |
 | `Mandate` struct body | 1 | 1 | 1 |
 | `Plan` struct body | 1 | 1 | 1 |

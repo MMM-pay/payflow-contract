@@ -44,6 +44,10 @@ pub struct PlanCreated {
     /// Ledgers after a charge falls due during which a failure may be retried
     /// before it is flagged (#343). `None` means the plan has no retry window.
     pub retry_window_ledgers: Option<u32>,
+    /// Free trial length in seconds (#217). `0` means no trial.
+    pub trial_period_secs: u64,
+    /// One-time setup fee added to the first charge (#217). `0` means none.
+    pub setup_fee: i128,
 }
 
 /// Emitted once after a successful `create_plans` batch. Individual
@@ -276,4 +280,89 @@ pub struct PlanDeleted {
     /// Mandate index positions not yet scanned for cancellation; 0 means every
     /// mandate on the plan is cancelled.
     pub remaining: u32,
+}
+
+/// Emitted when a merchant sets, moves or clears a plan's expiry ledger
+/// (#479). `None` means the plan no longer expires.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanExpirySet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose expiry changed.
+    #[topic]
+    pub plan_id: u64,
+    /// Ledger sequence at which the plan stops accepting new subscribers,
+    /// or `None` when the expiry was cleared.
+    pub expiry_ledger: Option<u32>,
+}
+
+/// Emitted once, on the first successful `get_plan` at or after a plan's
+/// expiry ledger (#479), so indexers learn the plan has expired even though
+/// no transaction marks the moment itself. A subscribe attempt against the
+/// expired plan is rejected and rolled back, so it cannot carry this event;
+/// the next successful read emits it. Mandates opened before the expiry are
+/// unaffected and keep charging.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanExpired {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan that has expired.
+    #[topic]
+    pub plan_id: u64,
+    /// Ledger sequence at which the plan stopped accepting new subscribers.
+    pub expiry_ledger: u32,
+}
+
+/// Emitted when a merchant publishes or replaces a plan's metadata hashes
+/// (#474), carrying the complete new set so an indexer needs no follow-up
+/// read. A `None` hash means that piece of metadata is not published.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanMetadataUpdated {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose metadata changed.
+    #[topic]
+    pub plan_id: u64,
+    /// SHA-256 of the plan's display name, if published.
+    pub name_hash: Option<BytesN<32>>,
+    /// SHA-256 of the plan's description, if published.
+    pub description_hash: Option<BytesN<32>>,
+    /// SHA-256 of the plan's image, if published.
+    pub image_hash: Option<BytesN<32>>,
+}
+
+/// Emitted when a merchant changes a plan's one-time setup fee (#217). Only
+/// mandates opened after the change get the new fee.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanSetupFeeSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose setup fee changed.
+    #[topic]
+    pub plan_id: u64,
+    /// New one-time setup fee in the token's smallest unit. `0` disables it.
+    pub setup_fee: i128,
+}
+
+/// Emitted when a merchant changes a plan's free trial length (#217). Only
+/// mandates opened after the change get the new trial.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTrialPeriodSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose trial length changed.
+    #[topic]
+    pub plan_id: u64,
+    /// New free trial length in seconds. `0` disables the trial.
+    pub trial_period_secs: u64,
 }
