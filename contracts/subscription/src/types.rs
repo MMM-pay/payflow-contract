@@ -194,6 +194,11 @@ pub struct Mandate {
     pub minimum_commitment: u32,
     /// Plan terms copied at sign-up (or at the last plan upgrade).
     pub plan_snapshot: PlanSnapshot,
+    /// First ledger sequence at which this mandate may be charged (#508).
+    /// `None` means the mandate was active from creation. A mandate with a
+    /// future activation ledger rejects `charge` with `NotYetActive` before
+    /// that ledger, and emits `MandateActivated` on its first settled charge.
+    pub start_ledger: Option<u32>,
 }
 
 /// Frozen billing terms and current pause state for a mandate.

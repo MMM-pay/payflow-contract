@@ -95,7 +95,24 @@ fn subscribed_layout() {
             referrer: None,
             referral_bps: 0,
             minimum_commitment: 3,
-            version: super::EVENT_SCHEMA_VERSION,
+            start_ledger: Some(1_000),
+        },
+    );
+}
+
+#[test]
+fn mandate_activated_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "mandate_activated",
+        super::MandateActivated::spec_xdr(),
+        &super::MandateActivated {
+            mandate_id: 11,
+            subscriber: a,
+            start_ledger: 1_000,
+            ledger: 1_005,
         },
     );
 }
@@ -147,6 +164,7 @@ fn mandate_updated_layout() {
                     amount: 4_500,
                     period: 86_400,
                 },
+                start_ledger: None,
             },
             version: super::EVENT_SCHEMA_VERSION,
         },

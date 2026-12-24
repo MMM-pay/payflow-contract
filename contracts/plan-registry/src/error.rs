@@ -90,6 +90,9 @@ pub enum Error {
     /// `delete_plan` could not cancel the plan's mandates because the call to
     /// the configured subscription contract failed (#428). Nothing is deleted.
     SubscriptionCallFailed = 133,
+    /// `set_plan_expiry` was given an expiry ledger that is not in the
+    /// future: the plan would already be expired (#479).
+    InvalidExpiryLedger = 134,
 }
 
 impl From<Error> for ErrorCode {

@@ -7,6 +7,21 @@ change the contract interface.
 
 ## Unreleased
 
+### Added
+
+- **#217: per-plan trial length and setup fee.** `PlanParams` gains
+  `trial_period_secs` and `setup_fee` (defaults `0`). They are stored per plan
+  under `PlanTrialPeriod(id)` and `PlanSetupFee(id)` so existing `Plan`
+  records keep decoding. New merchant
+  entry points `set_plan_trial_period`, `set_plan_setup_fee`,
+  `plan_trial_period` and `plan_setup_fee`, with events `PlanTrialPeriodSet`
+  and `PlanSetupFeeSet`; `PlanCreated` now carries both fields. A negative or
+  overflow-inducing setup fee returns `InvalidSetupFee` (134). The
+  subscription contract freezes both into each mandate at sign-up: the trial
+  delays the first charge, and the setup fee is added to that first charge
+  once. `Subscribed` carries both fields, and `mandate_trial_period` /
+  `mandate_setup_fee` read the frozen values. Regenerate bindings.
+
 ### Security
 
 - **#442: every entry point that takes an `Address` and returns a `Result`
@@ -85,16 +100,56 @@ change the contract interface.
 
 ### Added
 
-- **#227: every event carries `version`**, the version of that event's layout,
-  as the last data field. All events start at 1. Topics are unchanged, so
-  existing filters keep working. Events are 24 bytes larger, which leaves
-  `charge_batch` less room under the 16 KiB event limit: a batch of the largest
-  charges may need to be split. Regenerate bindings.
-- **#228: event matrix tests.** `test_event_matrix.rs` in each contract pins the
-  complete list of events every state-changing entry point emits.
-- **#229: `ChargeSkipped` event.** `charge_batch` emits it for each due mandate
-  it could not settle, with a `SkipReason` code (`InsufficientFunds`, `Paused`,
-  `Capped` or `Other`) and the error code. Regenerate bindings.
+- **#481: vault balance snapshots.** The vault records a (user, token)
+  balance snapshot when a balance is written and at least
+  `snapshot_interval()` ledgers (default 17,280, about a day) have passed
+  since that pair's last one; the admin retunes or disables it with
+  `set_snapshot_interval(admin, interval_ledgers)` (event
+  `SnapshotIntervalSet`, `InvalidSnapshotInterval` 234 above 30 days).
+  `get_balance_at(user, token, ledger)` returns the newest snapshot at or
+  before a ledger, and `balance_snapshot_at` also reports when it was
+  taken; both return `None` when no snapshot reaches that far back.
+  Snapshots live in temporary storage: entries older than 30 days are
+  pruned, at most 64 are kept per pair, and an idle pair's history expires
+  with its temporary entry. New storage keys `SnapshotIntervalLedgers`
+  (instance) and `BalanceSnapshots` (temporary); regenerate bindings.
+- **#479: plan expiry by ledger.** `plan-registry:set_plan_expiry(merchant,
+  plan_id, Option<expiry_ledger>)` sets, moves or clears the ledger at
+  which a plan stops accepting new subscribers (event `PlanExpirySet`;
+  a past or current ledger is `InvalidExpiryLedger` 134). Read it with
+  `plan_expiry_ledger` / `plan_expired`. Subscribing at or after the expiry
+  fails with the subscription contract's new `PlanExpired` (373); mandates
+  opened before it keep charging. The first successful `get_plan` at or
+  after the expiry emits `PlanExpired` once — a rejected subscribe rolls
+  back, announcement included, so it cannot carry the event. The expiry is
+  a side key (`PlanExpiryLedger`, plus `PlanExpiryNotified`), not a `Plan`
+  field, so stored plans still decode; `delete_plan` removes both.
+  Interface change: the subscription contract's registry interface gains
+  `plan_expiry_ledger` (an older registry is read as never expiring).
+  Regenerate bindings.
+- **#474: plan metadata hashes.** `plan-registry:set_plan_metadata(merchant,
+  plan_id, PlanMetadata)` publishes SHA-256 hashes of a plan's off-chain
+  name, description and image (each optional, fixed at 32 bytes); the owner
+  may update them at any time and `plan_metadata(plan_id)` reads them back.
+  Emits `PlanMetadataUpdated` with the complete new set. Stored under the
+  side key `PlanMetadata`, not on `Plan`, so stored plans still decode;
+  `delete_plan` removes it. Regenerate bindings.
+
+- **#508: scheduled mandate activation (future start ledger).**
+  `subscription:subscribe_at` takes a new `start_ledger: Option<u32>` argument
+  after `start`. `None` keeps the old behaviour (active from creation);
+  `Some(ledger)` stores the mandate's first chargeable ledger in
+  `Mandate.start_ledger` and rejects a ledger earlier than the current ledger
+  with `InvalidStart`. Before that ledger, `charge`, `charge_batch`,
+  `charge_extra`, `flag_failed_charge` and `mark_past_due` fail with the new
+  error `NotYetActive` (372), and `is_due`, `quote_charge`,
+  `simulate_charge`, `due_mandates` and the commitment views treat the mandate
+  as not active. On its first settled charge at or after `start_ledger`,
+  `charge` and `charge_extra` emit the new `MandateActivated` event with the
+  `mandate_id`, `subscriber`, `start_ledger` and settling `ledger`. The event
+  fires once per mandate; mandates created without a `start_ledger` never
+  emit it. `Mandate` and `Subscribed` gain `start_ledger`, and `subscribe_at`
+  signatures and event decoders must be regenerated.
 - **subscription: `ChargeReceipt` event.** Emitted on every successful `charge`
   and for each mandate settled by `charge_batch`, alongside `Charged`. Carries
   the gross amount debited, protocol fee, keeper tip, referral, merchant net

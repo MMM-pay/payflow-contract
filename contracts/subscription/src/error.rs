@@ -70,7 +70,8 @@ pub enum Error {
     /// A batch subscription was given no plans.
     EmptyBatch = 326,
     /// `subscribe_at` was given a `start` before the current ledger timestamp
-    /// or more than `MAX_START_OFFSET` (one year) after it.
+    /// or more than `MAX_START_OFFSET` (one year) after it, or a `start_ledger`
+    /// earlier than the current ledger sequence (#508).
     InvalidStart = 327,
     /// A cancellation reason outside the documented `CANCEL_REASON_*` code
     /// set was supplied. The set is closed so an indexer can map every
@@ -202,6 +203,12 @@ pub enum Error {
     NoPendingFee = 370,
     /// The pending fee change has not reached its `effective_at` ledger (#426).
     FeeNotEffective = 371,
+    /// `charge` was attempted before the mandate's activation ledger (#508).
+    NotYetActive = 372,
+    /// A new subscription was rejected because the plan's expiry ledger has
+    /// been reached (#479). Mandates opened before the expiry are unaffected
+    /// and keep charging.
+    PlanExpired = 373,
 }
 
 impl From<Error> for ErrorCode {

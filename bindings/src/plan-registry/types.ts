@@ -151,7 +151,12 @@ export const Error = {
    * `delete_plan` could not cancel the plan's mandates because the call to
    * the configured subscription contract failed (#428). Nothing is deleted.
    */
-  133 : { message: "SubscriptionCallFailed" }
+  133 : { message: "SubscriptionCallFailed" },
+  /**
+   * A plan setup fee is negative, or adding it to the plan amount would
+   * overflow `i128` (#217).
+   */
+  134 : { message: "InvalidSetupFee" }
 }
 
 /**
@@ -246,9 +251,17 @@ export interface PlanParams {
    */
   retry_window_ledgers: number | null;
   /**
+   * One-time setup fee added to the first charge (#217). `0` means none.
+   */
+  setup_fee: bigint;
+  /**
    * Link to the plan's terms, at most `MAX_TERMS_LEN` bytes.
    */
   terms_uri: string;
+  /**
+   * Free trial length in seconds (#217). `0` means no trial.
+   */
+  trial_period_secs: bigint;
 }
 
 /**
@@ -382,9 +395,13 @@ export interface PlanCreatedEvent {
      */
     retry_window_ledgers?: number | null;
     /**
-     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     * Free trial length in seconds (#217). `0` means no trial.
      */
-    version?: number;
+    trial_period_secs?: bigint;
+    /**
+     * One-time setup fee added to the first charge (#217). `0` means none.
+     */
+    setup_fee?: bigint;
   };
 }
 
@@ -477,6 +494,28 @@ export interface ProfileUpdatedEvent {
      * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
      */
     version?: number;
+  };
+}
+
+/**
+ * Emitted when a merchant changes a plan's one-time setup fee (#217). Only
+ * mandates opened after the change get the new fee.
+ */
+export interface PlanSetupFeeSetEvent {
+  name: "PlanSetupFeeSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose setup fee changed.
+     */
+    plan_id: bigint;
+    /**
+     * New one-time setup fee in the token's smallest unit. `0` disables it.
+     */
+    setup_fee?: bigint;
   };
 }
 
@@ -613,6 +652,28 @@ export interface PlanGracePeriodSetEvent {
      * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
      */
     version?: number;
+  };
+}
+
+/**
+ * Emitted when a merchant changes a plan's free trial length (#217). Only
+ * mandates opened after the change get the new trial.
+ */
+export interface PlanTrialPeriodSetEvent {
+  name: "PlanTrialPeriodSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose trial length changed.
+     */
+    plan_id: bigint;
+    /**
+     * New free trial length in seconds. `0` disables the trial.
+     */
+    trial_period_secs?: bigint;
   };
 }
 
@@ -904,5 +965,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanRenamedEvent | PlansCreatedEvent | ProfileUpdatedEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanPartialChargeSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
+    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanRenamedEvent | PlansCreatedEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanPartialChargeSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
     

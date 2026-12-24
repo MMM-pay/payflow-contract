@@ -52,4 +52,16 @@ pub enum DataKey {
     /// may be emitted for mandates on the plan (#437). Missing means zero:
     /// notices are off.
     PlanPreChargeNotice(u64),
+    /// Ledger sequence at which the plan stops accepting new subscribers
+    /// (#479). Missing means the plan never expires. A side key, not a
+    /// `Plan` field, so plans stored before this existed still decode.
+    PlanExpiryLedger(u64),
+    /// Whether `PlanExpired` has already been emitted for the plan's current
+    /// expiry (#479). Missing means it has not; setting or clearing the
+    /// expiry removes it, so a new expiry can be announced again.
+    PlanExpiryNotified(u64),
+    /// Hashes of the plan's off-chain name, description and image (#474).
+    /// Missing means the merchant has not published any. A side key, not
+    /// `Plan` fields, so plans stored before this existed still decode.
+    PlanMetadata(u64),
 }

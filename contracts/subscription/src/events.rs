@@ -47,8 +47,9 @@ pub struct Subscribed {
     pub referral_bps: u32,
     /// Minimum number of billing periods frozen into this mandate.
     pub minimum_commitment: u32,
-    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
-    pub version: u32,
+    /// First ledger sequence at which the mandate may be charged (#508), or
+    /// `None` when the mandate is active from creation.
+    pub start_ledger: Option<u32>,
 }
 
 /// Emitted when a batch of mandates is opened in a single call by
@@ -259,6 +260,24 @@ pub struct PauseExpired {
     pub paused_at: u64,
     /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
     pub version: u32,
+}
+
+/// Emitted once, on the first settled charge of a mandate created with a
+/// future activation ledger (#508). Mandates created without one are active
+/// from creation and never emit this event.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateActivated {
+    /// ID of the activated mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Account of the subscriber.
+    #[topic]
+    pub subscriber: Address,
+    /// Ledger sequence at which the mandate was scheduled to activate.
+    pub start_ledger: u32,
+    /// Ledger sequence in which the activating charge settled.
+    pub ledger: u32,
 }
 
 /// Emitted when a mandate reaches its maximum allowed charges and completes.
