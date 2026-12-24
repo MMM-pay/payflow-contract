@@ -7796,3 +7796,99 @@ fn set_plan_setup_fee_rejects_invalid_values_and_callers() {
     );
     assert_eq!(client.plan_setup_fee(&id), 0);
 }
+
+// Merchant-set seat cap (#214). The subscription contract enforces it; its
+// tests cover the sign-up side.
+
+#[test]
+fn set_plan_max_subscribers_changes_only_the_cap_and_emits_an_event() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    let before = client.get_plan(&id);
+    assert_eq!(before.max_subscribers, 0);
+
+    // Set, raise to the largest value, then remove.
+    for cap in [25, u32::MAX, 0] {
+        client.set_plan_max_subscribers(&merchant, &id, &cap);
+        assert_eq!(
+            env.events().all().filter_by_contract(&client.address),
+            std::vec![PlanMaxSubscribersSet {
+                merchant: merchant.clone(),
+                plan_id: id,
+                max_subscribers: cap,
+            }
+            .to_xdr(&env, &client.address)]
+        );
+        let mut expected = before.clone();
+        expected.max_subscribers = cap;
+        assert_eq!(client.get_plan(&id), expected);
+    }
+}
+
+#[test]
+fn set_plan_max_subscribers_rejects_another_merchant_and_a_missing_plan() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    client.set_plan_max_subscribers(&merchant, &id, &5);
+
+    assert_eq!(
+        client.try_set_plan_max_subscribers(&Address::generate(&env), &id, &9),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_max_subscribers(&merchant, &(id + 1), &9),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.get_plan(&id).max_subscribers, 5);
+}
+
+#[test]
+fn set_plan_max_subscribers_requires_the_merchants_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+
+    // Naming the merchant is not enough: someone else signing the exact same
+    // call must not be able to close or reopen a plan.
+    let attacker = Address::generate(&env);
+    env.mock_auths(&[soroban_sdk::testutils::MockAuth {
+        address: &attacker,
+        invoke: &soroban_sdk::testutils::MockAuthInvoke {
+            contract: &client.address,
+            fn_name: "set_plan_max_subscribers",
+            args: (&merchant, id, 1u32).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(client
+        .try_set_plan_max_subscribers(&merchant, &id, &1)
+        .is_err());
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_max_subscribers(&merchant, &id, &1)
+        .is_err());
+    assert_eq!(client.get_plan(&id).max_subscribers, 0);
+}
+
+#[test]
+fn the_seat_cap_follows_the_plan_to_its_new_owner() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    client.set_plan_max_subscribers(&merchant, &id, &5);
+
+    client.propose_plan_owner(&merchant, &id, &new_owner);
+    client.accept_plan_owner(&new_owner, &id);
+
+    assert_eq!(client.get_plan(&id).max_subscribers, 5);
+    assert_eq!(
+        client.try_set_plan_max_subscribers(&merchant, &id, &9),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    client.set_plan_max_subscribers(&new_owner, &id, &9);
+    assert_eq!(client.get_plan(&id).max_subscribers, 9);
+}

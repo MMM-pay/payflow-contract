@@ -108,6 +108,16 @@ Emitted when a merchant changes a plan's grace window (#312). Only new mandates 
 | `plan_id` | `u64` | yes | ID of the plan whose grace window changed. |
 | `grace_period_secs` | `u64` |  | Grace window in seconds. `0` disables the grace view. |
 
+### `PlanMaxSubscribersSet` (`plan_max_subscribers_set`)
+
+Emitted when a merchant sets, changes or removes a plan's seat cap (#214). Only sign-ups after the change are checked against the new cap; mandates that are already open are never closed by it.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose seat cap changed. |
+| `max_subscribers` | `u32` |  | Most mandates that may be open at once. `0` means unlimited. |
+
 ### `PlanMetadataUpdated` (`plan_metadata_updated`)
 
 Emitted when a merchant publishes or replaces a plan's metadata hashes (#474), carrying the complete new set so an indexer needs no follow-up read. A `None` hash means that piece of metadata is not published.

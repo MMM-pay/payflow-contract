@@ -396,3 +396,18 @@ fn plan_setup_fee_set_layout() {
         },
     );
 }
+
+#[test]
+fn plan_max_subscribers_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_max_subscribers_set",
+        super::PlanMaxSubscribersSet::spec_xdr(),
+        &super::PlanMaxSubscribersSet {
+            merchant: address(&env),
+            plan_id: 7,
+            max_subscribers: 25,
+        },
+    );
+}

@@ -337,3 +337,19 @@ pub struct PlanSetupFeeSet {
     /// New one-time setup fee in the token's smallest unit. `0` disables it.
     pub setup_fee: i128,
 }
+
+/// Emitted when a merchant sets, changes or removes a plan's seat cap (#214).
+/// Only sign-ups after the change are checked against the new cap; mandates
+/// that are already open are never closed by it.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanMaxSubscribersSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose seat cap changed.
+    #[topic]
+    pub plan_id: u64,
+    /// Most mandates that may be open at once. `0` means unlimited.
+    pub max_subscribers: u32,
+}

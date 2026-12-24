@@ -43,7 +43,7 @@ affect any open mandates that already exist.
 | `plan.name` | Yes (via `set_plan_name`) | Purely cosmetic; does not affect mandate economics. |
 | `plan.available_until` | Yes | Stops new sign-ups after this time; existing mandates are unaffected. |
 | `plan.charges_paused` | Yes (via `set_plan_charges_paused`) | Blocks `charge` for all mandates on the plan **without cancelling** them. Resuming restores the same mandates. |
-| `plan.max_subscribers` | Yes | Affects whether new mandates can be opened; does not evict existing ones. |
+| `plan.max_subscribers` | Yes (via `set_plan_max_subscribers`) | Affects whether new mandates can be opened; does not evict existing ones. |
 | `set_fee_bps` (admin) | Yes, with `min_fee_delay` | Only applies to mandates opened **from** the effective ledger onward. |
 
 ## Examples

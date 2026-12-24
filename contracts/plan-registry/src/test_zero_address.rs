@@ -82,6 +82,27 @@ fn every_address_argument_refuses_the_zero_address() {
         );
         assert!(
             matches!(
+                c.try_set_plan_max_subscribers(&zero, &0u64, &0u32),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_max_subscribers accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_plan_trial_period(&zero, &0u64, &0u64),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_trial_period accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_plan_setup_fee(&zero, &0u64, &0i128),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_setup_fee accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
                 c.try_delete_plan(&zero, &0u64),
                 Err(Ok(Error::InvalidAddress))
             ),

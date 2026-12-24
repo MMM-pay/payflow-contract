@@ -21,6 +21,7 @@
 //! | `set_plan_pre_charge_notice` | 0 | 0 | 1 (Plan) | 1 (PlanPreChargeNotice) | Merchant auth (#437) |
 //! | `pre_charge_notice_ledgers` | 0 | 0 | 2 (Plan, PlanPreChargeNotice) | 0 | Refreshes TTLs on access |
 //! | `set_plan_partial_charge` | 0 | 0 | 1 (Plan) | 1 (Plan) | Merchant auth (#429) |
+//! | `set_plan_max_subscribers` | 0 | 0 | 1 (Plan) | 1 (Plan) | Merchant auth (#214); extends persistent TTL |
 //! | `delete_plan` | 1 (SubscriptionContract) | 0 | ≤4 (Plan, index slots) | ≤10 removed | Merchant auth (#428); also cancels one page of mandates in the subscription contract |
 //! | `set_plan_name` | 0 | 0 | 1 (Plan) | 1 (Plan) | Extends persistent TTL |
 //! | `set_plan_minimum_commitment` | 0 | 0 | 1 (Plan) | 1 (PlanMinimumCommitment) | Extends persistent TTL |
@@ -85,10 +86,10 @@ mod test_zero_address;
 pub use error::Error;
 pub use events::{
     ContractUpgraded, PlanCategoriesSet, PlanChargesPausedChanged, PlanCreated, PlanDeleted,
-    PlanExpired, PlanExpirySet, PlanGracePeriodSet, PlanMetadataUpdated, PlanMinimumCommitmentSet,
-    PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed,
-    PlanSetupFeeSet, PlanStatusChanged, PlanSuccessorSet, PlanTransferred, PlanTrialPeriodSet,
-    PlansCreated, ProfileUpdated,
+    PlanExpired, PlanExpirySet, PlanGracePeriodSet, PlanMaxSubscribersSet, PlanMetadataUpdated,
+    PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet,
+    PlanRenamed, PlanSetupFeeSet, PlanStatusChanged, PlanSuccessorSet, PlanTransferred,
+    PlanTrialPeriodSet, PlansCreated, ProfileUpdated,
 };
 pub use interfaces::SubscriptionContractClient;
 pub use payflow_shared::ContractHealth;
@@ -159,7 +160,7 @@ mod contract {
         contract, contractimpl, Address, BytesN, ContractExecutable, ContractHealth,
         ContractUpgraded, DataKey, Env, Error, Plan, PlanCategoriesSet, PlanChargeTerms,
         PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanExpired, PlanExpirySet,
-        PlanGracePeriodSet, PlanListing, PlanMetadata, PlanMetadataUpdated,
+        PlanGracePeriodSet, PlanListing, PlanMaxSubscribersSet, PlanMetadata, PlanMetadataUpdated,
         PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanParams, PlanPartialChargeSet,
         PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet, PlanStatusChanged, PlanSuccessorSet,
         PlanTransferred, PlanTrialPeriodSet, PlansCreated, Profile, ProfileUpdated, String,
@@ -560,6 +561,58 @@ mod contract {
                 merchant,
                 plan_id,
                 allow_partial_charge,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Set, change or remove the most mandates that may be open on a plan
+        /// at once (#214). `0` removes the cap.
+        ///
+        /// The subscription contract reads the cap at every sign-up, and at
+        /// every `upgrade` onto the plan, and refuses with its `PlanFull`
+        /// error once that many mandates are open. Paused and past-due
+        /// mandates hold their seat; a cancelled, ended or completed one
+        /// frees it.
+        ///
+        /// A cap below the number of mandates already open is accepted and
+        /// closes none of them: they keep charging on their frozen terms, and
+        /// the plan takes no new subscriber until enough of them have closed.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanMaxSubscribersSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist, or
+        /// [`Error::NotPlanOwner`] if `merchant` does not own it.
+        pub fn set_plan_max_subscribers(
+            env: Env,
+            merchant: Address,
+            plan_id: u64,
+            max_subscribers: u32,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
+            merchant.require_auth();
+
+            let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+
+            plan.max_subscribers = max_subscribers;
+            let key = DataKey::Plan(plan_id);
+            env.storage().persistent().set(&key, &plan);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+
+            PlanMaxSubscribersSet {
+                merchant,
+                plan_id,
+                max_subscribers,
             }
             .publish(&env);
             Ok(())

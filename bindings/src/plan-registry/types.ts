@@ -768,6 +768,29 @@ export interface PlanPartialChargeSetEvent {
 }
 
 /**
+ * Emitted when a merchant sets, changes or removes a plan's seat cap (#214).
+ * Only sign-ups after the change are checked against the new cap; mandates
+ * that are already open are never closed by it.
+ */
+export interface PlanMaxSubscribersSetEvent {
+  name: "PlanMaxSubscribersSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose seat cap changed.
+     */
+    plan_id: bigint;
+    /**
+     * Most mandates that may be open at once. `0` means unlimited.
+     */
+    max_subscribers?: number;
+  };
+}
+
+/**
  * Emitted when a plan's current owner proposes transferring it to a new owner.
  * The transfer takes effect only once the new owner accepts.
  */
@@ -1014,5 +1037,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanPartialChargeSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
+    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
     
