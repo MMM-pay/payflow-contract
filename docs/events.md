@@ -78,6 +78,26 @@ Emitted when a merchant permanently deletes a plan (#428). The subscription cont
 | `plan_id` | `u64` | yes | Plan that was deleted. The ID is never reused. |
 | `remaining` | `u32` |  | Mandate index positions not yet scanned for cancellation; 0 means every mandate on the plan is cancelled. |
 
+### `PlanExpired` (`plan_expired`)
+
+Emitted once, on the first successful `get_plan` at or after a plan's expiry ledger (#479), so indexers learn the plan has expired even though no transaction marks the moment itself. A subscribe attempt against the expired plan is rejected and rolled back, so it cannot carry this event; the next successful read emits it. Mandates opened before the expiry are unaffected and keep charging.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan that has expired. |
+| `expiry_ledger` | `u32` |  | Ledger sequence at which the plan stopped accepting new subscribers. |
+
+### `PlanExpirySet` (`plan_expiry_set`)
+
+Emitted when a merchant sets, moves or clears a plan's expiry ledger (#479). `None` means the plan no longer expires.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose expiry changed. |
+| `expiry_ledger` | `Option<u32>` |  | Ledger sequence at which the plan stops accepting new subscribers, or `None` when the expiry was cleared. |
+
 ### `PlanGracePeriodSet` (`plan_grace_period_set`)
 
 Emitted when a merchant changes a plan's grace window (#312). Only new mandates opened after the change carry the new window.
@@ -87,6 +107,18 @@ Emitted when a merchant changes a plan's grace window (#312). Only new mandates 
 | `merchant` | `Address` | yes | Merchant owning the plan. |
 | `plan_id` | `u64` | yes | ID of the plan whose grace window changed. |
 | `grace_period_secs` | `u64` |  | Grace window in seconds. `0` disables the grace view. |
+
+### `PlanMetadataUpdated` (`plan_metadata_updated`)
+
+Emitted when a merchant publishes or replaces a plan's metadata hashes (#474), carrying the complete new set so an indexer needs no follow-up read. A `None` hash means that piece of metadata is not published.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose metadata changed. |
+| `name_hash` | `Option<BytesN<32>>` |  | SHA-256 of the plan's display name, if published. |
+| `description_hash` | `Option<BytesN<32>>` |  | SHA-256 of the plan's description, if published. |
+| `image_hash` | `Option<BytesN<32>>` |  | SHA-256 of the plan's image, if published. |
 
 ### `PlanMinimumCommitmentSet` (`plan_minimum_commitment_set`)
 
@@ -379,6 +411,17 @@ Emitted when the admin schedules a protocol fee change (#426). A later `FeePendi
 | `new_fee_bps` | `u32` |  | Protocol fee in basis points from `effective_at` on. |
 | `effective_at` | `u64` |  | First ledger sequence at which the new fee applies. |
 
+### `MandateActivated` (`mandate_activated`)
+
+Emitted once, on the first settled charge of a mandate created with a future activation ledger (#508). Mandates created without one are active from creation and never emit this event.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the activated mandate. |
+| `subscriber` | `Address` | yes | Account of the subscriber. |
+| `start_ledger` | `u32` |  | Ledger sequence at which the mandate was scheduled to activate. |
+| `ledger` | `u32` |  | Ledger sequence in which the activating charge settled. |
+
 ### `MandateCancelled` (`mandate_cancelled`)
 
 Emitted for each mandate cancelled without its subscriber asking, because its plan is gone (#428).
@@ -592,8 +635,7 @@ Emitted when a subscriber opens a new mandate against a plan.
 | `referrer` | `Option<Address>` |  | The referrer frozen into this mandate, if any. |
 | `referral_bps` | `u32` |  | The referral rate frozen into this mandate, in basis points of the merchant's share. |
 | `minimum_commitment` | `u32` |  | Minimum number of billing periods frozen into this mandate. |
-| `trial_period_secs` | `u64` |  | Free trial length in seconds frozen from the plan (#217). `0` means no trial, so `next_charge` equals the start time. |
-| `setup_fee` | `i128` |  | One-time setup fee frozen from the plan (#217), added to the first charge. `0` means none. |
+| `start_ledger` | `Option<u32>` |  | First ledger sequence at which the mandate may be charged (#508), or `None` when the mandate is active from creation. |
 
 ### `SubscribedMany` (`subscribed_many`)
 
@@ -749,6 +791,38 @@ Emitted when a subscriber sets, changes or releases the reserve earmarked for on
 | `mandate_id` | `u64` | yes | Mandate the reserve is earmarked for. |
 | `amount` | `i128` |  | New reserve for this mandate. 0 means the reserve was released. |
 | `reserved_total` | `i128` |  | Total reserved by `user` in `token` across all mandates afterwards. |
+
+### `SnapshotIntervalSet` (`snapshot_interval_set`)
+
+Emitted when the admin changes how often balance snapshots are taken (#481). 0 disables snapshots; snapshots already taken stay readable until they expire.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin that changed the setting. |
+| `interval_ledgers` | `u32` |  | New minimum ledgers between snapshots of one (user, token) balance. |
+
+### `TokenAllowlistUpdated` (`token_allowlist_updated`)
+
+Emitted when the admin replaces the vault's token allowlist (#421). An empty `tokens` list means every token is allowed.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin that updated the allowlist. |
+| `tokens` | `Vec<Address>` |  | Complete list of approved token addresses. Empty allows every token. |
+
+### `VaultTransfer` (`vault_transfer`)
+
+Emitted when an owner moves funds between two vault contracts that share the same admin/owner (#485). The move is one atomic operation authorized once by `user`.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `user` | `Address` | yes | Owner whose balance moved; also the account that authorized the call. |
+| `token` | `Address` | yes | Token contract address of the transferred asset. |
+| `from_vault` | `Address` | yes | Vault contract the funds came from. |
+| `to_vault` | `Address` | yes | Vault contract that received and credited the funds. |
+| `amount` | `i128` |  | Amount of tokens moved. |
+| `from_balance` | `i128` |  | Remaining balance of `user` in the source vault. |
+| `to_balance` | `i128` |  | Updated balance of `user` in the destination vault. |
 
 ### `Withdraw` (`withdraw`)
 

@@ -321,31 +321,48 @@ fn plan_deleted_layout() {
 }
 
 #[test]
-fn plan_trial_period_set_layout() {
+fn plan_expiry_set_layout() {
     let env = Env::default();
     snapshot(
         &env,
-        "plan_trial_period_set",
-        super::PlanTrialPeriodSet::spec_xdr(),
-        &super::PlanTrialPeriodSet {
+        "plan_expiry_set",
+        super::PlanExpirySet::spec_xdr(),
+        &super::PlanExpirySet {
             merchant: address(&env),
             plan_id: 7,
-            trial_period_secs: 604_800,
+            expiry_ledger: Some(123_456),
         },
     );
 }
 
 #[test]
-fn plan_setup_fee_set_layout() {
+fn plan_expired_layout() {
     let env = Env::default();
     snapshot(
         &env,
-        "plan_setup_fee_set",
-        super::PlanSetupFeeSet::spec_xdr(),
-        &super::PlanSetupFeeSet {
+        "plan_expired",
+        super::PlanExpired::spec_xdr(),
+        &super::PlanExpired {
             merchant: address(&env),
             plan_id: 7,
-            setup_fee: 2_500,
+            expiry_ledger: 123_456,
+        },
+    );
+}
+
+#[test]
+fn plan_metadata_updated_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_metadata_updated",
+        super::PlanMetadataUpdated::spec_xdr(),
+        &super::PlanMetadataUpdated {
+            merchant: address(&env),
+            plan_id: 7,
+            name_hash: Some(soroban_sdk::BytesN::from_array(&env, &[1; 32])),
+            description_hash: Some(soroban_sdk::BytesN::from_array(&env, &[2; 32])),
+            image_hash: None,
         },
     );
 }

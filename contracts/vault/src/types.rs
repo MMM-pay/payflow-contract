@@ -49,6 +49,19 @@ pub struct ReserveUpdate {
     pub amount: i128,
 }
 
+/// One recorded balance for a (user, token) pair (#481): the spendable
+/// balance right after the write that took the snapshot, and the ledger
+/// sequence at which it was taken. Snapshots are an audit trail, not
+/// accounting: nothing in the vault reads them back to move funds.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BalanceSnapshot {
+    /// Ledger sequence at which the snapshot was taken.
+    pub ledger: u32,
+    /// Spendable balance after the write that took the snapshot.
+    pub balance: i128,
+}
+
 /// A single contract upgrade record.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
