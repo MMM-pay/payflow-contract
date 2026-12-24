@@ -84,4 +84,9 @@ pub enum DataKey {
     /// One-time setup fee for mandates opened against the plan (#217).
     /// Missing means no setup fee.
     PlanSetupFee(u64),
+    /// Tombstone of a soft-deleted plan (#218): the reason it was retired and
+    /// the ledger that happened at. Missing means the plan is not
+    /// soft-deleted. A side key, not a `Plan` field, so plans stored before
+    /// this existed still decode.
+    PlanTombstone(u64),
 }

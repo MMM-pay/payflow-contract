@@ -4495,6 +4495,7 @@ fn view_registry() -> (Env, PlanRegistryClient<'static>, Address, Address, [u64;
     client.set_plan_grace_period(&merchant, &paused, &86_400);
     let retired = simple_plan(&env, &client, &merchant, &token);
     client.set_plan_active(&merchant, &retired, &false);
+    client.soft_delete_plan(&merchant, &retired, &String::from_str(&env, "retired"));
     client.set_profile(
         &merchant,
         &String::from_str(&env, "Acme"),
@@ -4535,6 +4536,7 @@ fn every_registry_view_leaves_storage_events_and_auth_untouched() {
         assert_read_only(env, "plan_expiry_ledger", || c.plan_expiry_ledger(&id));
         assert_read_only(env, "plan_expired", || c.plan_expired(&id));
         assert_read_only(env, "plan_metadata", || c.plan_metadata(&id));
+        assert_read_only(env, "plan_tombstone", || c.plan_tombstone(&id));
     }
 
     // Pages past the end and unknown keys.
@@ -4575,6 +4577,9 @@ fn registry_views_need_no_signature() {
     assert_read_only(env, "token_plans (unsigned)", || {
         c.token_plans(&token, &0, &10)
     });
+    assert_read_only(env, "plan_tombstone (unsigned)", || {
+        c.plan_tombstone(&active)
+    });
     assert_read_only(env, "next_plan_id (unsigned)", || c.next_plan_id());
 }
 
@@ -4602,6 +4607,12 @@ fn failing_registry_views_are_side_effect_free_too() {
     assert_eq!(
         assert_read_only(env, "plan_grace_period (missing)", || {
             c.try_plan_grace_period(&missing)
+        }),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(
+        assert_read_only(env, "plan_tombstone (missing)", || {
+            c.try_plan_tombstone(&missing)
         }),
         Err(Ok(Error::PlanNotFound))
     );
@@ -6889,6 +6900,134 @@ fn delete_plan_requires_merchant_auth() {
     assert_eq!(client.get_plan(&id).id, id);
 }
 
+#[test]
+fn soft_delete_plan_keeps_the_plan_readable_and_records_the_reason() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, true);
+    let reason = String::from_str(&env, "superseded by v2");
+    let ledger = env.ledger().sequence();
+
+    client.soft_delete_plan(&merchant, &id, &reason);
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanSoftDeleted {
+            merchant: merchant.clone(),
+            plan_id: id,
+            reason: reason.clone(),
+        }
+        .to_xdr(&env, &client.address)]
+    );
+
+    // The plan record stays readable, but it is inactive.
+    let plan = client.get_plan(&id);
+    assert!(!plan.active);
+    assert_eq!(plan.merchant, merchant);
+    assert_eq!(plan.name, String::from_str(&env, "Plan"));
+    assert!(plan.allow_partial_charge);
+
+    // The charge terms stay readable, which is what lets open mandates keep
+    // charging after the plan is retired.
+    let terms = client.plan_charge_terms(&id);
+    assert_eq!(terms.merchant, merchant);
+    assert!(!terms.charges_paused);
+
+    assert_eq!(
+        client.plan_tombstone(&id),
+        Some(PlanTombstone {
+            reason: reason.clone(),
+            deleted_at_ledger: ledger,
+        })
+    );
+    assert_eq!(
+        client.merchant_plans(&merchant, &0, &10),
+        soroban_sdk::vec![&env, id]
+    );
+
+    // A soft-deleted plan cannot be reactivated or soft-deleted again.
+    assert_eq!(
+        client.try_set_plan_active(&merchant, &id, &true),
+        Err(Ok(Error::PlanSoftDeleted))
+    );
+    assert!(!client.get_plan(&id).active);
+    assert_eq!(
+        client.try_soft_delete_plan(&merchant, &id, &String::from_str(&env, "again")),
+        Err(Ok(Error::PlanSoftDeleted))
+    );
+    assert_eq!(client.plan_tombstone(&id).unwrap().reason, reason);
+}
+
+#[test]
+fn soft_delete_plan_checks_the_reason_and_the_plan() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+
+    // Empty and over-long reasons are rejected before anything is written.
+    assert_eq!(
+        client.try_soft_delete_plan(&merchant, &id, &String::from_str(&env, "")),
+        Err(Ok(Error::InvalidTombstoneReason))
+    );
+    let too_long = String::from_str(&env, &"x".repeat(MAX_TOMBSTONE_REASON_LEN as usize + 1));
+    assert_eq!(
+        client.try_soft_delete_plan(&merchant, &id, &too_long),
+        Err(Ok(Error::InvalidTombstoneReason))
+    );
+    assert!(client.get_plan(&id).active);
+    assert_eq!(client.plan_tombstone(&id), None);
+
+    // Unknown plans and other merchants are rejected too.
+    assert_eq!(
+        client.try_soft_delete_plan(&merchant, &999, &String::from_str(&env, "gone")),
+        Err(Ok(Error::PlanNotFound))
+    );
+    let other = Address::generate(&env);
+    assert_eq!(
+        client.try_soft_delete_plan(&other, &id, &String::from_str(&env, "gone")),
+        Err(Ok(Error::NotPlanOwner))
+    );
+
+    // A reason at the exact byte limit is accepted.
+    let at_limit = String::from_str(&env, &"x".repeat(MAX_TOMBSTONE_REASON_LEN as usize));
+    client.soft_delete_plan(&merchant, &id, &at_limit);
+    assert_eq!(client.plan_tombstone(&id).unwrap().reason, at_limit);
+}
+
+#[test]
+fn soft_delete_plan_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    env.set_auths(&[]);
+    assert!(client
+        .try_soft_delete_plan(&merchant, &id, &String::from_str(&env, "retired"))
+        .is_err());
+    assert!(client.get_plan(&id).active);
+    assert_eq!(client.plan_tombstone(&id), None);
+}
+
+#[test]
+fn soft_delete_plan_is_a_view_of_the_tombstone_not_a_replacement_for_delete() {
+    let (env, client, _) = setup();
+    client.set_subscription_contract(&env.register(SubscriptionStub, ()));
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    client.soft_delete_plan(&merchant, &id, &String::from_str(&env, "retired"));
+
+    // Hard delete still removes the record and its tombstone.
+    assert_eq!(client.delete_plan(&merchant, &id), 7);
+    env.as_contract(&client.address, || {
+        assert_eq!(
+            env.storage()
+                .persistent()
+                .get::<_, PlanTombstone>(&DataKey::PlanTombstone(id)),
+            None
+        );
+    });
+    assert_eq!(client.try_get_plan(&id), Err(Ok(Error::PlanNotFound)));
+    assert_eq!(client.try_plan_tombstone(&id), Err(Ok(Error::PlanNotFound)));
+}
+
 // ---------------------------------------------------------------- #442
 // Addresses validated inside the plan parameters rather than at the entry
 // point: accepted tokens and the payout. The entry-point arguments are
@@ -7837,6 +7976,7 @@ fn delete_plan_removes_the_expiry_and_metadata() {
     let id = create_test_plan(&env, &client, &merchant, &token);
     client.set_plan_expiry(&merchant, &id, &Some(env.ledger().sequence() + 100));
     client.set_plan_metadata(&merchant, &id, &sample_metadata(&env));
+    client.soft_delete_plan(&merchant, &id, &String::from_str(&env, "retired"));
 
     assert_eq!(client.delete_plan(&merchant, &id), 7);
     env.as_contract(&client.address, || {
@@ -7844,10 +7984,12 @@ fn delete_plan_removes_the_expiry_and_metadata() {
         assert_eq!(p.get::<_, u32>(&DataKey::PlanExpiryLedger(id)), None);
         assert_eq!(p.get::<_, bool>(&DataKey::PlanExpiryNotified(id)), None);
         assert_eq!(p.get::<_, PlanMetadata>(&DataKey::PlanMetadata(id)), None);
+        assert_eq!(p.get::<_, PlanTombstone>(&DataKey::PlanTombstone(id)), None);
     });
     assert_eq!(
         client.try_plan_expiry_ledger(&id),
         Err(Ok(Error::PlanNotFound))
     );
     assert_eq!(client.try_plan_metadata(&id), Err(Ok(Error::PlanNotFound)));
+    assert_eq!(client.try_plan_tombstone(&id), Err(Ok(Error::PlanNotFound)));
 }

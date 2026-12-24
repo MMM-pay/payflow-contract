@@ -24,6 +24,25 @@ Emitted when the admin replaces this contract's wasm. Persistent state is untouc
 | `admin` | `Address` | yes |  |
 | `new_wasm_hash` | `BytesN<32>` |  |  |
 
+### `MerchantOwnershipProposed` (`merchant_ownership_proposed`)
+
+Emitted when a merchant proposes transferring their entire catalogue to a new owner (#219). The transfer takes effect only once the new owner accepts with `accept_merchant_owner`.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant proposing the transfer. |
+| `new_owner` | `Address` | yes | Proposed new owner of all of `merchant`'s plans. |
+
+### `MerchantPlanTransferred` (`merchant_plan_transferred`)
+
+Emitted when a plan is transferred as part of a catalogue ownership handover (#219).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant whose plan is being transferred. |
+| `plan_id` | `u64` | yes | Plan being transferred. |
+| `new_owner` | `Address` |  | New owner of the plan. |
+
 ### `PlanCategoriesSet` (`plan_categories_set`)
 
 Emitted when a merchant sets or replaces a plan's category tags (#434), including when a batch-created plan is published with tags. An empty `categories` means the tags were cleared.
@@ -179,6 +198,16 @@ Emitted when a merchant changes a plan's one-time setup fee (#217). Only mandate
 | `merchant` | `Address` | yes | Merchant that owns the plan. |
 | `plan_id` | `u64` | yes | Plan whose setup fee changed. |
 | `setup_fee` | `i128` |  | New one-time setup fee in the token's smallest unit. `0` disables it. |
+
+### `PlanSoftDeleted` (`plan_soft_deleted`)
+
+Emitted when a merchant soft-deletes a plan (#218): the plan stops taking new subscribers and cannot be reactivated, while its record stays readable for existing mandates and history. Existing mandates keep charging.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owned the plan. |
+| `plan_id` | `u64` | yes | Plan that was soft-deleted. |
+| `reason` | `String` |  | Merchant-supplied reason for retiring the plan. |
 
 ### `PlanStatusChanged` (`plan_status_changed`)
 

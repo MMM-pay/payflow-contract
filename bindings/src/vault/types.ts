@@ -158,7 +158,28 @@ export const Error = {
    * `__constructor` was given a cooldown above `MAX_COOLDOWN_LEDGERS`
    * (#430).
    */
-  231 : { message: "InvalidCooldown" }
+  231 : { message: "InvalidCooldown" },
+  /**
+   * A cross-vault transfer was attempted between vaults that do not share
+   * the same admin/owner (#485).
+   */
+  232 : { message: "VaultOwnerMismatch" },
+  /**
+   * The source vault of a `credit_from_vault` call is not registered as a
+   * trusted peer vault by the destination vault's admin (#485).
+   */
+  233 : { message: "VaultNotTrusted" },
+  /**
+   * `set_snapshot_interval` was given an interval above
+   * `MAX_SNAPSHOT_INTERVAL_LEDGERS` (#481).
+   */
+  234 : { message: "InvalidSnapshotInterval" },
+  /**
+   * `set_subscription` was called after the subscription contract was
+   * already configured. The pointer is fixed once set so the admin cannot
+   * redirect debits to another contract (#212).
+   */
+  235 : { message: "SubscriptionAlreadySet" }
 }
 
 /**

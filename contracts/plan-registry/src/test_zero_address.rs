@@ -96,6 +96,13 @@ fn every_address_argument_refuses_the_zero_address() {
         );
         assert!(
             matches!(
+                c.try_soft_delete_plan(&zero, &0u64, &String::from_str(&env, "")),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "soft_delete_plan accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
                 c.try_set_plan_charges_paused(&zero, &0u64, &false),
                 Err(Ok(Error::InvalidAddress))
             ),

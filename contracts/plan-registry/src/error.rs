@@ -102,6 +102,12 @@ pub enum Error {
     /// The address accepting ownership is not the one the merchant proposed
     /// in `propose_merchant_owner` (#219).
     NotPendingMerchantOwner = 137,
+    /// `soft_delete_plan` was given an empty reason or one longer than
+    /// `MAX_TOMBSTONE_REASON_LEN` bytes (#218).
+    InvalidTombstoneReason = 138,
+    /// `soft_delete_plan` was called for a plan that is already soft-deleted,
+    /// or `set_plan_active(true)` tried to reactivate one (#218).
+    PlanSoftDeleted = 139,
 }
 
 impl From<Error> for ErrorCode {

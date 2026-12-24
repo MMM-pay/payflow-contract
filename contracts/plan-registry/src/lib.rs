@@ -21,7 +21,9 @@
 //! | `set_plan_pre_charge_notice` | 0 | 0 | 1 (Plan) | 1 (PlanPreChargeNotice) | Merchant auth (#437) |
 //! | `pre_charge_notice_ledgers` | 0 | 0 | 2 (Plan, PlanPreChargeNotice) | 0 | Refreshes TTLs on access |
 //! | `set_plan_partial_charge` | 0 | 0 | 1 (Plan) | 1 (Plan) | Merchant auth (#429) |
-//! | `delete_plan` | 1 (SubscriptionContract) | 0 | ≤4 (Plan, index slots) | ≤10 removed | Merchant auth (#428); also cancels one page of mandates in the subscription contract |
+//! | `soft_delete_plan` | 0 | 0 | 1 (Plan) | 4 (PlanCore, PlanMeta, Plan, PlanTombstone) | Merchant auth (#218); deactivates and tombstones the plan while keeping it readable |
+//! | `plan_tombstone` | 0 | 0 | 1 (Plan) + 1 (PlanTombstone) | 0 | Tombstone reason and ledger (#218) |
+//! | `delete_plan` | 1 (SubscriptionContract) | 0 | ≤4 (Plan, index slots) | ≤11 removed | Merchant auth (#428); also cancels one page of mandates in the subscription contract |
 //! | `set_plan_name` | 0 | 0 | 1 (Plan) | 1 (Plan) | Extends persistent TTL |
 //! | `set_plan_minimum_commitment` | 0 | 0 | 1 (Plan) | 1 (PlanMinimumCommitment) | Extends persistent TTL |
 //! | `plan_minimum_commitment` | 0 | 0 | 1–2 (Plan, PlanMinimumCommitment) | 0 | |
@@ -29,7 +31,7 @@
 //! | `plan_expiry_ledger` / `plan_expired` | 0 | 0 | 2 (Plan, PlanExpiryLedger) | 0 | |
 //! | `set_plan_metadata` | 0 | 0 | 1 (Plan) | 1 (PlanMetadata) | Merchant auth (#474); extends persistent TTL |
 //! | `plan_metadata` | 0 | 0 | 2 (Plan, PlanMetadata) | 0 | |
-//! | `set_plan_active` | 0 | 0 | 1 (Plan) | 1 (Plan) | Extends persistent TTL |
+//! | `set_plan_active` | 0 | 0 | 1 (Plan) + 1 (PlanTombstone when activating) | 1 (Plan) | Extends persistent TTL; cannot reactivate a soft-deleted plan (#218) |
 //! | `set_plan_charges_paused` | 0 | 0 | 1 (Plan) | 1 (PlanChargesPaused) | Extends persistent TTL |
 //! | `set_plan_grace_period` | 0 | 0 | 1 (Plan) | 1 (PlanGracePeriod) | Extends persistent TTL |
 //! | `set_successor` | 0 | 0 | 2 (Plan ×2) | 1 (Plan) | Extends persistent TTL |
@@ -87,14 +89,15 @@ pub use events::{
     ContractUpgraded, MerchantOwnershipProposed, MerchantPlanTransferred, PlanCategoriesSet,
     PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanExpired, PlanExpirySet,
     PlanGracePeriodSet, PlanMetadataUpdated, PlanMinimumCommitmentSet, PlanOwnershipProposed,
-    PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet, PlanStatusChanged,
-    PlanSuccessorSet, PlanTransferred, PlanTrialPeriodSet, PlansCreated, ProfileUpdated,
+    PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet, PlanSoftDeleted,
+    PlanStatusChanged, PlanSuccessorSet, PlanTransferred, PlanTrialPeriodSet, PlansCreated,
+    ProfileUpdated,
 };
 pub use interfaces::SubscriptionContractClient;
 pub use payflow_shared::ContractHealth;
 pub use types::{
     DataKey, Plan, PlanChargeTerms, PlanCore, PlanListing, PlanMeta, PlanMetadata, PlanParams,
-    Profile, UpgradeRecord,
+    PlanTombstone, Profile, UpgradeRecord,
 };
 
 use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
@@ -127,6 +130,11 @@ pub const MAX_URL_LEN: u32 = 256;
 /// Maximum plan terms URI length in bytes. Like the profile URL it is
 /// self-declared, capped so one plan cannot bloat persistent storage.
 pub const MAX_TERMS_LEN: u32 = 200;
+
+/// Maximum soft-delete tombstone reason length in bytes (#218). A tombstone is
+/// kept for the life of the plan, so the reason is bounded like the other
+/// merchant-supplied plan strings.
+pub const MAX_TOMBSTONE_REASON_LEN: u32 = 256;
 
 /// Largest page `merchant_plans` returns in one call. Each id is read from its
 /// own storage entry, and a transaction may touch at most 100 entries.
@@ -163,11 +171,12 @@ mod contract {
         PlanDeleted, PlanExpired, PlanExpirySet, PlanGracePeriodSet, PlanListing, PlanMeta,
         PlanMetadata, PlanMetadataUpdated, PlanMinimumCommitmentSet, PlanOwnershipProposed,
         PlanParams, PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet,
-        PlanStatusChanged, PlanSuccessorSet, PlanTransferred, PlanTrialPeriodSet, PlansCreated,
-        Profile, ProfileUpdated, String, SubscriptionContractClient, Symbol, UpgradeRecord, Vec,
-        INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_BATCH_PLANS, MAX_CATEGORIES, MAX_CATEGORY_LEN,
-        MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE, MAX_PRE_CHARGE_NOTICE_LEDGERS,
-        MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_URL_LEN, MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP,
+        PlanSoftDeleted, PlanStatusChanged, PlanSuccessorSet, PlanTombstone, PlanTransferred,
+        PlanTrialPeriodSet, PlansCreated, Profile, ProfileUpdated, String,
+        SubscriptionContractClient, Symbol, UpgradeRecord, Vec, INSTANCE_BUMP, INSTANCE_THRESHOLD,
+        MAX_BATCH_PLANS, MAX_CATEGORIES, MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS,
+        MAX_NAME_LEN, MAX_PAGE, MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN,
+        MAX_TOMBSTONE_REASON_LEN, MAX_URL_LEN, MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP,
         PERSIST_THRESHOLD,
     };
     use payflow_common::{load_instance_or_err, load_or_err};
@@ -675,6 +684,71 @@ mod contract {
             Ok(fee)
         }
 
+        /// Retire a plan with a tombstone reason while keeping it readable
+        /// (#218).
+        ///
+        /// Soft-deleting deactivates the plan: no new subscription can open
+        /// against it (`PlanInactive`), and it can never be reactivated. The
+        /// plan record, its metadata and its indexes stay in place, so
+        /// existing mandates keep charging and history stays readable;
+        /// [`PlanRegistry::plan_tombstone`] returns the reason and the ledger
+        /// the plan was retired at. This is the non-destructive alternative to
+        /// [`PlanRegistry::delete_plan`], which removes the record and cancels
+        /// open mandates.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanSoftDeleted`].
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist,
+        /// [`Error::NotPlanOwner`] if `merchant` does not own it,
+        /// [`Error::InvalidTombstoneReason`] if `reason` is empty or longer
+        /// than [`MAX_TOMBSTONE_REASON_LEN`] bytes, or
+        /// [`Error::PlanSoftDeleted`] if the plan is already soft-deleted.
+        pub fn soft_delete_plan(
+            env: Env,
+            merchant: Address,
+            plan_id: u64,
+            reason: String,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
+            merchant.require_auth();
+
+            let mut plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+            if reason.len() == 0 || reason.len() > MAX_TOMBSTONE_REASON_LEN {
+                return Err(Error::InvalidTombstoneReason);
+            }
+            if Self::read_plan_tombstone(&env, plan_id).is_some() {
+                return Err(Error::PlanSoftDeleted);
+            }
+
+            plan.active = false;
+            Self::write_plan(&env, &plan);
+
+            let tombstone = PlanTombstone {
+                reason: reason.clone(),
+                deleted_at_ledger: env.ledger().sequence(),
+            };
+            let key = DataKey::PlanTombstone(plan_id);
+            let p = env.storage().persistent();
+            p.set(&key, &tombstone);
+            p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+
+            PlanSoftDeleted {
+                merchant,
+                plan_id,
+                reason,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
         /// Permanently delete a plan and cancel the mandates open against it
         /// (#428).
         ///
@@ -727,6 +801,7 @@ mod contract {
             p.remove(&DataKey::PlanExpiryLedger(plan_id));
             p.remove(&DataKey::PlanExpiryNotified(plan_id));
             p.remove(&DataKey::PlanMetadata(plan_id));
+            p.remove(&DataKey::PlanTombstone(plan_id));
 
             // The plan's details travel with the call: the subscription
             // contract cannot read them back, because Soroban forbids
@@ -747,7 +822,9 @@ mod contract {
         }
 
         /// Activate or deactivate a plan. Deactivating stops new subscriptions but
-        /// does not cancel mandates already open against the plan.
+        /// does not cancel mandates already open against the plan. A plan
+        /// soft-deleted with [`PlanRegistry::soft_delete_plan`] cannot be
+        /// reactivated (#218).
         ///
         /// # Auth
         /// Requires authorization from `merchant`.
@@ -757,7 +834,8 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::PlanNotFound`] if the plan does not exist, or [`Error::NotPlanOwner`]
-        /// if the caller does not own the plan.
+        /// if the caller does not own the plan, or [`Error::PlanSoftDeleted`] if
+        /// `active` is `true` and the plan is soft-deleted.
         pub fn set_plan_active(
             env: Env,
             merchant: Address,
@@ -771,6 +849,9 @@ mod contract {
 
             if plan.merchant != merchant {
                 return Err(Error::NotPlanOwner);
+            }
+            if active && Self::read_plan_tombstone(&env, plan_id).is_some() {
+                return Err(Error::PlanSoftDeleted);
             }
 
             plan.active = active;
@@ -1262,6 +1343,17 @@ mod contract {
             // expiring while the plan is in use (#247).
             p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
             Ok(Some(metadata))
+        }
+
+        /// The tombstone recorded when `plan_id` was soft-deleted (#218), or
+        /// `None` when the plan was not soft-deleted.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist; a
+        /// hard-deleted plan is reported as missing too.
+        pub fn plan_tombstone(env: Env, plan_id: u64) -> Result<Option<PlanTombstone>, Error> {
+            let _ = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            Ok(Self::read_plan_tombstone(&env, plan_id))
         }
 
         /// Point a plan at the plan that replaces it, if any.
@@ -2130,6 +2222,16 @@ mod contract {
             // Keep the legacy entry so older code versions can still read it.
             p.set(&DataKey::Plan(plan.id), plan);
             p.extend_ttl(&DataKey::Plan(plan.id), PERSIST_THRESHOLD, PERSIST_BUMP);
+        }
+
+        /// Read a plan's soft-delete tombstone, if any, refreshing its TTL
+        /// when present like the plan entry itself (#218, #247).
+        fn read_plan_tombstone(env: &Env, plan_id: u64) -> Option<PlanTombstone> {
+            let key = DataKey::PlanTombstone(plan_id);
+            let p = env.storage().persistent();
+            let tombstone = p.get::<_, PlanTombstone>(&key)?;
+            p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Some(tombstone)
         }
 
         /// The plan's expiry ledger, if one is set (#479), refreshing its

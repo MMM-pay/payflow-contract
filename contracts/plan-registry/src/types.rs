@@ -184,6 +184,19 @@ pub struct PlanListing {
     pub categories: Vec<String>,
 }
 
+/// Tombstone recorded when a merchant soft-deletes a plan (#218). The plan
+/// record stays readable; this side entry carries why the plan stopped taking
+/// new subscribers and when. Missing means the plan was not soft-deleted.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTombstone {
+    /// Merchant-supplied reason for retiring the plan. 1 to
+    /// `MAX_TOMBSTONE_REASON_LEN` bytes.
+    pub reason: String,
+    /// Ledger sequence at which the plan was soft-deleted.
+    pub deleted_at_ledger: u32,
+}
+
 /// Hashes of a plan's off-chain presentation metadata (#474): the display
 /// name, description and image a frontend shows for the plan, pinned by
 /// their SHA-256 digests so a subscriber can check that what they are shown

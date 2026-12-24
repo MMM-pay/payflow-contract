@@ -8,7 +8,7 @@ This page is the integration reference for the errors returned by the contracts 
 
 The Rust enums remain the source of truth: [plan-registry errors](../contracts/plan-registry/src/error.rs), [subscription errors](../contracts/subscription/src/error.rs), and [vault errors](../contracts/vault/src/error.rs). Error variants are append-only so existing client mappings remain stable.
 
-## Plan registry (101–137)
+## Plan registry (101–139)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -41,11 +41,16 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 127 | `InvalidAddress` | An address argument is the zero account or contract address (#442): any entry point's address argument, a plan token, or a plan payout. Also a plan token that is the zero/burn address. |
 | 128 | `InvalidToken` | The token address is the plan-registry or configured subscription contract itself. |
 | 129 | `InvalidAcceptedTokens` | A plan has no accepted tokens or lists the same token more than once. |
+| 130 | `TooManyCategories` | A plan was given more than `MAX_CATEGORIES` category tags (#434). |
+| 131 | `InvalidCategory` | A category tag is empty, too long, contains a character other than an ASCII letter, digit or hyphen, or is repeated (#434). |
+| 132 | `PreChargeNoticeTooLong` | `set_plan_pre_charge_notice` was given a notice window longer than `MAX_PRE_CHARGE_NOTICE_LEDGERS` (#437). |
 | 133 | `SubscriptionCallFailed` | `delete_plan` could not cancel the plan's mandates through the subscription contract; nothing is deleted. |
 | 134 | `InvalidExpiryLedger` | `set_plan_expiry` was given an expiry ledger that is not in the future (#479). |
 | 135 | `InvalidSetupFee` | A setup fee is negative or would overflow when added to the plan's charge (#217). |
 | 136 | `MerchantOwnerProposalNotFound` | `accept_merchant_owner` was called without a pending catalogue-ownership proposal (#219). |
 | 137 | `NotPendingMerchantOwner` | The accepting address is not the proposed merchant owner (#219). |
+| 138 | `InvalidTombstoneReason` | `soft_delete_plan` was given an empty reason or one longer than `MAX_TOMBSTONE_REASON_LEN` bytes (#218). |
+| 139 | `PlanSoftDeleted` | `soft_delete_plan` was called for a plan that is already soft-deleted, or `set_plan_active(true)` tried to reactivate one (#218). |
 
 ## Subscription (301–373)
 
@@ -121,7 +126,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 372 | `NotYetActive` | `charge`, `charge_extra`, `flag_failed_charge` or `mark_past_due` ran before the mandate's `start_ledger` (#508). |
 | 373 | `PlanExpired` | A new subscription was rejected because the plan's expiry ledger has been reached (#479); existing mandates keep charging. |
 
-## Vault (201–234)
+## Vault (201–235)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -151,10 +156,14 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 224 | `EmptyReserveBatch` | A bulk reserve update contains no entries. |
 | 225 | `ReserveBatchTooLarge` | A bulk reserve update exceeds the configured maximum. |
 | 226 | `DuplicateReserve` | A bulk reserve update contains a mandate more than once. |
+| 227 | `BelowMinBalance` | A `withdraw` or `withdraw_to` would leave the subscriber's balance below the admin-configured minimum (#432). |
+| 228 | `NotOperator` | `deposit_for` was called by an account that is not the subscriber's designated operator (#431). |
+| 229 | `NotAdmin` | The `admin` argument to an admin entry point is not the configured admin (#432). |
 | 230 | `CosignerNotSet` | `remove_withdrawal_cosigner` was called for a subscriber who has no co-signer. |
 | 231 | `InvalidCooldown` | The constructor was given a cooldown longer than 30 days of ledgers. |
 | 232 | `VaultOwnerMismatch` | A cross-vault transfer or trust registration was attempted between vaults with different admins/owners. |
 | 233 | `VaultNotTrusted` | `credit_from_vault` was called by a vault that the destination's admin has not registered as a trusted peer. |
 | 234 | `InvalidSnapshotInterval` | `set_snapshot_interval` was given an interval longer than 30 days of ledgers (#481). |
+| 235 | `SubscriptionAlreadySet` | `set_subscription` was called after a subscription contract was already configured; the pointer is one-time fixed wiring (#212). |
 
 When adding a new error, append it to the relevant enum and update this catalog in the same change. Clients should match on the numeric code and handle unknown future codes gracefully.

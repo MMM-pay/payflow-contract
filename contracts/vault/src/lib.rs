@@ -16,15 +16,15 @@
 //! | Entry point | Instance reads | Instance writes | Persistent reads | Persistent writes | Notes |
 //! |---|---|---|---|---|---|
 //! | `__constructor` | 0 | 2 (Admin, ReserveCapBps) | 0 | 0 | Extends instance TTL |
-//! | `set_subscription` | 1 (Admin) | 1 (Subscription) | 0 | 0 | Admin only, extends instance TTL |
+//! | `set_subscription` | 1 (Admin) | 1 (Subscription) | 0 | 0 | Admin only, one-time wiring (#212), extends instance TTL |
 //! | `set_allowlist_enabled` | 1 (Admin) | 1 (AllowlistEnabled) | 0 | 0 | Admin only, extends instance TTL |
 //! | `set_token_allowed` | 1 (Admin) | 0 | 0 | 1 (TokenAllowed) | Admin only, extends persistent TTL |
 //! | `set_allowed_tokens` | 1 (Admin) | 0 | 0 | 1 (AllowedTokens) | Admin only (#421), extends persistent TTL |
 //! | `allowed_tokens` | 0 | 0 | 1 (AllowedTokens) | 0 | |
 //! | `set_trusted_vault` | 1 (Admin) | 0 | 0 | 1 (TrustedVault) | Admin only (#485), extends persistent TTL |
 //! | `trusted_vault` | 0 | 0 | 1 (TrustedVault) | 0 | |
-//! | `transfer_between_vaults` | 1 (Admin) | 0 | 2 (Balance, PeerAdmin) | 2 (Balance, OperationWindow) | Owner auth, single atomic cross-vault move (#485) |
-//! | `credit_from_vault` | 1 (Admin) | 0 | 2 (TrustedVault, Balance) | 1 (Balance) | Peer vault only, same-owner check (#485) |
+//! | `transfer_between_vaults` | 1 (Admin) | 0 | 2 (Balance, PeerAdmin) | 2 (Balance, OperationWindow) | Owner auth, single atomic cross-vault move (#485); pre-authorizes the destination's token pull (#212) |
+//! | `credit_from_vault` | 1 (Admin) | 0 | 3 (TrustedVault, Balance, DepositCap) | 1 (Balance) | Peer vault only, same-owner check, pulls and verifies tokens (#485, #212) |
 //! | `set_deposit_cap` | 1 (Admin) | 0 | 0 | 1 (DepositCap) | Admin only, extends persistent TTL |
 //! | `deposit` | 0 | 0 | 2 (Balance, DepositCap) | 1 (Balance) | Extends persistent TTL; token transfer |
 //! | `deposit_for` | 0 | 0 | 3 (Operator, Balance, DepositCap) | 1 (Balance) | Designated operator only (#431); extends persistent TTL; token transfer |
@@ -188,6 +188,8 @@ mod contract {
         SNAPSHOT_RETENTION_LEDGERS, VAULT_OPERATION_WINDOW_SECS,
     };
     use payflow_common::load_instance_or_err;
+    use soroban_sdk::auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation};
+    use soroban_sdk::IntoVal;
 
     /// Custody for subscriber funds.
     ///
@@ -270,6 +272,12 @@ mod contract {
 
         /// Point the vault at the subscription contract allowed to debit it.
         ///
+        /// This is one-time fixed wiring (#212): the first successful call
+        /// records the only contract allowed to debit this vault, and every
+        /// later call fails with [`Error::SubscriptionAlreadySet`]. A vault
+        /// admin therefore cannot repoint debits at a contract they control to
+        /// drain subscriber balances.
+        ///
         /// # Auth
         /// Requires authorization from the contract admin.
         ///
@@ -277,8 +285,10 @@ mod contract {
         /// Emits no events.
         ///
         /// # Errors
-        /// Returns [`Error::NotInitialized`] if no admin is configured, or
-        /// [`Error::InvalidAddress`] if `subscription` is this vault contract.
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::InvalidAddress`] if `subscription` is this vault contract,
+        /// or [`Error::SubscriptionAlreadySet`] if a subscription contract is
+        /// already configured.
         ///
         /// # Role
         /// **admin** (#424).
@@ -287,6 +297,9 @@ mod contract {
             Self::require_admin(&env)?;
             if subscription == env.current_contract_address() {
                 return Err(Error::InvalidAddress);
+            }
+            if env.storage().instance().has(&DataKey::Subscription) {
+                return Err(Error::SubscriptionAlreadySet);
             }
 
             env.storage()
@@ -1725,11 +1738,12 @@ mod contract {
         /// Move `user`'s funds from this vault contract to another vault
         /// contract owned by the same admin, in one atomic call (#485).
         ///
-        /// The owner authorizes once: this entry point debits the balance,
-        /// transfers the tokens to `to_vault`, and calls `credit_from_vault`
-        /// on the destination to credit `user` there. If any step fails the
-        /// whole invocation reverts, so funds never leave without being
-        /// credited. The destination must trust this vault through
+        /// The owner authorizes once: this entry point debits the balance and
+        /// calls `credit_from_vault` on the destination, which pulls the tokens
+        /// from this vault and credits `user` only after verifying the exact
+        /// amount arrived (#212). If any step fails the whole invocation
+        /// reverts, so funds never leave without being credited. The
+        /// destination must trust this vault through
         /// [`Vault::set_trusted_vault`].
         ///
         /// # Auth
@@ -1777,16 +1791,33 @@ mod contract {
             Self::require_cosigner_for(&env, &user, amount);
             let balance = Self::read_balance(&env, &user, &token);
             let new_balance = Self::do_withdraw(&env, &user, &token, balance, amount)?;
+            let from_vault = env.current_contract_address();
 
-            Self::transfer_out(&env, &token, &to_vault, amount)?;
+            // The destination pulls the tokens in `credit_from_vault` with
+            // `token.transfer(from_vault, destination, amount)`, which is a
+            // deeper call than this contract's direct invocation of the
+            // destination. Authorize exactly that transfer for the current
+            // contract before calling the destination (#212).
+            let transfer_args: Vec<soroban_sdk::Val> =
+                (from_vault.clone(), to_vault.clone(), amount).into_val(&env);
+            env.authorize_as_current_contract(soroban_sdk::vec![
+                &env,
+                InvokerContractAuthEntry::Contract(SubContractInvocation {
+                    context: ContractContext {
+                        contract: token.clone(),
+                        fn_name: Symbol::new(&env, "transfer"),
+                        args: transfer_args,
+                    },
+                    sub_invocations: soroban_sdk::vec![&env],
+                }),
+            ]);
 
-            let to_balance =
-                dest.credit_from_vault(&env.current_contract_address(), &user, &token, &amount);
+            let to_balance = dest.credit_from_vault(&from_vault, &user, &token, &amount);
 
             VaultTransfer {
                 user,
                 token,
-                from_vault: env.current_contract_address(),
+                from_vault,
                 to_vault,
                 amount,
                 from_balance: new_balance,
@@ -1801,9 +1832,18 @@ mod contract {
         /// [`Vault::transfer_between_vaults`]; requires the caller to be a
         /// registered peer vault with the same admin/owner as this vault.
         ///
+        /// The tokens are pulled from `from_vault` inside this call with
+        /// [`Vault::transfer_in`], which requires the source vault to have
+        /// pre-authorized its own nested token transfer (#212). The balance is
+        /// written only after the vault's token balance grows by exactly
+        /// `amount`, so a trusted contract cannot mint an unbacked balance that
+        /// could be withdrawn from other subscribers' deposits.
+        ///
         /// # Auth
         /// Requires authorization from `from_vault`, which must be a trusted
-        /// vault contract sharing this vault's admin.
+        /// vault contract sharing this vault's admin. The source vault must
+        /// also pre-authorize the nested token transfer when it calls this
+        /// entry point.
         ///
         /// # Events
         /// Emits no events; the source vault emits [`VaultTransfer`].
@@ -1813,8 +1853,10 @@ mod contract {
         /// [`Error::VaultOwnerMismatch`] if `from_vault` has a different
         /// admin, [`Error::VaultNotTrusted`] if `from_vault` was not trusted
         /// with [`Vault::set_trusted_vault`], [`Error::DepositCapExceeded`] if
-        /// the credit would exceed the subscriber's cap, or
-        /// [`Error::AmountOverflow`] if the balance would overflow.
+        /// the credit would exceed the subscriber's cap,
+        /// [`Error::AmountOverflow`] if the balance would overflow, or
+        /// [`Error::UnexpectedTransferAmount`] if the token did not deliver the
+        /// exact amount.
         pub fn credit_from_vault(
             env: Env,
             from_vault: Address,
@@ -1851,6 +1893,12 @@ mod contract {
             if cap > 0 && new_balance > cap {
                 return Err(Error::DepositCapExceeded);
             }
+
+            // Pull the tokens from the source vault and verify the exact
+            // amount arrived before crediting anything (#212). Without this,
+            // a same-admin trusted contract could credit an unbacked balance
+            // and withdraw it from other subscribers' deposits.
+            Self::transfer_in(&env, &token, &from_vault, amount)?;
 
             Self::write_balance(&env, &user, &token, new_balance);
             Self::start_cooldown(&env, &user, &token);

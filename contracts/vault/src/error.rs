@@ -110,6 +110,10 @@ pub enum Error {
     /// `set_snapshot_interval` was given an interval above
     /// `MAX_SNAPSHOT_INTERVAL_LEDGERS` (#481).
     InvalidSnapshotInterval = 234,
+    /// `set_subscription` was called after the subscription contract was
+    /// already configured. The pointer is fixed once set so the admin cannot
+    /// redirect debits to another contract (#212).
+    SubscriptionAlreadySet = 235,
 }
 
 impl From<Error> for ErrorCode {

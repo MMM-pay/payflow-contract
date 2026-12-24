@@ -40,6 +40,7 @@ fn every_error_code_is_in_the_vault_range() {
         (Error::VaultOwnerMismatch, 32),
         (Error::VaultNotTrusted, 33),
         (Error::InvalidSnapshotInterval, 34),
+        (Error::SubscriptionAlreadySet, 35),
     ];
 
     let mut seen = std::vec::Vec::new();

@@ -689,49 +689,103 @@ fn subscription_address_is_recorded() {
     assert_eq!(h.vault.subscription(), h.subscription);
 }
 
-/// The vault admin can only call configuration functions (`set_subscription`,
-/// `set_allowlist_enabled`, `set_token_allowed`). None of them touches user
-/// balances directly. This test verifies that every admin-callable function
-/// leaves all user balances unchanged.
+/// Every vault admin entry point, exercised with valid inputs, is a
+/// configuration change only (#212). None of them can move a subscriber's
+/// balance, mint an unbacked balance, or redirect a debit/withdrawal to an
+/// arbitrary address.
 ///
-/// SECURITY.md: "The vault admin can repoint `set_subscription` to a different
-/// contract. A malicious admin could point it at a contract that drains
-/// balances." This test pins down that the admin functions do not move funds.
+/// Admin entry points enumerated here:
+/// `set_subscription`, `set_allowlist_enabled`, `set_token_allowed`,
+/// `set_allowed_tokens`, `set_trusted_vault`, `set_deposit_cap`,
+/// `set_min_balance`, `set_snapshot_interval`,
+/// `set_large_withdrawal_threshold`, `emergency_withdraw`, `propose_admin`,
+/// `accept_admin` and `upgrade_wasm`.
 #[test]
 fn admin_has_no_path_to_user_funds() {
     let h = setup();
+    let admin = h.vault.admin();
+    let attacker = Address::generate(&h.env);
+    let peer_id = h.env.register(Vault, (admin.clone(), BPS_DENOMINATOR, 0u32));
+    let user = funded_user(&h, 20_000);
+    h.vault.deposit(&user, &h.token, &10_000);
+    h.vault.set_reserve(&user, &h.token, &1, &1_000);
 
-    // Fund two users and deposit into the vault.
-    let user_a = funded_user(&h, 10_000);
-    let user_b = funded_user(&h, 10_000);
-    h.vault.deposit(&user_a, &h.token, &3_000);
-    h.vault.deposit(&user_b, &h.token, &2_500);
+    let original_subscription = h.vault.subscription();
+    let user_before = h.vault.balance(&user, &h.token);
+    let vault_tokens_before = h.token_client.balance(&h.vault_id);
+    let attacker_tokens_before = h.token_client.balance(&attacker);
 
-    let first_before = h.vault.balance(&user_a, &h.token);
-    let second_before = h.vault.balance(&user_b, &h.token);
+    // The subscription pointer is fixed once set, even for the admin.
+    assert_eq!(
+        h.vault.try_set_subscription(&attacker),
+        Err(Ok(Error::SubscriptionAlreadySet))
+    );
+    assert_eq!(h.vault.subscription(), original_subscription);
 
-    // Exercise every admin function: repoint the subscription contract and
-    // flip the allowlist state around. None may move user balances.
-    let new_subscription = Address::generate(&h.env);
-    h.vault.set_subscription(&new_subscription);
     h.vault.set_allowlist_enabled(&true);
     h.vault.set_token_allowed(&h.token, &true);
+    h.vault.set_allowed_tokens(&admin, &soroban_sdk::vec![&h.env, h.token.clone()]);
+    h.vault.set_allowed_tokens(&admin, &soroban_sdk::vec![&h.env]);
     h.vault.set_token_allowed(&h.token, &false);
     h.vault.set_allowlist_enabled(&false);
-    h.vault.set_deposit_cap(&user_a, &h.token, &10_000);
-    h.vault.set_deposit_cap(&user_b, &h.token, &0);
 
-    let first_after = h.vault.balance(&user_a, &h.token);
-    let second_after = h.vault.balance(&user_b, &h.token);
+    h.vault.set_trusted_vault(&peer_id, &true);
+    assert!(h.vault.trusted_vault(&peer_id));
+    h.vault.set_trusted_vault(&peer_id, &false);
+    assert!(!h.vault.trusted_vault(&peer_id));
 
+    h.vault.set_deposit_cap(&user, &h.token, &10_000);
+    h.vault.set_deposit_cap(&user, &h.token, &0);
+    h.vault.set_min_balance(&admin, &500);
+    h.vault.set_min_balance(&admin, &0);
+    h.vault.set_snapshot_interval(&admin, &0);
+    h.vault.set_large_withdrawal_threshold(&admin, &1_000);
+    h.vault.set_large_withdrawal_threshold(&admin, &0);
+
+    // Emergency withdraw releases reserves only; tokens stay in the vault.
+    assert_eq!(h.vault.emergency_withdraw(&user, &h.token), 1_000);
+
+    // Handover changes the admin key only; the new admin still has no path to
+    // subscriber funds and can no longer repoint the subscription.
+    h.vault.propose_admin(&attacker);
+    h.vault.accept_admin(&attacker);
+    assert_eq!(h.vault.admin(), attacker);
     assert_eq!(
-        first_before, first_after,
-        "set_subscription must not change user balances"
+        h.vault.try_set_subscription(&attacker),
+        Err(Ok(Error::SubscriptionAlreadySet))
     );
-    assert_eq!(
-        second_before, second_after,
-        "set_subscription must not change user balances"
-    );
+    assert_eq!(h.vault.subscription(), original_subscription);
+
+    assert_eq!(h.vault.balance(&user, &h.token), user_before);
+    assert_eq!(h.token_client.balance(&h.vault_id), vault_tokens_before);
+    assert_eq!(h.token_client.balance(&attacker), attacker_tokens_before);
+
+    // None of the fund-moving entry points accepts the admin as a signer.
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_withdraw(&user, &h.token, &1_000).is_err());
+    assert!(h
+        .vault
+        .try_withdraw_to(&user, &h.token, &attacker, &1_000)
+        .is_err());
+    assert!(h.vault.try_withdraw_all(&user, &h.token).is_err());
+    assert!(h
+        .vault
+        .try_debit(&user, &h.token, &attacker, &1_000)
+        .is_err());
+    assert!(h
+        .vault
+        .try_transfer_between_vaults(&user, &h.token, &peer_id, &1_000)
+        .is_err());
+    assert_eq!(h.vault.balance(&user, &h.token), user_before);
+    assert_eq!(h.token_client.balance(&h.vault_id), vault_tokens_before);
+    assert_eq!(h.token_client.balance(&attacker), attacker_tokens_before);
+
+    // Code replacement is also admin-gated and moves no tokens itself.
+    h.env.mock_all_auths();
+    let wasm_hash = h.env.deployer().upload_contract_wasm(UPGRADE_WASM);
+    h.vault.upgrade_wasm(&wasm_hash);
+    assert_eq!(h.token_client.balance(&h.vault_id), vault_tokens_before);
+    assert_eq!(h.token_client.balance(&attacker), attacker_tokens_before);
 }
 
 /// The sum of internal balances per token must equal the vault's token
@@ -1122,41 +1176,46 @@ fn can_deposit_ignores_user() {
 }
 
 #[test]
-fn admin_repoint_of_subscription_does_not_move_funds() {
+fn admin_cannot_repoint_subscription_or_move_funds() {
     let h = setup();
     let user = funded_user(&h, 10_000);
     h.vault.deposit(&user, &h.token, &4_000);
     let balance_before = h.vault.balance(&user, &h.token);
     let vault_tokens_before = h.token_client.balance(&h.vault_id);
+    let original_subscription = h.vault.subscription();
+    let attacker = Address::generate(&h.env);
     assert_eq!(balance_before, 4_000);
     assert_eq!(vault_tokens_before, 4_000);
 
-    // The vault admin's only write path that touches any funds-related state
-    // is `set_subscription` (repoint). That repoint must not move user funds.
-    let new_subscription = Address::generate(&h.env);
-    h.vault.set_subscription(&new_subscription);
-
-    assert_eq!(h.vault.subscription(), new_subscription);
+    // The admin can no longer point the vault at a contract they control.
+    assert_eq!(
+        h.vault.try_set_subscription(&attacker),
+        Err(Ok(Error::SubscriptionAlreadySet))
+    );
+    assert_eq!(h.vault.subscription(), original_subscription);
     assert_eq!(h.vault.balance(&user, &h.token), balance_before);
     assert_eq!(h.token_client.balance(&h.vault_id), vault_tokens_before);
+    assert_eq!(h.token_client.balance(&attacker), 0);
 }
 
 #[test]
-fn admin_repoint_changes_only_the_subscription_pointer() {
-    let h = setup();
-    let user = funded_user(&h, 10_000);
-    h.vault.deposit(&user, &h.token, &2_000);
-    let original_subscription = h.vault.subscription();
-    let admin_before = h.vault.admin();
+fn set_subscription_is_fixed_after_the_first_wiring() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(Vault, (admin, BPS_DENOMINATOR, 0u32));
+    let vault = VaultClient::new(&env, &id);
+    let first = Address::generate(&env);
+    let second = Address::generate(&env);
 
-    let new_subscription = Address::generate(&h.env);
-    h.vault.set_subscription(&new_subscription);
+    vault.set_subscription(&first);
+    assert_eq!(vault.subscription(), first);
 
-    // Repointing does not touch balances, the admin, or the deposited tokens.
-    assert_eq!(h.vault.admin(), admin_before);
-    assert_eq!(h.vault.balance(&user, &h.token), 2_000);
-    assert_eq!(h.token_client.balance(&h.vault_id), 2_000);
-    assert_ne!(h.vault.subscription(), original_subscription);
+    assert_eq!(
+        vault.try_set_subscription(&second),
+        Err(Ok(Error::SubscriptionAlreadySet))
+    );
+    assert_eq!(vault.subscription(), first);
 }
 
 struct FailingTokenHarness<'a> {
@@ -1515,7 +1574,7 @@ fn set_deposit_cap_rejects_a_negative_cap() {
 }
 
 #[test]
-fn debits_stop_after_subscription_contract_is_replaced() {
+fn subscription_pointer_cannot_be_replaced_and_only_wired_contract_debits() {
     let h = setup();
     let user = funded_user(&h, 10_000);
     let merchant = Address::generate(&h.env);
@@ -1538,14 +1597,17 @@ fn debits_stop_after_subscription_contract_is_replaced() {
     assert_eq!(h.vault.balance(&user, &h.token), 4_000);
     assert_eq!(h.token_client.balance(&merchant), 1_000);
 
-    // Admin points the vault to the new subscription contract.
+    // The admin cannot replace the wired subscription contract.
     h.env.mock_all_auths();
-    h.vault.set_subscription(&new_subscription);
-    assert_eq!(h.vault.subscription(), new_subscription);
+    assert_eq!(
+        h.vault.try_set_subscription(&new_subscription),
+        Err(Ok(Error::SubscriptionAlreadySet))
+    );
+    assert_eq!(h.vault.subscription(), old_subscription);
 
-    // Attempting debit as the old (retired) subscription contract now fails.
+    // A debit authorized by any other contract still fails.
     h.env.mock_auths(&[soroban_sdk::testutils::MockAuth {
-        address: &old_subscription,
+        address: &new_subscription,
         invoke: &soroban_sdk::testutils::MockAuthInvoke {
             contract: &h.vault_id,
             fn_name: "debit",
@@ -1559,9 +1621,9 @@ fn debits_stop_after_subscription_contract_is_replaced() {
         .is_err());
     assert_eq!(h.vault.balance(&user, &h.token), 4_000);
 
-    // Debit authorized as the new subscription contract succeeds.
+    // The originally wired subscription keeps working.
     h.env.mock_auths(&[soroban_sdk::testutils::MockAuth {
-        address: &new_subscription,
+        address: &old_subscription,
         invoke: &soroban_sdk::testutils::MockAuthInvoke {
             contract: &h.vault_id,
             fn_name: "debit",
@@ -5577,6 +5639,52 @@ fn setup_peer_vault(h: &Harness, admin: &Address) -> (Address, VaultClient<'stat
         .register(Vault, (admin.clone(), BPS_DENOMINATOR, 0u32));
     let client = VaultClient::new(&h.env, &id);
     (id, client)
+}
+
+/// A contract that shares the vault's admin so it passes the trusted-peer
+/// check, but holds no tokens. It calls `credit_from_vault` directly to try to
+/// mint an unbacked balance for an attacker (#212).
+#[soroban_sdk::contract]
+struct UnbackedPeerVault;
+
+#[soroban_sdk::contractimpl]
+impl UnbackedPeerVault {
+    pub fn __constructor(env: Env, admin: Address) {
+        env.storage().instance().set(&0u32, &admin);
+    }
+
+    pub fn admin(env: Env) -> Result<Address, Error> {
+        Ok(env.storage().instance().get(&0u32).unwrap())
+    }
+
+    pub fn credit(env: Env, target: Address, user: Address, token: Address, amount: i128) -> i128 {
+        let vault = VaultClient::new(&env, &target);
+        vault.credit_from_vault(&env.current_contract_address(), &user, &token, &amount)
+    }
+}
+
+#[test]
+fn trusted_peer_cannot_credit_an_unbacked_balance() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let fake_id = h.env.register(UnbackedPeerVault, (admin.clone(),));
+    let fake = UnbackedPeerVaultClient::new(&h.env, &fake_id);
+    let victim = funded_user(&h, 10_000);
+    let attacker = Address::generate(&h.env);
+    h.vault.deposit(&victim, &h.token, &5_000);
+    h.vault.set_trusted_vault(&fake_id, &true);
+    assert!(h.vault.trusted_vault(&fake_id));
+
+    // Without the #212 fix this call credited the attacker with no tokens
+    // moving, and the attacker could then withdraw the victim's deposit.
+    assert!(fake
+        .try_credit(&h.vault_id, &attacker, &h.token, &5_000)
+        .is_err());
+
+    assert_eq!(h.vault.balance(&attacker, &h.token), 0);
+    assert_eq!(h.vault.balance(&victim, &h.token), 5_000);
+    assert_eq!(h.token_client.balance(&h.vault_id), 5_000);
+    assert!(h.vault.try_withdraw(&attacker, &h.token, &5_000).is_err());
 }
 
 #[test]

@@ -169,7 +169,17 @@ export const Error = {
   /**
    * The accepting address is not the proposed merchant owner (#219).
    */
-  137 : { message: "NotPendingMerchantOwner" }
+  137 : { message: "NotPendingMerchantOwner" },
+  /**
+   * `soft_delete_plan` was given an empty reason or one longer than
+   * `MAX_TOMBSTONE_REASON_LEN` bytes (#218).
+   */
+  138 : { message: "InvalidTombstoneReason" },
+  /**
+   * `soft_delete_plan` was called for a plan that is already soft-deleted,
+   * or `set_plan_active(true)` tried to reactivate one (#218).
+   */
+  139 : { message: "PlanSoftDeleted" }
 }
 
 /**
@@ -438,6 +448,29 @@ export interface PlanDeletedEvent {
      * mandate on the plan is cancelled.
      */
     remaining?: number;
+  };
+}
+
+/**
+ * Emitted when a merchant soft-deletes a plan (#218): the plan stops taking
+ * new subscribers and cannot be reactivated, while its record stays readable
+ * for existing mandates and history. Existing mandates keep charging.
+ */
+export interface PlanSoftDeletedEvent {
+  name: "PlanSoftDeleted";
+  data: {
+    /**
+     * Merchant that owned the plan.
+     */
+    merchant: string;
+    /**
+     * Plan that was soft-deleted.
+     */
+    plan_id: bigint;
+    /**
+     * Merchant-supplied reason for retiring the plan.
+     */
+    reason?: string;
   };
 }
 
@@ -742,6 +775,21 @@ export interface PlanMinimumCommitmentSetEvent {
 }
 
 /**
+ * Why and when a plan was soft-deleted (#218). Returned by
+ * `plan_tombstone(plan_id)` while the plan exists.
+ */
+export interface PlanTombstone {
+  /**
+   * Merchant-supplied reason for retiring the plan.
+   */
+  reason: string;
+  /**
+   * Ledger sequence at which the plan was soft-deleted.
+   */
+  deleted_at_ledger: number;
+}
+
+/**
  * A merchant-published charge template. Its billing terms are immutable:
  * changing price, period or keeper tip requires publishing a new plan so
  * existing mandates can never be repriced under a subscriber. The merchant
@@ -918,5 +966,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanRenamedEvent | PlansCreatedEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanPartialChargeSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
+    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanSoftDeletedEvent | PlanRenamedEvent | PlansCreatedEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanPartialChargeSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
     

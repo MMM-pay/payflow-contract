@@ -321,6 +321,21 @@ fn plan_deleted_layout() {
 }
 
 #[test]
+fn plan_soft_deleted_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_soft_deleted",
+        super::PlanSoftDeleted::spec_xdr(),
+        &super::PlanSoftDeleted {
+            merchant: address(&env),
+            plan_id: 7,
+            reason: String::from_str(&env, "superseded by v2"),
+        },
+    );
+}
+
+#[test]
 fn plan_expiry_set_layout() {
     let env = Env::default();
     snapshot(

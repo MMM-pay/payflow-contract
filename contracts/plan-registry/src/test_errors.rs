@@ -44,6 +44,8 @@ fn every_error_code_is_in_the_plan_registry_range() {
         (Error::InvalidSetupFee, 35),
         (Error::MerchantOwnerProposalNotFound, 36),
         (Error::NotPendingMerchantOwner, 37),
+        (Error::InvalidTombstoneReason, 38),
+        (Error::PlanSoftDeleted, 39),
     ];
 
     let mut seen = std::vec::Vec::new();

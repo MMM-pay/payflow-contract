@@ -1,4 +1,4 @@
-import {Error, ContractHealth, Profile, Plan, PlanListing, PlanParams, UpgradeRecord, PlanChargeTerms, ContractEvent} from './types.js';
+import {Error, ContractHealth, Profile, Plan, PlanListing, PlanParams, PlanTombstone, UpgradeRecord, PlanChargeTerms, ContractEvent} from './types.js';
 import {Result, Spec, AssembledTransaction, Client as ContractClient, ClientOptions as ContractClientOptions, MethodOptions, ExternalExecutableRef} from '@stellar/stellar-sdk/contract';
 import {Address, xdr} from '@stellar/stellar-sdk';
 
@@ -99,6 +99,38 @@ export interface Client {
    * [`Error::NotInitialized`] if no subscription contra
    */
   delete_plan(args: { merchant: string | Address; plan_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<number, Error>>>;
+  /**
+   * Retire a plan without removing it (#218).
+   *
+   * Sets `Plan.active` to `false` so new subscriptions fail with
+   * `PlanInactive`, keeps the plan record and indexes readable, and leaves
+   * open mandates chargeable. The reason and current ledger are stored under
+   * `DataKey::PlanTombstone`; use [`PlanRegistry::plan_tombstone`] to read
+   * them. A soft-deleted plan cannot be reactivated, and `delete_plan`
+   * remains the hard delete.
+   *
+   * # Auth
+   * Requires authorization from `merchant`.
+   *
+   * # Events
+   * Emits [`PlanSoftDeleted`].
+   *
+   * # Errors
+   * Returns [`Error::PlanNotFound`] if the plan does not exist,
+   * [`Error::NotPlanOwner`] if `merchant` does not own it,
+   * [`Error::InvalidTombstoneReason`] if `reason` is empty or longer than
+   * `MAX_TOMBSTONE_REASON_LEN` bytes, or [`Error::PlanSoftDeleted`] if the
+   * plan is already soft-deleted.
+   */
+  soft_delete_plan(args: { merchant: string | Address; plan_id: bigint; reason: string }, options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
+  /**
+   * The tombstone of a soft-deleted plan, or `null` when the plan was not
+   * soft-deleted (#218).
+   *
+   * # Errors
+   * Returns [`Error::PlanNotFound`] if the plan does not exist.
+   */
+  plan_tombstone(args: { plan_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<PlanTombstone | null, Error>>>;
   /**
    * Alias for [`PlanRegistry::plan_charges_paused`].
    */
@@ -839,6 +871,8 @@ export class Client extends ContractClient {
     list_plans : this.txFromJson<Array<PlanListing>>,
     create_plan : this.txFromJson<Result<bigint, Error>>,
     delete_plan : this.txFromJson<Result<number, Error>>,
+    soft_delete_plan : this.txFromJson<Result<null, Error>>,
+    plan_tombstone : this.txFromJson<Result<PlanTombstone | null, Error>>,
     plan_paused : this.txFromJson<Result<boolean, Error>>,
     set_profile : this.txFromJson<Result<null, Error>>,
     token_plans : this.txFromJson<Array<bigint>>,
@@ -899,6 +933,12 @@ export class Client extends ContractClient {
    */
   planDeletedEventFilter(topicValues?: { merchant?: string | Address; plan_id?: bigint }): string[] {
     return this.spec.eventTopicFilter("PlanDeleted", topicValues);
+  }
+  /**
+   * Build a topics filter row for the "PlanSoftDeleted" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.
+   */
+  planSoftDeletedEventFilter(topicValues?: { merchant?: string | Address; plan_id?: bigint }): string[] {
+    return this.spec.eventTopicFilter("PlanSoftDeleted", topicValues);
   }
   /**
    * Build a topics filter row for the "PlanRenamed" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.

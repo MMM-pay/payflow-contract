@@ -47,9 +47,15 @@ These are understood tradeoffs, not undiscovered bugs:
   `charge_batch`, which settles what anyone could settle with `charge`, and set
   the batch limit. A compromised operator key cannot move funds elsewhere; the
   admin revokes it with `remove_operator`.
-- **Vault admin.** The vault admin can repoint `set_subscription` to a different
-  contract. A malicious admin could point it at a contract that drains balances.
-  Production deployment must place both admin keys behind a multisig.
+- **Vault admin.** `set_subscription` is one-time fixed wiring (#212): once a
+  subscription contract is recorded, a second call fails with
+  `SubscriptionAlreadySet`, so a compromised vault admin cannot point debits at
+  a contract they control. The admin can still change non-custodial
+  configuration (allowlists, deposit caps, minimum balance, snapshot interval,
+  large-withdrawal threshold), release reserves with `emergency_withdraw`
+  (which moves no tokens and only makes the subscriber's own balance
+  withdrawable), and replace the contract code with `upgrade_wasm`. Production
+  deployment must place both admin keys behind a multisig.
 - **No reentrancy guard.** The contracts call out to a SEP-41 token during
   `debit`. State is written before the transfer in every path, so a malicious
   token cannot observe stale balances, but a hostile token contract can still
@@ -92,6 +98,43 @@ These are understood tradeoffs, not undiscovered bugs:
   (`MIN_PERIOD`) so skew cannot meaningfully accelerate billing.
 
 ## Externally visible behaviour changes
+
+### Vault admin has no path to subscriber funds; subscription wiring is fixed (#212)
+
+Every vault admin entry point is now tested to move no tokens and change no
+subscriber balance: `set_subscription`, `set_allowlist_enabled`,
+`set_token_allowed`, `set_allowed_tokens`, `set_trusted_vault`,
+`set_deposit_cap`, `set_min_balance`, `set_snapshot_interval`,
+`set_large_withdrawal_threshold`, `emergency_withdraw`, `propose_admin`,
+`accept_admin` and `upgrade_wasm`. Two admin paths that could move funds were
+closed:
+
+- **`set_subscription` is fixed after the first wiring.** It now fails with
+  the new error `SubscriptionAlreadySet` (235) when a subscription contract is
+  already configured. Previously an admin could repoint the vault at a
+  contract they controlled and call its debit path to drain balances. A vault
+  deployed without a subscription can still set it once; a vault already
+  wired keeps its original pointer. Clients that previously replaced the
+  subscription address must deploy a new vault or hand off to a new deployment;
+  there is no in-place repoint.
+- **`credit_from_vault` pulls and verifies the tokens.** It used to trust any
+  trusted peer vault and credit a balance without checking that tokens arrived,
+  so a same-admin contract could mint an unbacked balance and withdraw other
+  subscribers' deposits. It now calls `transfer_in` and credits only after the
+  vault's token balance grows by exactly `amount`. `transfer_between_vaults`
+  pre-authorizes the destination's nested `token.transfer` with
+  `authorize_as_current_contract` before calling `credit_from_vault`; a source
+  vault that does not pre-authorize fails instead of leaving the destination
+  underfunded. Vaults that use cross-vault transfers must be upgraded together,
+  because an old source vault does not pre-authorize the new destination pull.
+  A trusted peer that shares the admin and holds no tokens can no longer credit
+  an arbitrary address.
+
+Regression tests: `admin_has_no_path_to_user_funds`,
+`admin_cannot_repoint_subscription_or_move_funds`,
+`set_subscription_is_fixed_after_the_first_wiring`,
+`subscription_pointer_cannot_be_replaced_and_only_wired_contract_debits` and
+`trusted_peer_cannot_credit_an_unbacked_balance`.
 
 ### Cancelled mandates are explicitly rejected by charge (#270)
 

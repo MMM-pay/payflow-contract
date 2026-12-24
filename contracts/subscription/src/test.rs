@@ -2927,22 +2927,28 @@ fn charge_falls_back_when_registry_lacks_plan_charge_terms() {
         (w.registry.address.clone(),),
     );
     let admin = Address::generate(&w.env);
+    // `set_subscription` is one-time fixed wiring (#212), so this second
+    // subscription gets its own vault instead of repointing the shared one.
+    let vault_id = w.env.register(Vault, (admin.clone(), 10_000u32, 17_280u32));
+    let vault = RealVaultClient::new(&w.env, &vault_id);
     let sub_id = w.env.register(
         Subscription,
         (
             admin,
             legacy,
-            w.vault.address.clone(),
+            vault_id.clone(),
             FEE_BPS,
             w.fee_to.clone(),
             0u32,
         ),
     );
     let sub = SubscriptionClient::new(&w.env, &sub_id);
-    w.vault.set_subscription(&sub_id);
+    vault.set_subscription(&sub_id);
 
     let plan_id = w.plan();
-    let user = w.subscriber(100_000);
+    let user = Address::generate(&w.env);
+    w.minter.mint(&user, &200_000);
+    vault.deposit(&user, &w.token, &100_000);
     let id = sub.subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
 
     let result = sub.charge(&w.keeper, &id);
@@ -3745,7 +3751,6 @@ fn fee_paid_to_address() {
     let registry = RegistryClient::new(&env, &registry_id);
     let vault_id = env.register(Vault, (admin.clone(), 10_000u32, 17_280u32));
     let vault = RealVaultClient::new(&env, &vault_id);
-    vault.set_subscription(&Address::generate(&env));
 
     let sub_id = env.register(
         Subscription,
@@ -12847,6 +12852,41 @@ fn deleting_a_plan_needs_only_the_merchants_signature() {
         }])
         .delete_plan(&w.merchant, &plan);
     assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Cancelled);
+}
+
+#[test]
+fn soft_deleting_a_plan_keeps_existing_mandates_chargeable() {
+    let w = world();
+    let plan = w.plan();
+    let user = w.subscriber(100_000);
+    let mandate = w
+        .sub
+        .subscribe(&user, &plan, &w.token, &0, &0, &None::<Address>);
+    let reason = String::from_str(&w.env, "retired plan");
+
+    w.registry.soft_delete_plan(&w.merchant, &plan, &reason);
+    assert_eq!(
+        w.registry.plan_tombstone(&plan),
+        Some(payflow_plan_registry::PlanTombstone {
+            reason: reason.clone(),
+            deleted_at_ledger: w.env.ledger().sequence(),
+        })
+    );
+    assert!(!w.registry.get_plan(&plan).active);
+
+    // New sign-ups are rejected with the same error as any inactive plan.
+    let new_user = w.subscriber(100_000);
+    assert_eq!(
+        w.sub
+            .try_subscribe(&new_user, &plan, &w.token, &0, &0, &None::<Address>),
+        Err(Ok(Error::PlanInactive))
+    );
+
+    // The mandate opened before the soft delete keeps charging normally.
+    let merchant_before = w.token_client.balance(&w.merchant);
+    w.sub.charge(&w.keeper, &mandate);
+    assert_eq!(w.sub.get_mandate(&mandate).charges_made, 1);
+    assert!(w.token_client.balance(&w.merchant) > merchant_before);
 }
 
 #[test]

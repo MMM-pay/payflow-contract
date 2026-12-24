@@ -103,6 +103,7 @@ declare -A allowlist_plan_registry=(
     [plan_expiry_ledger]=1  # view (#479)
     [plan_expired]=1  # view (#479)
     [plan_metadata]=1  # view (#474)
+    [plan_tombstone]=1  # view (#218)
     [health]=1  # view
     [next_plan_id]=1
     [admin]=1
