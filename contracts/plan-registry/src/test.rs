@@ -7330,7 +7330,7 @@ fn accept_merchant_owner_pages_until_proposal_consumed() {
 
 /// #219: only the proposed new owner may accept a catalogue transfer.
 #[test]
-fn accept_merchant_owner_rejects_wrong_signer() {
+fn accept_merchant_owner_wrong_signer_rejected() {
     let (env, client, _admin) = setup();
     let merchant = Address::generate(&env);
     let new_owner = Address::generate(&env);
