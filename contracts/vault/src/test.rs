@@ -1383,6 +1383,220 @@ fn fee_on_transfer_debit_is_rejected_and_state_unchanged() {
     assert_eq!(h.test_token.balance(&h.vault_id), 3_800);
 }
 
+/// Everything a `debit_split` can change, so a rejected call can be compared
+/// with the state before it as a whole (#208).
+#[derive(Debug, PartialEq)]
+struct SplitState {
+    vault_balance: i128,
+    reserved: i128,
+    reserved_total: i128,
+    debitable: i128,
+    merchant: i128,
+    fee_to: i128,
+    vault_tokens: i128,
+}
+
+struct SplitCase<'a> {
+    h: FailingTokenHarness<'a>,
+    user: Address,
+    merchant: Address,
+    fee_to: Address,
+}
+
+/// A subscriber with `5_000` in the vault, `1_000` of it reserved for `MANDATE_A`,
+/// under a `2_000` spend limit. Two `1_500` charges do not fit in that limit, so a
+/// rejected attempt that still counted against it would show.
+fn split_case() -> SplitCase<'static> {
+    let h = setup_failing_token();
+    let user = Address::generate(&h.env);
+    h.test_token.mint(&user, &5_000);
+    h.vault.deposit(&user, &h.token, &5_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &1_000);
+    h.vault
+        .set_spend_limit(&user, &h.token, &2_000, &THIRTY_DAYS);
+    SplitCase {
+        user,
+        merchant: Address::generate(&h.env),
+        fee_to: Address::generate(&h.env),
+        h,
+    }
+}
+
+impl SplitCase<'_> {
+    fn state(&self) -> SplitState {
+        let (vault, user, token) = (&self.h.vault, &self.user, &self.h.token);
+        SplitState {
+            vault_balance: vault.balance(user, token),
+            reserved: vault.reserved(user, token, &MANDATE_A),
+            reserved_total: vault.reserved_total(user, token),
+            debitable: vault.debitable(user, token, &MANDATE_A),
+            merchant: self.h.test_token.balance(&self.merchant),
+            fee_to: self.h.test_token.balance(&self.fee_to),
+            vault_tokens: self.h.test_token.balance(&self.h.vault_id),
+        }
+    }
+
+    /// Settle through `debit_split`, or `debit_split_mandate` for `MANDATE_A`.
+    /// `Err(Some(_))` is a typed vault error, `Err(None)` a host failure such
+    /// as a trapped token transfer or a missing authorization.
+    fn split(&self, for_mandate: bool, share: i128, fee: i128) -> Result<(), Option<Error>> {
+        let (vault, user, token) = (&self.h.vault, &self.user, &self.h.token);
+        let result = if for_mandate {
+            vault.try_debit_split_mandate(
+                user,
+                token,
+                &MANDATE_A,
+                &self.merchant,
+                &share,
+                &self.fee_to,
+                &fee,
+            )
+        } else {
+            vault.try_debit_split(user, token, &self.merchant, &share, &self.fee_to, &fee)
+        };
+        match result {
+            Ok(_) => Ok(()),
+            Err(Ok(error)) => Err(Some(error)),
+            Err(Err(_)) => Err(None),
+        }
+    }
+
+    /// The same charge goes through once the fault is gone, paying both legs.
+    fn assert_retry_pays_both(&self, for_mandate: bool, share: i128, fee: i128) {
+        assert_eq!(self.split(for_mandate, share, fee), Ok(()));
+        let after = self.state();
+        assert_eq!(after.vault_balance, 5_000 - share - fee);
+        assert_eq!(after.vault_tokens, 5_000 - share - fee);
+        assert_eq!(after.debitable, 2_000 - share - fee);
+        assert_eq!((after.merchant, after.fee_to), (share, fee));
+    }
+}
+
+#[test]
+fn a_failed_transfer_in_either_split_leg_rolls_back_both() {
+    for for_mandate in [false, true] {
+        for fee_leg_fails in [false, true] {
+            let c = split_case();
+            let before = c.state();
+            let refused = if fee_leg_fails {
+                &c.fee_to
+            } else {
+                &c.merchant
+            };
+            c.h.test_token.set_fail_transfers_to(refused, &true);
+
+            // When the fee leg is the one that fails, the merchant has already
+            // been paid inside the call: that payment must be undone too.
+            assert_eq!(c.split(for_mandate, 1_200, 300), Err(None));
+            assert!(c.h.env.events().all().events().is_empty());
+            assert_eq!(
+                c.state(),
+                before,
+                "for_mandate={for_mandate} fee_leg_fails={fee_leg_fails}"
+            );
+
+            c.h.test_token.set_fail_transfers_to(refused, &false);
+            c.assert_retry_pays_both(for_mandate, 1_200, 300);
+        }
+    }
+}
+
+#[test]
+fn a_short_paid_split_leg_rolls_back_both() {
+    // A 1% transfer fee rounds down to nothing below 100, so with shares of
+    // (50, 300) only the fee leg arrives short, after the merchant leg was
+    // paid exactly. With (300, 50) the merchant leg is the short one.
+    for for_mandate in [false, true] {
+        for (share, fee) in [(300, 50), (50, 300)] {
+            let c = split_case();
+            let before = c.state();
+            c.h.test_token.set_transfer_fee_bps(&100);
+
+            assert_eq!(
+                c.split(for_mandate, share, fee),
+                Err(Some(Error::UnexpectedTransferAmount))
+            );
+            assert!(c.h.env.events().all().events().is_empty());
+            assert_eq!(
+                c.state(),
+                before,
+                "for_mandate={for_mandate} share={share} fee={fee}"
+            );
+            assert_eq!(c.h.test_token.balance(&c.h.token_admin), 0);
+
+            c.h.test_token.set_transfer_fee_bps(&0);
+            c.assert_retry_pays_both(for_mandate, share, fee);
+        }
+    }
+}
+
+#[test]
+fn a_split_whose_total_is_refused_pays_neither_leg() {
+    // Each leg fits on its own; only the total is over the spend limit. The
+    // merchant must not be paid just because its share would have fitted.
+    for for_mandate in [false, true] {
+        let c = split_case();
+        let before = c.state();
+        assert_eq!(
+            c.split(for_mandate, 1_500, 501),
+            Err(Some(Error::SpendLimitExceeded))
+        );
+        assert_eq!(c.state(), before);
+        c.assert_retry_pays_both(for_mandate, 1_500, 500);
+    }
+}
+
+#[test]
+fn an_unauthorized_split_pays_neither_leg() {
+    for for_mandate in [false, true] {
+        let c = split_case();
+        let before = c.state();
+        let (user, token) = (&c.user, &c.h.token);
+
+        // Neither the subscriber, the payee nor nobody at all may settle:
+        // only the registered subscription contract.
+        for signer in [&c.user, &c.merchant] {
+            let (fn_name, args) = if for_mandate {
+                (
+                    "debit_split_mandate",
+                    (
+                        user,
+                        token,
+                        MANDATE_A,
+                        &c.merchant,
+                        1_200i128,
+                        &c.fee_to,
+                        300i128,
+                    )
+                        .into_val(&c.h.env),
+                )
+            } else {
+                (
+                    "debit_split",
+                    (user, token, &c.merchant, 1_200i128, &c.fee_to, 300i128).into_val(&c.h.env),
+                )
+            };
+            c.h.env.mock_auths(&[MockAuth {
+                address: signer,
+                invoke: &MockAuthInvoke {
+                    contract: &c.h.vault_id,
+                    fn_name,
+                    args,
+                    sub_invokes: &[],
+                },
+            }]);
+            assert_eq!(c.split(for_mandate, 1_200, 300), Err(None));
+            assert_eq!(c.state(), before);
+        }
+        c.h.env.set_auths(&[]);
+        assert_eq!(c.split(for_mandate, 1_200, 300), Err(None));
+        assert_eq!(c.state(), before);
+
+        c.h.env.mock_all_auths();
+        c.assert_retry_pays_both(for_mandate, 1_200, 300);
+    }
+}
+
 // ----- per-token deposit cap (#104) -----
 //
 // While the protocol is unaudited, the cost of a bug grows with the amount
