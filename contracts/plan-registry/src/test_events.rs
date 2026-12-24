@@ -366,3 +366,33 @@ fn plan_metadata_updated_layout() {
         },
     );
 }
+
+#[test]
+fn plan_trial_period_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_trial_period_set",
+        super::PlanTrialPeriodSet::spec_xdr(),
+        &super::PlanTrialPeriodSet {
+            merchant: address(&env),
+            plan_id: 7,
+            trial_period_secs: 604_800,
+        },
+    );
+}
+
+#[test]
+fn plan_setup_fee_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_setup_fee_set",
+        super::PlanSetupFeeSet::spec_xdr(),
+        &super::PlanSetupFeeSet {
+            merchant: address(&env),
+            plan_id: 7,
+            setup_fee: 2_500,
+        },
+    );
+}

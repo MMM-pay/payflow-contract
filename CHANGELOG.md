@@ -16,7 +16,7 @@ change the contract interface.
   entry points `set_plan_trial_period`, `set_plan_setup_fee`,
   `plan_trial_period` and `plan_setup_fee`, with events `PlanTrialPeriodSet`
   and `PlanSetupFeeSet`; `PlanCreated` now carries both fields. A negative or
-  overflow-inducing setup fee returns `InvalidSetupFee` (134). The
+  overflow-inducing setup fee returns `InvalidSetupFee` (135). The
   subscription contract freezes both into each mandate at sign-up: the trial
   delays the first charge, and the setup fee is added to that first charge
   once. `Subscribed` carries both fields, and `mandate_trial_period` /

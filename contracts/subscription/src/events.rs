@@ -42,6 +42,12 @@ pub struct Subscribed {
     /// First ledger sequence at which the mandate may be charged (#508), or
     /// `None` when the mandate is active from creation.
     pub start_ledger: Option<u32>,
+    /// Free trial length in seconds frozen from the plan (#217). `0` means no
+    /// trial, so `next_charge` equals the start time.
+    pub trial_period_secs: u64,
+    /// One-time setup fee frozen from the plan (#217), added to the first
+    /// charge. `0` means none.
+    pub setup_fee: i128,
 }
 
 /// Emitted when a batch of mandates is opened in a single call by

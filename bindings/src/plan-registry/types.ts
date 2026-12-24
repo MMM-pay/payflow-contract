@@ -153,10 +153,15 @@ export const Error = {
    */
   133 : { message: "SubscriptionCallFailed" },
   /**
+   * `set_plan_expiry` was given an expiry ledger that is not in the
+   * future: the plan would already be expired (#479).
+   */
+  134 : { message: "InvalidExpiryLedger" },
+  /**
    * A plan setup fee is negative, or adding it to the plan amount would
    * overflow `i128` (#217).
    */
-  134 : { message: "InvalidSetupFee" }
+  135 : { message: "InvalidSetupFee" }
 }
 
 /**
@@ -305,6 +310,30 @@ export interface PlanListing {
 }
 
 /**
+ * Hashes of a plan's off-chain presentation metadata (#474): the display
+ * name, description and image a frontend shows for the plan, pinned by
+ * their SHA-256 digests so a subscriber can check that what they are shown
+ * is what the merchant published. Each hash is optional and fixed at 32
+ * bytes, so the stored entry is bounded however large the off-chain
+ * content is. The contract stores and announces the hashes only; it does
+ * not fetch or verify the content behind them.
+ */
+export interface PlanMetadata {
+  /**
+   * SHA-256 of the plan's description, if the merchant published one.
+   */
+  description_hash: Uint8Array | null;
+  /**
+   * SHA-256 of the plan's image, if the merchant published one.
+   */
+  image_hash: Uint8Array | null;
+  /**
+   * SHA-256 of the plan's display name, if the merchant published one.
+   */
+  name_hash: Uint8Array | null;
+}
+
+/**
  * A single contract upgrade record.
  */
 export interface UpgradeRecord {
@@ -429,6 +458,32 @@ export interface PlanDeletedEvent {
 }
 
 /**
+ * Emitted once, on the first successful `get_plan` at or after a plan's
+ * expiry ledger (#479), so indexers learn the plan has expired even though
+ * no transaction marks the moment itself. A subscribe attempt against the
+ * expired plan is rejected and rolled back, so it cannot carry this event;
+ * the next successful read emits it. Mandates opened before the expiry are
+ * unaffected and keep charging.
+ */
+export interface PlanExpiredEvent {
+  name: "PlanExpired";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan that has expired.
+     */
+    plan_id: bigint;
+    /**
+     * Ledger sequence at which the plan stopped accepting new subscribers.
+     */
+    expiry_ledger?: number;
+  };
+}
+
+/**
  * Emitted when a merchant renames a plan.
  */
 export interface PlanRenamedEvent {
@@ -456,6 +511,29 @@ export interface PlansCreatedEvent {
      * IDs of the created plans, in request order.
      */
     plan_ids?: Array<bigint>;
+  };
+}
+
+/**
+ * Emitted when a merchant sets, moves or clears a plan's expiry ledger
+ * (#479). `None` means the plan no longer expires.
+ */
+export interface PlanExpirySetEvent {
+  name: "PlanExpirySet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose expiry changed.
+     */
+    plan_id: bigint;
+    /**
+     * Ledger sequence at which the plan stops accepting new subscribers,
+     * or `None` when the expiry was cleared.
+     */
+    expiry_ledger?: number | null;
   };
 }
 
@@ -634,6 +712,37 @@ export interface PlanTrialPeriodSetEvent {
      * New free trial length in seconds. `0` disables the trial.
      */
     trial_period_secs?: bigint;
+  };
+}
+
+/**
+ * Emitted when a merchant publishes or replaces a plan's metadata hashes
+ * (#474), carrying the complete new set so an indexer needs no follow-up
+ * read. A `None` hash means that piece of metadata is not published.
+ */
+export interface PlanMetadataUpdatedEvent {
+  name: "PlanMetadataUpdated";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose metadata changed.
+     */
+    plan_id: bigint;
+    /**
+     * SHA-256 of the plan's display name, if published.
+     */
+    name_hash?: Uint8Array | null;
+    /**
+     * SHA-256 of the plan's description, if published.
+     */
+    description_hash?: Uint8Array | null;
+    /**
+     * SHA-256 of the plan's image, if published.
+     */
+    image_hash?: Uint8Array | null;
   };
 }
 
@@ -905,5 +1014,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanRenamedEvent | PlansCreatedEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanPartialChargeSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
+    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanPartialChargeSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
     

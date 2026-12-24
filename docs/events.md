@@ -636,6 +636,8 @@ Emitted when a subscriber opens a new mandate against a plan.
 | `referral_bps` | `u32` |  | The referral rate frozen into this mandate, in basis points of the merchant's share. |
 | `minimum_commitment` | `u32` |  | Minimum number of billing periods frozen into this mandate. |
 | `start_ledger` | `Option<u32>` |  | First ledger sequence at which the mandate may be charged (#508), or `None` when the mandate is active from creation. |
+| `trial_period_secs` | `u64` |  | Free trial length in seconds frozen from the plan (#217). `0` means no trial, so `next_charge` equals the start time. |
+| `setup_fee` | `i128` |  | One-time setup fee frozen from the plan (#217), added to the first charge. `0` means none. |
 
 ### `SubscribedMany` (`subscribed_many`)
 

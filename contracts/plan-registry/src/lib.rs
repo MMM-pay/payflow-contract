@@ -87,7 +87,8 @@ pub use events::{
     ContractUpgraded, PlanCategoriesSet, PlanChargesPausedChanged, PlanCreated, PlanDeleted,
     PlanExpired, PlanExpirySet, PlanGracePeriodSet, PlanMetadataUpdated, PlanMinimumCommitmentSet,
     PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed,
-    PlanStatusChanged, PlanSuccessorSet, PlanTransferred, PlansCreated, ProfileUpdated,
+    PlanSetupFeeSet, PlanStatusChanged, PlanSuccessorSet, PlanTransferred, PlanTrialPeriodSet,
+    PlansCreated, ProfileUpdated,
 };
 pub use interfaces::SubscriptionContractClient;
 pub use payflow_shared::ContractHealth;
@@ -732,6 +733,8 @@ mod contract {
             p.remove(&DataKey::PlanExpiryLedger(plan_id));
             p.remove(&DataKey::PlanExpiryNotified(plan_id));
             p.remove(&DataKey::PlanMetadata(plan_id));
+            p.remove(&DataKey::PlanTrialPeriod(plan_id));
+            p.remove(&DataKey::PlanSetupFee(plan_id));
 
             // The plan's details travel with the call: the subscription
             // contract cannot read them back, because Soroban forbids

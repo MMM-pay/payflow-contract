@@ -64,4 +64,9 @@ pub enum DataKey {
     /// Missing means the merchant has not published any. A side key, not
     /// `Plan` fields, so plans stored before this existed still decode.
     PlanMetadata(u64),
+    /// Free trial length in seconds for a plan (#217). Missing means zero:
+    /// no trial.
+    PlanTrialPeriod(u64),
+    /// One-time setup fee for a plan (#217). Missing means zero: no fee.
+    PlanSetupFee(u64),
 }

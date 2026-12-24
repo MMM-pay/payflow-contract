@@ -307,3 +307,33 @@ pub struct PlanMetadataUpdated {
     /// SHA-256 of the plan's image, if published.
     pub image_hash: Option<BytesN<32>>,
 }
+
+/// Emitted when a merchant changes a plan's free trial length (#217). Only
+/// mandates opened after the change get the new trial.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTrialPeriodSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose trial length changed.
+    #[topic]
+    pub plan_id: u64,
+    /// New free trial length in seconds. `0` disables the trial.
+    pub trial_period_secs: u64,
+}
+
+/// Emitted when a merchant changes a plan's one-time setup fee (#217). Only
+/// mandates opened after the change get the new fee.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanSetupFeeSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose setup fee changed.
+    #[topic]
+    pub plan_id: u64,
+    /// New one-time setup fee in the token's smallest unit. `0` disables it.
+    pub setup_fee: i128,
+}

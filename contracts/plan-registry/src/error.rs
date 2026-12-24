@@ -93,6 +93,9 @@ pub enum Error {
     /// `set_plan_expiry` was given an expiry ledger that is not in the
     /// future: the plan would already be expired (#479).
     InvalidExpiryLedger = 134,
+    /// A plan setup fee is negative, or adding it to the plan amount would
+    /// overflow `i128` (#217).
+    InvalidSetupFee = 135,
 }
 
 impl From<Error> for ErrorCode {

@@ -897,6 +897,8 @@ mod contract {
                 referral_bps,
                 minimum_commitment,
                 start_ledger,
+                trial_period_secs,
+                setup_fee,
             }
             .publish(&env);
 
@@ -4206,6 +4208,28 @@ mod contract {
             match PlanRegistryClient::new(env, registry).try_plan_expiry_ledger(&plan_id) {
                 Ok(Ok(expiry)) => expiry,
                 _ => None,
+            }
+        }
+
+        /// The plan's free trial length in seconds (#217). Callers read the
+        /// plan first, so the plan is known to exist: a failure here means the
+        /// registry predates `plan_trial_period`, which is read as no trial so
+        /// the two contracts can be upgraded in either order.
+        fn read_plan_trial_period(env: &Env, registry: &Address, plan_id: u64) -> u64 {
+            match PlanRegistryClient::new(env, registry).try_plan_trial_period(&plan_id) {
+                Ok(Ok(seconds)) => seconds,
+                _ => 0,
+            }
+        }
+
+        /// The plan's one-time setup fee (#217). Callers read the plan first,
+        /// so the plan is known to exist: a failure here means the registry
+        /// predates `plan_setup_fee`, which is read as no fee so the two
+        /// contracts can be upgraded in either order.
+        fn read_plan_setup_fee(env: &Env, registry: &Address, plan_id: u64) -> i128 {
+            match PlanRegistryClient::new(env, registry).try_plan_setup_fee(&plan_id) {
+                Ok(Ok(fee)) => fee,
+                _ => 0,
             }
         }
 
