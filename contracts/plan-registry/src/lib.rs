@@ -161,12 +161,12 @@ mod contract {
         PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanExpired, PlanExpirySet,
         PlanGracePeriodSet, PlanListing, PlanMetadata, PlanMetadataUpdated,
         PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanParams, PlanPartialChargeSet,
-        PlanPreChargeNoticeSet, PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTransferred,
-        PlansCreated, Profile, ProfileUpdated, String, SubscriptionContractClient, Symbol,
-        UpgradeRecord, Vec, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_BATCH_PLANS, MAX_CATEGORIES,
-        MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE,
-        MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_URL_LEN,
-        MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
+        PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet, PlanStatusChanged, PlanSuccessorSet,
+        PlanTransferred, PlanTrialPeriodSet, PlansCreated, Profile, ProfileUpdated, String,
+        SubscriptionContractClient, Symbol, UpgradeRecord, Vec, INSTANCE_BUMP, INSTANCE_THRESHOLD,
+        MAX_BATCH_PLANS, MAX_CATEGORIES, MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS,
+        MAX_NAME_LEN, MAX_PAGE, MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN,
+        MAX_URL_LEN, MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
     };
     use payflow_common::{load_instance_or_err, load_or_err};
 
@@ -349,6 +349,8 @@ mod contract {
                 max_subscribers,
                 retry_window_ledgers,
                 allow_partial_charge: false,
+                trial_period_secs: 0,
+                setup_fee: 0,
             };
             let subscription = Self::read_subscription_contract(&env)?;
             Self::validate_plan(&env, &params, &subscription)?;
@@ -580,6 +582,125 @@ mod contract {
             }
             .publish(&env);
             Ok(())
+        }
+
+        /// Set a plan's free trial length in seconds (#217). Billing starts
+        /// `trial_period_secs` after the mandate's scheduled start, so `0`
+        /// disables the trial. The value is copied into each new mandate at
+        /// sign-up, so a change affects only mandates opened after it.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanTrialPeriodSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist, or
+        /// [`Error::NotPlanOwner`] if `merchant` does not own it.
+        pub fn set_plan_trial_period(
+            env: Env,
+            merchant: Address,
+            plan_id: u64,
+            trial_period_secs: u64,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
+            merchant.require_auth();
+
+            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+
+            let key = DataKey::PlanTrialPeriod(plan_id);
+            env.storage().persistent().set(&key, &trial_period_secs);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+
+            PlanTrialPeriodSet {
+                merchant,
+                plan_id,
+                trial_period_secs,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// The plan's free trial length in seconds (#217); `0` means none.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist.
+        pub fn plan_trial_period(env: Env, plan_id: u64) -> Result<u64, Error> {
+            let _ = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            Ok(env
+                .storage()
+                .persistent()
+                .get(&DataKey::PlanTrialPeriod(plan_id))
+                .unwrap_or(0))
+        }
+
+        /// Set a plan's one-time setup fee (#217), in the token's smallest
+        /// unit. The fee is added to each new mandate's first charge and `0`
+        /// disables it. The value is copied into each new mandate at sign-up,
+        /// so a change affects only mandates opened after it.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanSetupFeeSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidSetupFee`] if `setup_fee` is negative or
+        /// adding it to the plan amount overflows `i128`,
+        /// [`Error::PlanNotFound`] if the plan does not exist, or
+        /// [`Error::NotPlanOwner`] if `merchant` does not own it.
+        pub fn set_plan_setup_fee(
+            env: Env,
+            merchant: Address,
+            plan_id: u64,
+            setup_fee: i128,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
+            merchant.require_auth();
+
+            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+            if setup_fee < 0 || plan.amount.checked_add(setup_fee).is_none() {
+                return Err(Error::InvalidSetupFee);
+            }
+
+            let key = DataKey::PlanSetupFee(plan_id);
+            env.storage().persistent().set(&key, &setup_fee);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+
+            PlanSetupFeeSet {
+                merchant,
+                plan_id,
+                setup_fee,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// The plan's one-time setup fee (#217), in the token's smallest unit;
+        /// `0` means none.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist.
+        pub fn plan_setup_fee(env: Env, plan_id: u64) -> Result<i128, Error> {
+            let _ = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            let fee: i128 = env
+                .storage()
+                .persistent()
+                .get(&DataKey::PlanSetupFee(plan_id))
+                .unwrap_or(0);
+            Ok(fee)
         }
 
         /// Permanently delete a plan and cancel the mandates open against it
@@ -1892,6 +2013,9 @@ mod contract {
             if params.referral_bps > MAX_REFERRAL_BPS {
                 return Err(Error::ReferralBpsTooHigh);
             }
+            if params.setup_fee < 0 || params.amount.checked_add(params.setup_fee).is_none() {
+                return Err(Error::InvalidSetupFee);
+            }
             Self::validate_categories(&params.categories)?;
             if params.accepted_tokens.is_empty() {
                 return Err(Error::InvalidAcceptedTokens);
@@ -1961,6 +2085,17 @@ mod contract {
 
             let p = env.storage().persistent();
 
+            if params.trial_period_secs != 0 {
+                let key = DataKey::PlanTrialPeriod(id);
+                p.set(&key, &params.trial_period_secs);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            }
+            if params.setup_fee != 0 {
+                let key = DataKey::PlanSetupFee(id);
+                p.set(&key, &params.setup_fee);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            }
+
             for token in params.accepted_tokens.iter() {
                 let token_count_key = DataKey::TokenPlanCount(token.clone());
                 let token_count: u32 = p.get(&token_count_key).unwrap_or(0);
@@ -1987,6 +2122,8 @@ mod contract {
                 payout,
                 max_subscribers: params.max_subscribers,
                 retry_window_ledgers: params.retry_window_ledgers,
+                trial_period_secs: params.trial_period_secs,
+                setup_fee: params.setup_fee,
             }
             .publish(env);
 

@@ -692,6 +692,8 @@ mod contract {
 
             let registry: Address = Self::cfg_address(&env, DataKey::PlanRegistry)?;
             let plan = Self::read_plan(&env, &registry, plan_id)?;
+            let trial_period_secs = Self::read_plan_trial_period(&env, &registry, plan_id);
+            let setup_fee = Self::read_plan_setup_fee(&env, &registry, plan_id);
             if !Self::plan_accepts_token(&plan, &token) {
                 return Err(Error::TokenNotAccepted);
             }
@@ -745,9 +747,20 @@ mod contract {
             let Ok(Ok(unreserved)) = vault.try_unreserved_balance(&subscriber, &token) else {
                 return Err(Error::VaultCallFailed);
             };
-            if unreserved < plan.amount {
+            // The first debit is the plan price plus any one-time setup fee.
+            let first_debit = plan
+                .amount
+                .checked_add(setup_fee)
+                .ok_or(Error::AmountOverflow)?;
+            if unreserved < first_debit {
                 return Err(Error::InsufficientBalance);
             }
+
+            // A trial pushes the first charge out by its length. A schedule
+            // past u64::MAX is a schedule overflow, not an amount overflow.
+            let first_charge = start
+                .checked_add(trial_period_secs)
+                .ok_or(Error::ScheduleOverflow)?;
 
             // Freeze the plan's current grace window into this mandate. The
             // registry is the source of truth, and existing mandates never
@@ -790,7 +803,7 @@ mod contract {
                 amount: plan.amount,
                 period: plan.period,
                 created_at: now,
-                next_charge: start,
+                next_charge: first_charge,
                 last_charge: 0,
                 charges_made: 0,
                 max_charges,
@@ -825,6 +838,15 @@ mod contract {
             Self::write_mandate(&env, &mandate);
             if grace_period_secs != 0 {
                 Self::write_grace_period(&env, id, grace_period_secs);
+            }
+            // Freeze the plan's trial length and setup fee the same way
+            // (#217): both are read once at sign-up, so a later plan edit
+            // cannot change an open mandate's first charge.
+            if trial_period_secs != 0 {
+                Self::write_trial_period(&env, id, trial_period_secs);
+            }
+            if setup_fee != 0 {
+                Self::write_setup_fee(&env, id, setup_fee);
             }
             // Freeze the plan's retry window the same way (#343): the registry
             // is the source of truth at sign-up, and a later plan edit cannot
@@ -887,7 +909,7 @@ mod contract {
                 max_total,
                 amount: plan.amount,
                 period: plan.period,
-                next_charge: start,
+                next_charge: first_charge,
                 max_charges,
                 fee_bps,
                 keeper_bps,
@@ -1035,8 +1057,12 @@ mod contract {
             };
 
             // Determine the effective charge amount, applying metering (#35)
-            // and discount (#37) before the total-spend cap check.
-            let amount_due = Self::effective_charge_amount(env, &mandate);
+            // and discount (#37), then add any still-unpaid one-time setup fee
+            // (#217) before the total-spend cap check.
+            let pending_setup_fee = Self::read_setup_fee(env, mandate_id);
+            let amount_due = Self::effective_charge_amount(env, &mandate)
+                .checked_add(pending_setup_fee)
+                .ok_or(Error::AmountOverflow)?;
 
             // A charge that would cross the total-spend cap is not settled at
             // all: a partial debit would bill the subscriber for something the
@@ -1164,6 +1190,13 @@ mod contract {
             mandate.total_spent = next_total;
             mandate.last_charge = now;
             mandate.next_charge = next_charge;
+            // The setup fee is settled with this first charge; remove the
+            // entry so later cycles bill the normal price only (#217).
+            if pending_setup_fee != 0 {
+                env.storage()
+                    .persistent()
+                    .remove(&DataKey::MandateSetupFee(mandate_id));
+            }
 
             if completed {
                 mandate.status = MandateStatus::Completed;
@@ -1758,6 +1791,20 @@ mod contract {
             Ok(Self::read_mandate(&env, mandate_id)?.minimum_commitment)
         }
 
+        /// Free trial length in seconds frozen into this mandate at sign-up
+        /// (#217); `0` means no trial.
+        pub fn mandate_trial_period(env: Env, mandate_id: u64) -> Result<u64, Error> {
+            let _ = Self::read_mandate(&env, mandate_id)?;
+            Ok(Self::read_trial_period(&env, mandate_id))
+        }
+
+        /// One-time setup fee still owed by this mandate (#217); `0` means
+        /// none is configured or it has already been paid.
+        pub fn mandate_setup_fee(env: Env, mandate_id: u64) -> Result<i128, Error> {
+            let _ = Self::read_mandate(&env, mandate_id)?;
+            Ok(Self::read_setup_fee(&env, mandate_id))
+        }
+
         /// Whether `mandate_id` is inside the grace window it was opened with
         /// (#312), so a wallet can warn the subscriber before the mandate
         /// lapses.
@@ -2224,6 +2271,8 @@ mod contract {
             let p = env.storage().persistent();
             p.remove(&DataKey::Mandate(mandate_id));
             p.remove(&DataKey::MandateGracePeriod(mandate_id));
+            p.remove(&DataKey::MandateTrialPeriod(mandate_id));
+            p.remove(&DataKey::MandateSetupFee(mandate_id));
             p.remove(&DataKey::FirstFailedCharge(mandate_id));
             p.remove(&DataKey::ChargeNoticeSent(mandate_id));
             p.remove(&DataKey::PartialShortfall(mandate_id));
@@ -3001,18 +3050,24 @@ mod contract {
         /// charge cannot be marked failed and may still be retried.
         pub fn quote_charge(env: Env, mandate_id: u64) -> Result<ChargeQuote, Error> {
             let m = Self::read_mandate(&env, mandate_id)?;
-            let (fee, _tip, _referral, merchant_amount) = super::charge::split(&m)?;
+            let pending_setup_fee = Self::read_setup_fee(&env, mandate_id);
+            let quoted_amount = m
+                .amount
+                .checked_add(pending_setup_fee)
+                .ok_or(Error::AmountOverflow)?;
+            let (fee, _tip, _referral, merchant_amount) =
+                super::charge::split_amount(&m, quoted_amount)?;
             let now = env.ledger().timestamp();
             let chargeable = super::lifecycle::active_at(&m, now)
                 && super::lifecycle::ledger_active(&m, env.ledger().sequence())
                 && (m.max_charges == 0 || m.charges_made < m.max_charges)
-                && (m.max_total == 0 || m.total_spent.saturating_add(m.amount) <= m.max_total)
+                && (m.max_total == 0 || m.total_spent.saturating_add(quoted_amount) <= m.max_total)
                 && now >= m.next_charge
                 && !Self::plan_charges_paused(&env, m.plan_id)?;
             let retry_window_ledgers = Self::read_retry_window(&env, mandate_id);
 
             Ok(ChargeQuote {
-                amount: m.amount,
+                amount: quoted_amount,
                 fee,
                 merchant_amount,
                 due_at: m.next_charge,
@@ -3140,12 +3195,18 @@ mod contract {
         ) -> Result<ChargeSimulation, Error> {
             payflow_common::validate_address(&env, &keeper, Error::InvalidAddress)?;
             let mandate = Self::read_mandate(&env, mandate_id)?;
-            let (fee, tip, referral, merchant_amount) = super::charge::split(&mandate)?;
-            let fee_to = Self::cfg_address(&env, DataKey::FeeTo)?;
+            let pending_setup_fee = Self::read_setup_fee(&env, mandate_id);
+            let simulated_amount = mandate
+                .amount
+                .checked_add(pending_setup_fee)
+                .ok_or(Error::AmountOverflow)?;
+            let (fee, tip, referral, merchant_amount) =
+                super::charge::split_amount(&mandate, simulated_amount)?;
+            let fee_to: Address = Self::cfg_address(&env, DataKey::FeeTo)?;
             let now = env.ledger().timestamp();
             let next_total = mandate
                 .total_spent
-                .checked_add(mandate.amount)
+                .checked_add(simulated_amount)
                 .ok_or(Error::AmountOverflow)?;
             let within_cap = mandate.max_total == 0 || next_total <= mandate.max_total;
             let locally_chargeable = super::lifecycle::active_at(&mandate, now)
@@ -3162,7 +3223,7 @@ mod contract {
             Ok(ChargeSimulation {
                 subscriber: mandate.subscriber,
                 token: mandate.token,
-                amount: mandate.amount,
+                amount: simulated_amount,
                 payout: mandate.payout,
                 merchant_amount,
                 fee_to,
@@ -3793,10 +3854,14 @@ mod contract {
                 return Err(Error::NotPastDue);
             }
 
-            // Verify the vault cannot currently cover the charge.
+            // Verify the vault cannot currently cover the charge, including
+            // any still-unpaid one-time setup fee (#217).
             let vault_addr: Address = Self::cfg_address(&env, DataKey::Vault)?;
             let vault = VaultClient::new(&env, &vault_addr);
-            let charge_amount = Self::effective_charge_amount(&env, &mandate);
+            let pending_setup_fee = Self::read_setup_fee(&env, mandate_id);
+            let charge_amount = Self::effective_charge_amount(&env, &mandate)
+                .checked_add(pending_setup_fee)
+                .ok_or(Error::AmountOverflow)?;
             if vault.can_debit(
                 &mandate.subscriber,
                 &mandate.token,
@@ -4401,6 +4466,40 @@ mod contract {
         fn write_retry_window(env: &Env, id: u64, ledgers: u32) {
             let key = DataKey::MandateRetryWindow(id);
             env.storage().persistent().set(&key, &ledgers);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+        }
+
+        /// Free trial length in seconds frozen into a mandate (#217). Missing
+        /// means zero: no trial.
+        fn read_trial_period(env: &Env, id: u64) -> u64 {
+            env.storage()
+                .persistent()
+                .get(&DataKey::MandateTrialPeriod(id))
+                .unwrap_or(0)
+        }
+
+        fn write_trial_period(env: &Env, id: u64, trial_period_secs: u64) {
+            let key = DataKey::MandateTrialPeriod(id);
+            env.storage().persistent().set(&key, &trial_period_secs);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+        }
+
+        /// One-time setup fee still owed by a mandate (#217). Missing means
+        /// zero: none was configured or it has already been paid.
+        fn read_setup_fee(env: &Env, id: u64) -> i128 {
+            env.storage()
+                .persistent()
+                .get(&DataKey::MandateSetupFee(id))
+                .unwrap_or(0)
+        }
+
+        fn write_setup_fee(env: &Env, id: u64, setup_fee: i128) {
+            let key = DataKey::MandateSetupFee(id);
+            env.storage().persistent().set(&key, &setup_fee);
             env.storage()
                 .persistent()
                 .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);

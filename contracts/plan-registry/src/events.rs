@@ -44,6 +44,10 @@ pub struct PlanCreated {
     /// Ledgers after a charge falls due during which a failure may be retried
     /// before it is flagged (#343). `None` means the plan has no retry window.
     pub retry_window_ledgers: Option<u32>,
+    /// Free trial length in seconds (#217). `0` means no trial.
+    pub trial_period_secs: u64,
+    /// One-time setup fee added to the first charge (#217). `0` means none.
+    pub setup_fee: i128,
 }
 
 /// Emitted once after a successful `create_plans` batch. Individual

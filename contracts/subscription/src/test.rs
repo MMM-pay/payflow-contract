@@ -10901,6 +10901,8 @@ mod deterministic_ids {
                 max_subscribers,
                 retry_window_ledgers: None,
                 allow_partial_charge: false,
+                trial_period_secs: 0,
+                setup_fee: 0,
             }
         }
 

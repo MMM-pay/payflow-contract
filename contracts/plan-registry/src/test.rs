@@ -90,6 +90,8 @@ fn batch_plan(env: &Env, token: &Address, amount: i128, name: &str) -> PlanParam
         max_subscribers: 0,
         retry_window_ledgers: None,
         allow_partial_charge: false,
+        trial_period_secs: 0,
+        setup_fee: 0,
     }
 }
 

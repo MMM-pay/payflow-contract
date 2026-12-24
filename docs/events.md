@@ -65,6 +65,8 @@ Emitted when a merchant publishes a new plan.
 | `payout` | `Address` |  | Account that receives the merchant's share of each charge; defaults to the merchant itself. |
 | `max_subscribers` | `u32` |  | Seat cap frozen into the plan; 0 means unlimited. Carried in the event so indexers need no follow-up contract read. |
 | `retry_window_ledgers` | `Option<u32>` |  | Ledgers after a charge falls due during which a failure may be retried before it is flagged (#343). `None` means the plan has no retry window. |
+| `trial_period_secs` | `u64` |  | Free trial length in seconds (#217). `0` means no trial. |
+| `setup_fee` | `i128` |  | One-time setup fee added to the first charge (#217). `0` means none. |
 
 ### `PlanDeleted` (`plan_deleted`)
 
@@ -168,6 +170,16 @@ Emitted when a merchant renames a plan.
 | `plan_id` | `u64` | yes |  |
 | `name` | `String` |  |  |
 
+### `PlanSetupFeeSet` (`plan_setup_fee_set`)
+
+Emitted when a merchant changes a plan's one-time setup fee (#217). Only mandates opened after the change get the new fee.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose setup fee changed. |
+| `setup_fee` | `i128` |  | New one-time setup fee in the token's smallest unit. `0` disables it. |
+
 ### `PlanStatusChanged` (`plan_status_changed`)
 
 Emitted when a merchant activates or deactivates a plan.
@@ -197,6 +209,16 @@ Emitted when the proposed owner accepts and the plan becomes theirs. The plan mo
 | `merchant` | `Address` | yes |  |
 | `plan_id` | `u64` | yes |  |
 | `new_owner` | `Address` |  |  |
+
+### `PlanTrialPeriodSet` (`plan_trial_period_set`)
+
+Emitted when a merchant changes a plan's free trial length (#217). Only mandates opened after the change get the new trial.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose trial length changed. |
+| `trial_period_secs` | `u64` |  | New free trial length in seconds. `0` disables the trial. |
 
 ### `PlansCreated` (`plans_created`)
 

@@ -63,6 +63,23 @@ if (updated === source) {
   console.error(`No single-line Spec literal found in ${file}`);
   process.exit(1);
 }
-fs.writeFileSync(file, updated);
+// The generator also emits every `fromJson` method mapping on one line.
+// Keep one mapping per line so a growing contract never trips the
+// long-source-line malware rule.
+const wrapped = updated.replace(
+  /^(  public readonly fromJson = \{\n)    ([^\n]+)(\n  \};)/m,
+  (match, head, body, tail) => {
+    const fields = body.split(',  ');
+    const lines = fields.map((field, index) =>
+      `    ${field}${index < fields.length - 1 ? ',' : ''}`
+    );
+    return `${head}${lines.join('\n')}${tail}`;
+  }
+);
+if (wrapped === updated) {
+  console.error(`No single-line fromJson literal found in ${file}`);
+  process.exit(1);
+}
+fs.writeFileSync(file, wrapped);
 NODE
 done

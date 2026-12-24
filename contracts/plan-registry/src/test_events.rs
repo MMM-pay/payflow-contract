@@ -93,6 +93,8 @@ fn plan_created_layout() {
             payout: a.clone(),
             max_subscribers: 0,
             retry_window_ledgers: None,
+            trial_period_secs: 0,
+            setup_fee: 0,
         },
     );
 }
