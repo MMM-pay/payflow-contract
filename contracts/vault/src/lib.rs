@@ -48,6 +48,7 @@
 //! | `balance` | 0 | 0 | 1 (Balance) | 0 | |
 //! | `balances` | 0 | 0 | 1–20 (Balance) | 0 | At most 20 tokens; fails with TooManyTokens over cap |
 //! | `top_up_target` | 0 | 0 | 3 (Balance, ReservedTotal, Reserved) | 0 | |
+//! | `committed_vs_free_balance` | 0 | 0 | 2 (Balance, ReservedTotal) | 0 | |
 //! | `allowlist_enabled` | 1 (AllowlistEnabled) | 0 | 0 | 0 | |
 //! | `token_allowed` | 0 | 0 | 1 (TokenAllowed) | 0 | |
 //! | `can_deposit` | 1 (AllowlistEnabled) | 0 | 1 (TokenAllowed) | 0 | |
@@ -99,8 +100,8 @@ pub use events::{
 };
 pub use payflow_shared::ContractHealth;
 pub use types::{
-    BalanceSnapshot, DataKey, OperationWindow, ReserveUpdate, SpendLimit, SpendWindow,
-    UpgradeRecord,
+    BalanceSnapshot, CommittedVsFreeBalance, DataKey, OperationWindow, ReserveUpdate, SpendLimit,
+    SpendWindow, UpgradeRecord,
 };
 
 use soroban_sdk::{
@@ -175,17 +176,17 @@ pub const MAX_BALANCE_SNAPSHOTS: u32 = 64;
 #[allow(missing_docs)]
 mod contract {
     use super::{
-        contract, contractimpl, token, Address, BalanceSnapshot, BytesN, ContractExecutable,
-        ContractHealth, ContractUpgraded, CooldownWithdrawal, DataKey, Debit, DelegatedDeposit,
-        Deposit, DepositCapSet, EmergencyWithdraw, Env, Error, LargeWithdrawalThresholdSet,
-        MinBalanceSet, OperationWindow, OperatorSet, ReserveSet, ReserveUpdate,
-        SnapshotIntervalSet, SpendLimit, SpendWindow, String, TokenAllowlistUpdated, UpgradeRecord,
-        VaultTransfer, Vec, Withdraw, WithdrawTo, WithdrawalCosignerSet, BPS_DENOMINATOR,
-        DEFAULT_COOLDOWN_LEDGERS, DEFAULT_RESERVE_CAP_BPS, DEFAULT_SNAPSHOT_INTERVAL_LEDGERS,
-        INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_BALANCES_PER_CALL, MAX_BALANCE_SNAPSHOTS,
-        MAX_COOLDOWN_LEDGERS, MAX_RESERVE_UPDATES, MAX_SNAPSHOT_INTERVAL_LEDGERS,
-        MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP, PERSIST_THRESHOLD,
-        SNAPSHOT_RETENTION_LEDGERS, VAULT_OPERATION_WINDOW_SECS,
+        contract, contractimpl, token, Address, BalanceSnapshot, BytesN, CommittedVsFreeBalance,
+        ContractExecutable, ContractHealth, ContractUpgraded, CooldownWithdrawal, DataKey, Debit,
+        DelegatedDeposit, Deposit, DepositCapSet, EmergencyWithdraw, Env, Error,
+        LargeWithdrawalThresholdSet, MinBalanceSet, OperationWindow, OperatorSet, ReserveSet,
+        ReserveUpdate, SnapshotIntervalSet, SpendLimit, SpendWindow, String, TokenAllowlistUpdated,
+        UpgradeRecord, VaultTransfer, Vec, Withdraw, WithdrawTo, WithdrawalCosignerSet,
+        BPS_DENOMINATOR, DEFAULT_COOLDOWN_LEDGERS, DEFAULT_RESERVE_CAP_BPS,
+        DEFAULT_SNAPSHOT_INTERVAL_LEDGERS, INSTANCE_BUMP, INSTANCE_THRESHOLD,
+        MAX_BALANCES_PER_CALL, MAX_BALANCE_SNAPSHOTS, MAX_COOLDOWN_LEDGERS, MAX_RESERVE_UPDATES,
+        MAX_SNAPSHOT_INTERVAL_LEDGERS, MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP,
+        PERSIST_THRESHOLD, SNAPSHOT_RETENTION_LEDGERS, VAULT_OPERATION_WINDOW_SECS,
     };
     use payflow_common::load_instance_or_err;
 
@@ -1502,6 +1503,31 @@ mod contract {
         /// what `withdraw` and non-mandate debits can reach.
         pub fn unreserved_balance(env: Env, user: Address, token: Address) -> i128 {
             Self::read_balance(&env, &user, &token) - Self::read_reserved_total(&env, &user, &token)
+        }
+
+        /// A subscriber's total committed balance (locked for active mandates)
+        /// versus the part that is freely withdrawable.
+        ///
+        /// `committed` is `reserved_total(user, token)`: the sum of every
+        /// per-mandate reserve still held. A mandate that was cancelled and had
+        /// its reserve released with `set_reserve(..., 0)` contributes `0`, so
+        /// inactive/cancelled mandates are excluded. `free` is
+        /// `balance.saturating_sub(committed)`, so it can never underflow even
+        /// if `committed` ever exceeds `balance` (defensive; `set_reserve`
+        /// keeps `reserved_total <= balance`).
+        ///
+        /// This is a read-only view: it changes no state and emits no events.
+        pub fn committed_vs_free_balance(
+            env: Env,
+            user: Address,
+            token: Address,
+        ) -> CommittedVsFreeBalance {
+            let balance = Self::read_balance(&env, &user, &token);
+            let committed = Self::read_reserved_total(&env, &user, &token);
+            CommittedVsFreeBalance {
+                committed,
+                free: balance.saturating_sub(committed),
+            }
         }
 
         /// Whether `debit_mandate(user, token, mandate_id, _, amount)` would

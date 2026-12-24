@@ -3119,6 +3119,100 @@ fn reserves_are_scoped_to_user_and_token() {
 }
 
 // ---------------------------------------------------------------------------
+// Committed vs free balance: total locked for active mandates versus the part
+// that is freely withdrawable (#205).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn committed_vs_free_balance_happy_path() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &300);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_B, &200);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 500);
+    assert_eq!(split.free, 500);
+    assert_eq!(
+        split.committed + split.free,
+        h.vault.balance(&user, &h.token)
+    );
+}
+
+#[test]
+fn committed_vs_free_balance_zero_balance() {
+    let h = setup();
+    let user = Address::generate(&h.env);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 0);
+    assert_eq!(split.free, 0);
+}
+
+#[test]
+fn committed_vs_free_balance_no_active_mandates() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 0);
+    assert_eq!(split.free, 1_000);
+}
+
+#[test]
+fn committed_vs_free_balance_fully_committed() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &1_000);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 1_000);
+    assert_eq!(split.free, 0);
+}
+
+#[test]
+fn committed_vs_free_balance_multiple_active_mandates() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &100);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_B, &200);
+    h.vault.set_reserve(&user, &h.token, &3u64, &300);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 600);
+    assert_eq!(split.free, 400);
+}
+
+#[test]
+fn committed_vs_free_balance_excludes_released_cancelled_mandates() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &400);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_B, &300);
+
+    // Mandate B is cancelled: the subscriber releases its reserve, so it no
+    // longer counts toward the committed balance.
+    h.vault.set_reserve(&user, &h.token, &MANDATE_B, &0);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 400);
+    assert_eq!(split.free, 600);
+}
+
+#[test]
+fn committed_vs_free_balance_free_never_underflows() {
+    let h = setup_with_reserve_cap(0);
+    let user = depositor(&h, 1_000);
+
+    // No reserve may be held with a zero cap, so committed is 0 and free
+    // equals the whole balance. The saturating subtraction guards against any
+    // state where committed would exceed balance.
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 0);
+    assert_eq!(split.free, 1_000);
+}
+
+// ---------------------------------------------------------------------------
 // Total reserve cap per subscriber (#348): many mandates can no longer
 // earmark the whole balance, so a minimum free balance stays withdrawable.
 // ---------------------------------------------------------------------------

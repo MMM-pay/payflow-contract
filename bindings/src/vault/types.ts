@@ -158,7 +158,22 @@ export const Error = {
    * `__constructor` was given a cooldown above `MAX_COOLDOWN_LEDGERS`
    * (#430).
    */
-  231 : { message: "InvalidCooldown" }
+  231 : { message: "InvalidCooldown" },
+  /**
+   * A cross-vault transfer was attempted between vaults that do not share
+   * the same admin/owner (#485).
+   */
+  232 : { message: "VaultOwnerMismatch" },
+  /**
+   * The source vault of a `credit_from_vault` call is not registered as a
+   * trusted peer vault by the destination vault's admin (#485).
+   */
+  233 : { message: "VaultNotTrusted" },
+  /**
+   * `set_snapshot_interval` was given an interval above
+   * `MAX_SNAPSHOT_INTERVAL_LEDGERS` (#481).
+   */
+  234 : { message: "InvalidSnapshotInterval" }
 }
 
 /**
@@ -208,6 +223,45 @@ export interface UpgradeRecord {
    * Hash of the new wasm code.
    */
   wasm_hash: Uint8Array;
+}
+
+/**
+ * One recorded balance for a (user, token) pair (#481): the spendable
+ * balance right after the write that took the snapshot, and the ledger
+ * sequence at which it was taken. Snapshots are an audit trail, not
+ * accounting: nothing in the vault reads them back to move funds.
+ */
+export interface BalanceSnapshot {
+  /**
+   * Spendable balance after the write that took the snapshot.
+   */
+  balance: bigint;
+  /**
+   * Ledger sequence at which the snapshot was taken.
+   */
+  ledger: number;
+}
+
+/**
+ * A subscriber's split of their vault balance into committed and free parts.
+ *
+ * `committed` is the total reserved for active mandates — the sum of every
+ * per-mandate reserve for `(user, token)`. A mandate that was cancelled and
+ * had its reserve released with `set_reserve(..., 0)` contributes `0`, so it
+ * is excluded here. `free` is the part left to withdraw, computed with
+ * saturating subtraction so it can never underflow even if `committed` ever
+ * exceeds `balance` (defensive; `set_reserve` keeps `reserved_total <=
+ * balance`).
+ */
+export interface CommittedVsFreeBalance {
+  /**
+   * Balance locked for active mandates: `reserved_total(user, token)`.
+   */
+  committed: bigint;
+  /**
+   * Freely withdrawable balance: `balance.saturating_sub(committed)`.
+   */
+  free: bigint;
 }
 
 /**
@@ -413,6 +467,45 @@ export interface MinBalanceSetEvent {
 }
 
 /**
+ * Emitted when an owner moves funds between two vault contracts that share
+ * the same admin/owner (#485). The move is one atomic operation authorized
+ * once by `user`.
+ */
+export interface VaultTransferEvent {
+  name: "VaultTransfer";
+  data: {
+    /**
+     * Owner whose balance moved; also the account that authorized the call.
+     */
+    user: string;
+    /**
+     * Token contract address of the transferred asset.
+     */
+    token: string;
+    /**
+     * Vault contract the funds came from.
+     */
+    from_vault: string;
+    /**
+     * Vault contract that received and credited the funds.
+     */
+    to_vault: string;
+    /**
+     * Amount of tokens moved.
+     */
+    amount?: bigint;
+    /**
+     * Remaining balance of `user` in the source vault.
+     */
+    from_balance?: bigint;
+    /**
+     * Updated balance of `user` in the destination vault.
+     */
+    to_balance?: bigint;
+  };
+}
+
+/**
  * Emitted when the admin replaces this contract's wasm. Persistent state is
  * untouched by an upgrade; the new code reads the keys the old code wrote.
  */
@@ -505,6 +598,43 @@ export interface CooldownWithdrawalEvent {
 }
 
 /**
+ * Emitted when the admin changes how often balance snapshots are taken
+ * (#481). 0 disables snapshots; snapshots already taken stay readable
+ * until they expire.
+ */
+export interface SnapshotIntervalSetEvent {
+  name: "SnapshotIntervalSet";
+  data: {
+    /**
+     * Admin that changed the setting.
+     */
+    admin: string;
+    /**
+     * New minimum ledgers between snapshots of one (user, token) balance.
+     */
+    interval_ledgers?: number;
+  };
+}
+
+/**
+ * Emitted when the admin replaces the vault's token allowlist (#421). An
+ * empty `tokens` list means every token is allowed.
+ */
+export interface TokenAllowlistUpdatedEvent {
+  name: "TokenAllowlistUpdated";
+  data: {
+    /**
+     * Admin that updated the allowlist.
+     */
+    admin: string;
+    /**
+     * Complete list of approved token addresses. Empty allows every token.
+     */
+    tokens?: Array<string>;
+  };
+}
+
+/**
  * Emitted when a subscriber designates, replaces or removes the co-signer
  * whose signature their large withdrawals need (#433).
  */
@@ -565,5 +695,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | DepositCapSetEvent | MinBalanceSetEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | CooldownWithdrawalEvent | WithdrawalCosignerSetEvent | LargeWithdrawalThresholdSetEvent;
+    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | DepositCapSetEvent | MinBalanceSetEvent | VaultTransferEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | CooldownWithdrawalEvent | SnapshotIntervalSetEvent | TokenAllowlistUpdatedEvent | WithdrawalCosignerSetEvent | LargeWithdrawalThresholdSetEvent;
     
