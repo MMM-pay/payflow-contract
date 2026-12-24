@@ -58,6 +58,9 @@
 //! | `set_reserves` | 0 | 0 | N+2 (Reserved, ReservedTotal, Balance) | N+1 (Reserved, ReservedTotal) | One aggregate total write and one event per mandate |
 //! | `spend_limit` | 0 | 0 | 1 (SpendLimit) | 0 | |
 //! | `emergency_withdraw` | 1 (Admin) | 0 | 1–2 (ReservedTotal, ReservedMandates) | 1+ (clears Reserved keys) | Admin only, releases all reserves |
+//! | `pause` | 1 (Admin) | 1 (Paused) | 0 | 0 | Admin only (#204), extends instance TTL |
+//! | `unpause` | 1 (Admin) | 1 (Paused) | 0 | 0 | Admin only (#204), extends instance TTL |
+//! | `paused` | 0 | 0 | 1 (Paused) | 0 | |
 //! | `propose_admin` | 1 (Admin) | 1 (PendingAdmin) | 0 | 0 | Extends instance TTL |
 //! | `accept_admin` | 2 (Admin, PendingAdmin) | 1 (Admin) | 0 | 0 | Removes PendingAdmin; extends instance TTL |
 //! | `admin` | 1 (Admin) | 0 | 0 | 0 | |
@@ -93,9 +96,9 @@ mod test_zero_address;
 pub use error::Error;
 pub use events::{
     ContractUpgraded, CooldownWithdrawal, Debit, DelegatedDeposit, Deposit, DepositCapSet,
-    EmergencyWithdraw, LargeWithdrawalThresholdSet, MinBalanceSet, OperatorSet, ReserveSet,
-    SnapshotIntervalSet, TokenAllowlistUpdated, VaultTransfer, Withdraw, WithdrawTo,
-    WithdrawalCosignerSet,
+    EmergencyWithdraw, LargeWithdrawalThresholdSet, MinBalanceSet, OperatorSet, PausedEvent,
+    ReserveSet, SnapshotIntervalSet, TokenAllowlistUpdated, UnpausedEvent, VaultTransfer, Withdraw,
+    WithdrawTo, WithdrawalCosignerSet,
 };
 pub use payflow_shared::ContractHealth;
 pub use types::{
@@ -178,14 +181,14 @@ mod contract {
         contract, contractimpl, token, Address, BalanceSnapshot, BytesN, ContractExecutable,
         ContractHealth, ContractUpgraded, CooldownWithdrawal, DataKey, Debit, DelegatedDeposit,
         Deposit, DepositCapSet, EmergencyWithdraw, Env, Error, LargeWithdrawalThresholdSet,
-        MinBalanceSet, OperationWindow, OperatorSet, ReserveSet, ReserveUpdate,
-        SnapshotIntervalSet, SpendLimit, SpendWindow, String, TokenAllowlistUpdated, UpgradeRecord,
-        VaultTransfer, Vec, Withdraw, WithdrawTo, WithdrawalCosignerSet, BPS_DENOMINATOR,
-        DEFAULT_COOLDOWN_LEDGERS, DEFAULT_RESERVE_CAP_BPS, DEFAULT_SNAPSHOT_INTERVAL_LEDGERS,
-        INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_BALANCES_PER_CALL, MAX_BALANCE_SNAPSHOTS,
-        MAX_COOLDOWN_LEDGERS, MAX_RESERVE_UPDATES, MAX_SNAPSHOT_INTERVAL_LEDGERS,
-        MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP, PERSIST_THRESHOLD,
-        SNAPSHOT_RETENTION_LEDGERS, VAULT_OPERATION_WINDOW_SECS,
+        MinBalanceSet, OperationWindow, OperatorSet, PausedEvent, ReserveSet, ReserveUpdate,
+        SnapshotIntervalSet, SpendLimit, SpendWindow, String, TokenAllowlistUpdated, UnpausedEvent,
+        UpgradeRecord, VaultTransfer, Vec, Withdraw, WithdrawTo, WithdrawalCosignerSet,
+        BPS_DENOMINATOR, DEFAULT_COOLDOWN_LEDGERS, DEFAULT_RESERVE_CAP_BPS,
+        DEFAULT_SNAPSHOT_INTERVAL_LEDGERS, INSTANCE_BUMP, INSTANCE_THRESHOLD,
+        MAX_BALANCES_PER_CALL, MAX_BALANCE_SNAPSHOTS, MAX_COOLDOWN_LEDGERS, MAX_RESERVE_UPDATES,
+        MAX_SNAPSHOT_INTERVAL_LEDGERS, MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP,
+        PERSIST_THRESHOLD, SNAPSHOT_RETENTION_LEDGERS, VAULT_OPERATION_WINDOW_SECS,
     };
     use payflow_common::load_instance_or_err;
 
@@ -1170,6 +1173,7 @@ mod contract {
             amount: i128,
         ) -> Result<(), Error> {
             payflow_common::validate_addresses(&env, &[&user, &token, &to], Error::ZeroAddress)?;
+            Self::require_not_paused(&env)?;
             Self::do_debit(&env, &user, &token, None, &to, amount)
         }
 
@@ -1243,6 +1247,7 @@ mod contract {
                 &[&user, &token, &to_a, &to_b],
                 Error::ZeroAddress,
             )?;
+            Self::require_not_paused(&env)?;
             Self::do_debit_split(&env, &user, &token, None, &to_a, amount_a, &to_b, amount_b)
         }
 
@@ -1275,6 +1280,7 @@ mod contract {
                 &[&user, &token, &to_a, &to_b],
                 Error::ZeroAddress,
             )?;
+            Self::require_not_paused(&env)?;
             Self::do_debit_split(
                 &env,
                 &user,
@@ -1325,6 +1331,7 @@ mod contract {
         ) -> Result<(), Error> {
             // Each leg's recipient is checked in `do_debit_multi`.
             payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
+            Self::require_not_paused(&env)?;
             Self::do_debit_multi(&env, &user, &token, Some(mandate_id), legs)
         }
 
@@ -2091,6 +2098,85 @@ mod contract {
 
             Ok(released)
         }
+
+        /// Activate the emergency pause (#204). While paused, all debit
+        /// operations (`debit`, `debit_split`, `debit_split_mandate`,
+        /// `debit_multi_mandate`) are blocked, but subscriber withdrawals
+        /// (`withdraw`, `withdraw_to`, `withdraw_all`) continue to work, and
+        /// admin controls are unaffected.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits [`PausedEvent`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
+        /// [`Error::AlreadyPaused`] if the vault is already paused.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        pub fn pause(env: Env, admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
+            let configured: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            admin.require_auth();
+            if admin != configured {
+                return Err(Error::NotAdmin);
+            }
+            if Self::read_paused(&env) {
+                return Err(Error::AlreadyPaused);
+            }
+            env.storage().instance().set(&DataKey::Paused, &true);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            PausedEvent { admin }.publish(&env);
+            Ok(())
+        }
+
+        /// Deactivate the emergency pause (#204), re-enabling debit
+        /// operations.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits [`UnpausedEvent`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
+        /// [`Error::NotPaused`] if the vault is not paused.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        pub fn unpause(env: Env, admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
+            let configured: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            admin.require_auth();
+            if admin != configured {
+                return Err(Error::NotAdmin);
+            }
+            if !Self::read_paused(&env) {
+                return Err(Error::NotPaused);
+            }
+            env.storage().instance().set(&DataKey::Paused, &false);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            UnpausedEvent { admin }.publish(&env);
+            Ok(())
+        }
+
+        /// Whether the vault is in emergency pause (#204). While paused,
+        /// debits are blocked but subscriber withdrawals stay allowed.
+        pub fn paused(env: Env) -> bool {
+            Self::read_paused(&env)
+        }
     }
 
     impl Vault {
@@ -2618,6 +2704,21 @@ mod contract {
             let admin: Address = load_instance_or_err(env, &DataKey::Admin, Error::NotInitialized)?;
             admin.require_auth();
             Ok(admin)
+        }
+
+        fn read_paused(env: &Env) -> bool {
+            env.storage()
+                .instance()
+                .get(&DataKey::Paused)
+                .unwrap_or(false)
+        }
+
+        /// Reject the call when the vault is in emergency pause (#204).
+        fn require_not_paused(env: &Env) -> Result<(), Error> {
+            if Self::read_paused(env) {
+                return Err(Error::Paused);
+            }
+            Ok(())
         }
 
         fn allowlist_on(env: &Env) -> bool {

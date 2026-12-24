@@ -5649,3 +5649,146 @@ fn transfer_between_vaults_validates_inputs_and_auth() {
     assert!(h.vault.try_set_trusted_vault(&peer_id, &true).is_err());
     assert!(!h.vault.trusted_vault(&peer_id));
 }
+
+// ---------------------------------------------------------------------------
+// Emergency pause (#204): admin-gated circuit breaker that blocks debits while
+// keeping subscriber withdrawals allowed.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn pause_blocks_debits_but_allows_withdrawals() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let user = depositor(&h, 5_000);
+    let merchant = Address::generate(&h.env);
+    let other = Address::generate(&h.env);
+
+    // Unpaused: debits succeed.
+    h.vault.debit(&user, &h.token, &merchant, &1_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 4_000);
+
+    // Admin activates the pause.
+    h.vault.pause(&admin);
+    assert!(h.vault.paused());
+
+    // Debits are blocked while paused.
+    assert_eq!(
+        h.vault.try_debit(&user, &h.token, &merchant, &1_000),
+        Err(Ok(Error::Paused))
+    );
+    assert_eq!(
+        h.vault
+            .try_debit_split(&user, &h.token, &merchant, &500, &other, &500),
+        Err(Ok(Error::Paused))
+    );
+
+    // Subscriber withdrawals still succeed while paused.
+    h.vault.withdraw(&user, &h.token, &2_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 2_000);
+
+    // Admin deactivates the pause: debits work again.
+    h.vault.unpause(&admin);
+    assert!(!h.vault.paused());
+    h.vault.debit(&user, &h.token, &merchant, &1_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 1_000);
+}
+
+#[test]
+fn pause_emits_paused_event() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    h.vault.pause(&admin);
+    assert_event_emitted(&h, "paused_event");
+    assert!(h.vault.paused());
+}
+
+#[test]
+fn unpause_emits_unpaused_event() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    h.vault.pause(&admin);
+    h.vault.unpause(&admin);
+    assert_event_emitted(&h, "unpaused_event");
+    assert!(!h.vault.paused());
+}
+
+#[test]
+fn pause_rejects_non_admin() {
+    let h = setup();
+    let intruder = Address::generate(&h.env);
+
+    // mock_all_auths from setup authorizes the intruder, so the admin check
+    // (not the auth check) is what rejects the call.
+    assert_eq!(h.vault.try_pause(&intruder), Err(Ok(Error::NotAdmin)));
+    assert!(!h.vault.paused());
+}
+
+#[test]
+fn unpause_rejects_non_admin() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let intruder = Address::generate(&h.env);
+
+    h.vault.pause(&admin);
+    assert_eq!(h.vault.try_unpause(&intruder), Err(Ok(Error::NotAdmin)));
+    assert!(h.vault.paused());
+}
+
+#[test]
+fn duplicate_pause_is_rejected() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    h.vault.pause(&admin);
+    assert_eq!(h.vault.try_pause(&admin), Err(Ok(Error::AlreadyPaused)));
+    assert!(h.vault.paused());
+}
+
+#[test]
+fn duplicate_unpause_is_rejected() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    assert_eq!(h.vault.try_unpause(&admin), Err(Ok(Error::NotPaused)));
+    assert!(!h.vault.paused());
+}
+
+#[test]
+fn withdrawal_while_paused() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let user = depositor(&h, 1_000);
+    let destination = Address::generate(&h.env);
+
+    h.vault.pause(&admin);
+    assert!(h.vault.paused());
+
+    // Partial withdrawal while paused.
+    h.vault.withdraw_to(&user, &h.token, &destination, &400);
+    assert_eq!(h.vault.balance(&user, &h.token), 600);
+    assert_eq!(h.token_client.balance(&destination), 400);
+
+    // Full exit (withdraw_all) while paused.
+    h.vault.withdraw_all(&user, &h.token);
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+    assert_eq!(h.token_client.balance(&user), 600);
+    assert_eq!(h.token_client.balance(&destination), 400);
+
+    // Unpause restores debits.
+    h.vault.unpause(&admin);
+    assert!(!h.vault.paused());
+}
+
+/// Scans the events from the last invocation for one whose name matches.
+fn assert_event_emitted(h: &Harness, name: &str) {
+    let found = h.env.events().all().events().iter().any(|event| {
+        let ContractEventBody::V0(body) = &event.body;
+        body.topics.first().is_some_and(|topic| match topic {
+            ScVal::Symbol(ScSymbol(event_name)) => event_name.to_utf8_string_lossy() == name,
+            _ => false,
+        })
+    });
+    assert!(found, "event {name} was not emitted");
+}
