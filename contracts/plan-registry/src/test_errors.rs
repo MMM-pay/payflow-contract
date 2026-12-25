@@ -44,8 +44,8 @@ fn every_error_code_is_in_the_plan_registry_range() {
         (Error::InvalidSetupFee, 35),
         (Error::MerchantOwnerProposalNotFound, 36),
         (Error::NotPendingMerchantOwner, 37),
-        (Error::TemplateNotFound, 39),
-        (Error::TemplateIdOverflow, 40),
+        (Error::TemplateNotFound, 40),
+        (Error::TemplateIdOverflow, 41),
     ];
 
     let mut seen = std::vec::Vec::new();

@@ -8,7 +8,7 @@ This page is the integration reference for the errors returned by the contracts 
 
 The Rust enums remain the source of truth: [plan-registry errors](../contracts/plan-registry/src/error.rs), [subscription errors](../contracts/subscription/src/error.rs), and [vault errors](../contracts/vault/src/error.rs). Error variants are append-only so existing client mappings remain stable.
 
-## Plan registry (101–140)
+## Plan registry (101–141)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -46,8 +46,9 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 135 | `InvalidSetupFee` | A setup fee is negative or would overflow when added to the plan's charge (#217). |
 | 136 | `MerchantOwnerProposalNotFound` | `accept_merchant_owner` was called without a pending catalogue-ownership proposal (#219). |
 | 137 | `NotPendingMerchantOwner` | The accepting address is not the proposed merchant owner (#219). |
-| 139 | `TemplateNotFound` | The requested plan template does not exist (#470). |
-| 140 | `TemplateIdOverflow` | The template ID counter is exhausted; no template is created (#470). |
+| 139 | `TooManyAcceptedTokens` | A plan lists more than `MAX_ACCEPTED_TOKENS` (10) accepted tokens; nothing is written (#234). |
+| 140 | `TemplateNotFound` | The requested plan template does not exist (#470). |
+| 141 | `TemplateIdOverflow` | The template ID counter is exhausted; no template is created (#470). |
 
 ## Subscription (301–374)
 

@@ -104,11 +104,14 @@ pub enum Error {
     NotPendingMerchantOwner = 137,
     /// The requested plan version does not exist.
     PlanVersionNotFound = 138,
+    /// `create_plan` or `create_plans` was given more than
+    /// `MAX_ACCEPTED_TOKENS` accepted tokens (#234). Nothing is written.
+    TooManyAcceptedTokens = 139,
     /// The requested plan template does not exist (#470).
-    TemplateNotFound = 139,
+    TemplateNotFound = 140,
     /// The next template ID cannot be represented: the counter is at
     /// `u64::MAX` (#470). No template is written.
-    TemplateIdOverflow = 140,
+    TemplateIdOverflow = 141,
 }
 
 impl From<Error> for ErrorCode {
