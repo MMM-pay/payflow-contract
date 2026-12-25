@@ -6537,6 +6537,9 @@ fn set_plan_tags_stores_tags_and_filters_the_catalogue() {
 
     client.set_plan_tags(&merchant, &tagged, &wanted);
 
+    // The event buffer holds only the most recent invocation's events, so
+    // check it before the read calls below (which would clear it).
+    assert_eq!(event_names_since(&env, 0), std::vec!["plan_tags_set"]);
     assert_eq!(client.plan_tags(&tagged), wanted);
     assert_eq!(client.get_plan(&tagged).categories, wanted);
     assert!(client.plan_tags(&other).is_empty());
@@ -6544,7 +6547,6 @@ fn set_plan_tags_stores_tags_and_filters_the_catalogue() {
         listed_ids(&client.list_plans_by_tag(&String::from_str(&env, "saas"), &1, &50)),
         std::vec![tagged]
     );
-    assert_eq!(event_names_since(&env, 0), std::vec!["plan_tags_set"]);
 
     // Clearing tags removes the plan from the filtered listing.
     client.set_plan_tags(&merchant, &tagged, &Vec::new(&env));

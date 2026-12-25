@@ -539,17 +539,13 @@ mod contract {
             merchant.require_auth();
             Self::validate_categories(&tags)?;
 
-            let key = DataKey::Plan(plan_id);
-            let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            let mut plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
             if plan.merchant != merchant {
                 return Err(Error::NotPlanOwner);
             }
 
             plan.categories = tags.clone();
-            env.storage().persistent().set(&key, &plan);
-            env.storage()
-                .persistent()
-                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Self::write_plan(&env, &plan);
 
             PlanTagsSet {
                 merchant,
