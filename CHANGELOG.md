@@ -98,6 +98,13 @@ change the contract interface.
   projection. No contract state transitions or transfer amounts change.
   Event decoders must regenerate bindings; see `docs/event-payload-audit-271.md`.
 
+### Fixed
+
+- **vault: `debit_multi_mandate` reports the right balance in each `Debit`.**
+  Every event after the first subtracted the previous leg instead of its own,
+  so a charge with a fee, tip or referral reported a wrong, sometimes negative,
+  `balance`. Stored balances and transfers were always correct.
+
 ### Added
 
 - **#457: WASM size budgets in CI.** `ci/wasm_budgets.json` sets a byte budget

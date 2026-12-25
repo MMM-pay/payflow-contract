@@ -79,6 +79,8 @@ mod test;
 #[cfg(test)]
 mod test_errors;
 #[cfg(test)]
+mod test_event_matrix;
+#[cfg(test)]
 mod test_events;
 #[cfg(test)]
 mod test_zero_address;
@@ -412,6 +414,7 @@ mod contract {
             PlansCreated {
                 merchant,
                 plan_ids: plan_ids.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -458,6 +461,7 @@ mod contract {
                 merchant,
                 plan_id,
                 name,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -507,6 +511,7 @@ mod contract {
                 merchant,
                 plan_id,
                 categories,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -630,6 +635,7 @@ mod contract {
                 merchant,
                 plan_id,
                 allow_partial_charge,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -870,6 +876,7 @@ mod contract {
                 merchant,
                 plan_id,
                 remaining,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(remaining)
@@ -909,6 +916,7 @@ mod contract {
                 merchant,
                 plan_id,
                 active,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -962,6 +970,7 @@ mod contract {
                 merchant,
                 plan_id,
                 paused,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1026,6 +1035,7 @@ mod contract {
                 merchant,
                 plan_id,
                 grace_period_secs,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1165,6 +1175,7 @@ mod contract {
                 merchant,
                 plan_id,
                 pre_charge_notice_ledgers,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1227,6 +1238,7 @@ mod contract {
                 merchant,
                 plan_id,
                 minimum_periods,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1458,6 +1470,7 @@ mod contract {
                 merchant,
                 plan_id,
                 successor_id,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1512,6 +1525,7 @@ mod contract {
                 merchant,
                 name,
                 url,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1574,6 +1588,7 @@ mod contract {
                     merchant: merchant.clone(),
                     plan_id,
                     active: false,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
 
@@ -1828,6 +1843,7 @@ mod contract {
             ContractUpgraded {
                 admin,
                 new_wasm_hash: new_wasm_hash.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1904,6 +1920,7 @@ mod contract {
                 merchant,
                 plan_id,
                 new_owner,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1942,6 +1959,7 @@ mod contract {
                 merchant: old_owner,
                 plan_id,
                 new_owner,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2475,6 +2493,7 @@ mod contract {
                     merchant: merchant.clone(),
                     plan_id: id,
                     categories: params.categories.clone(),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }

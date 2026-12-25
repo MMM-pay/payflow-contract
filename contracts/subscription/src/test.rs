@@ -5881,6 +5881,7 @@ fn charge_receipt_reports_split_and_remaining_vault_balance() {
         referral: 0,
         merchant_net,
         vault_balance_remaining: 100_000 - PRICE,
+        version: EVENT_SCHEMA_VERSION,
     }
     .to_xdr(&w.env, &w.sub_id);
     assert!(w.env.events().all().events().contains(&expected));
@@ -5923,6 +5924,7 @@ fn charge_receipt_accounts_for_referral_and_still_sums_to_gross() {
         referral,
         merchant_net,
         vault_balance_remaining: 100_000 - PRICE,
+        version: EVENT_SCHEMA_VERSION,
     }
     .to_xdr(&w.env, &w.sub_id);
     assert!(w.env.events().all().events().contains(&expected));
@@ -12876,6 +12878,7 @@ fn deleting_a_plan_cancels_its_open_mandates() {
             subscriber: subscriber.clone(),
             plan_id: plan,
             reason: Symbol::new(&w.env, "plan_deleted"),
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&w.env, &w.sub_id)
     };
@@ -13020,6 +13023,7 @@ fn partial_charge_bills_what_the_vault_holds_then_the_full_price() {
         token: w.token.clone(),
         amount_due: PRICE,
         amount_billed: 4_000,
+        version: EVENT_SCHEMA_VERSION,
     }
     .to_xdr(&w.env, &w.sub_id);
     assert!(w.env.events().all().events().contains(&event));

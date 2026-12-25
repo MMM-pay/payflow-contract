@@ -351,7 +351,8 @@ export interface Client {
    * Requires authorization from `operator`.
    *
    * # Events
-   * As `charge`, for each mandate charged.
+   * As `charge`, for each mandate charged, and [`ChargeSkipped`] for
+   * each due mandate that could not be (#229).
    *
    * # Errors
    * Returns [`Error::NotOperator`] if `operator` does not hold the role,
@@ -1761,6 +1762,12 @@ export class Client extends ContractClient {
    */
   chargeReceiptEventFilter(topicValues?: { mandate_id?: bigint; subscriber?: string | Address; merchant?: string | Address }): string[] {
     return this.spec.eventTopicFilter("ChargeReceipt", topicValues);
+  }
+  /**
+   * Build a topics filter row for the "ChargeSkipped" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.
+   */
+  chargeSkippedEventFilter(topicValues?: { mandate_id?: bigint; merchant?: string | Address; subscriber?: string | Address }): string[] {
+    return this.spec.eventTopicFilter("ChargeSkipped", topicValues);
   }
   /**
    * Build a topics filter row for the "MarkedPastDue" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.

@@ -107,6 +107,21 @@ sequenceDiagram
 If the vault cannot cover a due charge, anyone may call `flag_failed_charge`,
 which asks the vault `can_debit` and records the failure without moving money.
 
+`charge_batch` carries on past a mandate it cannot charge, so it can also report
+one: for each mandate that is due but does not settle it emits `ChargeSkipped`
+with a `reason` code (#229). A failed `charge` emits nothing, because the error
+rolls its events back.
+
+| `reason` | `SkipReason` | Meaning |
+|---|---|---|
+| 1 | `InsufficientFunds` | The vault balance the mandate may spend is too low |
+| 2 | `Paused` | The subscriber paused the mandate, or the merchant paused the plan |
+| 3 | `Capped` | The mandate's charge or spend cap, or the subscriber's vault spend limit |
+| 4 | `Other` | Anything else; see `error_code` |
+
+Mandates that are not due, have ended or do not exist are not reported. While
+the protocol is paused the whole batch is refused, so nothing is emitted.
+
 ## Pre-charge notice (#437)
 
 A merchant can ask for subscribers to be warned before each recurring charge

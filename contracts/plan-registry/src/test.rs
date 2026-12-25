@@ -6844,6 +6844,7 @@ fn partial_charge_setting_is_published_and_changeable() {
             merchant: merchant.clone(),
             plan_id: off,
             allow_partial_charge: true,
+            version: EVENT_SCHEMA_VERSION
         }
         .to_xdr(&env, &client.address)]
     );
@@ -6886,6 +6887,7 @@ fn delete_plan_removes_the_plan_and_reports_what_is_left() {
             merchant: merchant.clone(),
             plan_id: first,
             remaining: 7,
+            version: EVENT_SCHEMA_VERSION
         }
         .to_xdr(&env, &client.address)]
     );
