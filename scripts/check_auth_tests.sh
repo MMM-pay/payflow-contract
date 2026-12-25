@@ -29,6 +29,7 @@ declare -A allowlist_subscription=(
     [merchant_mandates]=1
     [due_mandates]=1
     [estimated_end]=1
+    [estimated_end_detail]=1  # view (#217)
     [quote_charge]=1
     [quote_upgrade]=1  # view (#427)
     [calculate_proration]=1  # pure view
@@ -53,6 +54,20 @@ declare -A allowlist_subscription=(
     [is_mandate_tombstoned]=1
     [notify_upcoming_charge]=1  # permissionless: emits a notice, moves no money (#437)
     [can_notify_upcoming_charge]=1  # view (#437)
+    [mark_past_due]=1  # permissionless: marks a lapsed mandate, moves no money (#309)
+    [expire_past_due]=1  # permissionless: expires a lapsed mandate, moves no money (#309)
+    [mandate_minimum_commitment]=1  # view
+    [mandate_setup_fee]=1  # view (#217)
+    [mandate_trial_period]=1  # view (#217)
+    [next_mandate_id]=1  # view
+    [pending_usage]=1  # view
+    [plan_committed_per_period]=1  # view
+    [plan_committed_revenue]=1  # view
+    [plan_mandate_count]=1  # view
+    [plan_mandates]=1  # view
+    [plan_subscriber_count]=1  # view
+    [simulate_charge]=1  # view
+    [subscriber_mandate_summaries]=1  # view
     [health]=1  # view
     [version]=1
     [health]=1  # view (#414)
@@ -80,6 +95,11 @@ declare -A allowlist_vault=(
     [low_balance_threshold]=1  # view (#472)
     [subscription]=1
     [operator]=1  # view (#431)
+    [allowed_tokens]=1  # view
+    [balances]=1  # view
+    [trusted_vault]=1  # view (#485)
+    [committed_vs_free_balance]=1  # view: committed vs free split
+    [paused]=1  # view (#204)
     [min_balance]=1  # view (#432)
     [snapshot_interval]=1  # view (#481)
     [get_balance_at]=1  # view (#481)
@@ -101,6 +121,14 @@ declare -A allowlist_plan_registry=(
     [merchant_plan_count]=1
     [merchant_plans]=1
     [list_plans]=1  # view (#434)
+    [list_plans_by_token]=1  # view: catalogue filtered by token
+    [merchant_plan_listings]=1  # view: a merchant's plan listings
+    [plan_minimum_commitment]=1  # view
+    [plan_setup_fee]=1  # view (#217)
+    [plan_trial_period]=1  # view (#217)
+    [token_plan_count]=1  # view
+    [token_plan_listings]=1  # view
+    [token_plans]=1  # view: plan ids for a token
     [plan_tags]=1  # view: a plan's discovery tags
     [list_plans_by_tag]=1  # view: filtered catalogue listing
     [pre_charge_notice_ledgers]=1  # view (#437)
@@ -143,17 +171,22 @@ for contract_name in "${!contracts[@]}"; do
     # This matches lines like: "pub fn function_name(" inside the impl block.
     # Kept to POSIX awk (no gawk-only match() capture array) so the gate runs
     # the same checks on every runner instead of silently finding no functions.
+    #
+    # The #[contractimpl] impl block is indented four spaces and closes with a
+    # four-space `}`. Nested closing braces (the end of a struct literal
+    # directly followed by the end of a function) must not end the block, or
+    # the parser stops after the first function that returns a struct literal
+    # and silently skips every entry point after it.
     mapfile -t public_fns < <(
         awk '
             /#\[contractimpl\]/ { in_impl=1; next }
-            in_impl && /^[[:space:]]*pub fn [a-z_]+[[:space:]]*\(/ {
+            in_impl && /^[[:space:]]*pub fn [a-z_0-9]+[[:space:]]*\(/ {
                 line = $0
                 sub(/^[[:space:]]*pub fn /, "", line)
                 sub(/[[:space:]]*\(.*/, "", line)
                 print line
             }
-            in_impl && /^[[:space:]]*\}[[:space:]]*$/ && prev_brace { in_impl=0 }
-            { prev_brace = (/^[[:space:]]*\}[[:space:]]*$/) }
+            in_impl && /^    \}[[:space:]]*$/ { in_impl=0 }
         ' "$lib_file" | sort -u
     )
     

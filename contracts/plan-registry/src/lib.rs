@@ -4,6 +4,10 @@
 //! pricing, billing periods, and keeper incentives; merchants may rename them,
 //! change availability, and link a successor without changing their IDs.
 //!
+//! The plan lifecycle (active, deactivated, retired, expired and deleted),
+//! and which calls are valid in each state, is documented in
+//! [docs/plan-lifecycle.md](../../docs/plan-lifecycle.md).
+//!
 //! ## Resource costs
 //!
 //! All storage TTLs are expressed in ledgers (~5s each). Instance storage

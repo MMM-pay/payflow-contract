@@ -1705,6 +1705,105 @@ fn a_cap_belongs_to_one_user_and_one_token() {
 }
 
 #[test]
+fn deposit_for_accumulates_against_the_cap_and_rejects_overflow_without_moving_funds() {
+    let h = setup();
+    let subscriber = Address::generate(&h.env);
+    let operator = funded_user(&h, 10_000);
+    h.vault.set_operator(&subscriber, &Some(operator.clone()));
+    h.vault.set_deposit_cap(&subscriber, &h.token, &5_000);
+
+    h.vault
+        .deposit_for(&operator, &subscriber, &h.token, &4_000);
+    assert_eq!(h.vault.balance(&subscriber, &h.token), 4_000);
+    assert_eq!(
+        h.vault
+            .try_deposit_for(&operator, &subscriber, &h.token, &1_001),
+        Err(Ok(Error::DepositCapExceeded))
+    );
+    // The overflowing deposit moved nothing: the cap was checked before the
+    // token transfer.
+    assert_eq!(h.vault.balance(&subscriber, &h.token), 4_000);
+    assert_eq!(h.token_client.balance(&operator), 6_000);
+    assert_eq!(h.token_client.balance(&h.vault_id), 4_000);
+
+    // The deposit that lands exactly on the cap is accepted.
+    h.vault
+        .deposit_for(&operator, &subscriber, &h.token, &1_000);
+    assert_eq!(h.vault.balance(&subscriber, &h.token), 5_000);
+    assert_eq!(h.token_client.balance(&operator), 5_000);
+}
+
+#[test]
+fn deposit_and_deposit_for_share_one_cap_per_subscriber_and_token() {
+    let h = setup();
+    let subscriber = funded_user(&h, 10_000);
+    let operator = funded_user(&h, 10_000);
+    h.vault.set_operator(&subscriber, &Some(operator.clone()));
+    h.vault.set_deposit_cap(&subscriber, &h.token, &5_000);
+
+    // The cap is on the subscriber's total balance, whichever path adds it.
+    h.vault.deposit(&subscriber, &h.token, &3_000);
+    h.vault
+        .deposit_for(&operator, &subscriber, &h.token, &2_000);
+    assert_eq!(h.vault.balance(&subscriber, &h.token), 5_000);
+
+    assert_eq!(
+        h.vault.try_deposit(&subscriber, &h.token, &1),
+        Err(Ok(Error::DepositCapExceeded))
+    );
+    assert_eq!(
+        h.vault
+            .try_deposit_for(&operator, &subscriber, &h.token, &1),
+        Err(Ok(Error::DepositCapExceeded))
+    );
+    assert_eq!(h.vault.balance(&subscriber, &h.token), 5_000);
+    assert_eq!(h.token_client.balance(&subscriber), 7_000);
+    assert_eq!(h.token_client.balance(&operator), 8_000);
+    assert_eq!(h.token_client.balance(&h.vault_id), 5_000);
+}
+
+#[test]
+fn deposit_for_cap_of_zero_is_unlimited() {
+    let h = setup();
+    let subscriber = Address::generate(&h.env);
+    let operator = funded_user(&h, 10_000);
+    h.vault.set_operator(&subscriber, &Some(operator.clone()));
+
+    h.vault.set_deposit_cap(&subscriber, &h.token, &1_000);
+    h.vault.set_deposit_cap(&subscriber, &h.token, &0);
+    h.vault
+        .deposit_for(&operator, &subscriber, &h.token, &10_000);
+    assert_eq!(h.vault.balance(&subscriber, &h.token), 10_000);
+    assert_eq!(h.vault.deposit_cap(&subscriber, &h.token), 0);
+}
+
+#[test]
+fn rejected_deposits_and_deposit_for_calls_do_not_consume_the_operation_budget() {
+    let h = setup();
+    let subscriber = funded_user(&h, 10_000);
+    let operator = funded_user(&h, 10_000);
+    h.vault.set_operator(&subscriber, &Some(operator.clone()));
+    h.vault.set_deposit_cap(&subscriber, &h.token, &5_000);
+
+    for _ in 0..MAX_VAULT_OPERATIONS_PER_WINDOW {
+        assert_eq!(
+            h.vault.try_deposit(&subscriber, &h.token, &5_001),
+            Err(Ok(Error::DepositCapExceeded))
+        );
+        assert_eq!(
+            h.vault
+                .try_deposit_for(&operator, &subscriber, &h.token, &5_001),
+            Err(Ok(Error::DepositCapExceeded))
+        );
+    }
+    // Only accepted deposits count against the budget, so both paths still work.
+    h.vault.deposit(&subscriber, &h.token, &3_000);
+    h.vault
+        .deposit_for(&operator, &subscriber, &h.token, &2_000);
+    assert_eq!(h.vault.balance(&subscriber, &h.token), 5_000);
+}
+
+#[test]
 fn set_deposit_cap_requires_admin_auth() {
     let h = setup();
     let user = funded_user(&h, 10_000);
@@ -3545,6 +3644,36 @@ fn can_debit_writes_no_state() {
     let merchant = Address::generate(&h.env);
     h.vault
         .debit_mandate(&user, &h.token, &MANDATE_A, &merchant, &400);
+}
+
+#[test]
+fn set_reserves_requires_the_user_auth() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+    let stranger = Address::generate(&h.env);
+    let updates = soroban_sdk::vec![
+        &h.env,
+        ReserveUpdate {
+            mandate_id: MANDATE_A,
+            amount: 500,
+        },
+    ];
+
+    // A stranger's signature does not let them reserve someone else's funds.
+    h.env.mock_auths(&[MockAuth {
+        address: &stranger,
+        invoke: &MockAuthInvoke {
+            contract: &h.vault_id,
+            fn_name: "set_reserves",
+            args: (user.clone(), h.token.clone(), updates.clone()).into_val(&h.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(h.vault.try_set_reserves(&user, &h.token, &updates).is_err());
+
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_set_reserves(&user, &h.token, &updates).is_err());
+    assert_eq!(h.vault.reserved_total(&user, &h.token), 0);
 }
 
 #[test]
@@ -5859,7 +5988,7 @@ fn set_allowed_tokens_restricts_deposits_and_empty_list_reopens_them() {
 }
 
 #[test]
-fn set_allowed_tokens_requires_the_configured_admin() {
+fn set_allowed_tokens_requires_admin_auth() {
     let h = setup();
     let admin = h.vault.admin();
     let stranger = Address::generate(&h.env);
@@ -6075,6 +6204,71 @@ fn unpause_rejects_non_admin() {
     h.vault.pause(&admin);
     assert_eq!(h.vault.try_unpause(&intruder), Err(Ok(Error::NotAdmin)));
     assert!(h.vault.paused());
+}
+
+#[test]
+fn pause_requires_admin_auth() {
+    let h = setup();
+    let admin = h.vault.admin();
+    // Drop the blanket mock: pausing must carry the admin's authorization.
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_pause(&admin).is_err());
+    assert!(!h.vault.paused());
+}
+
+#[test]
+fn unpause_requires_admin_auth() {
+    let h = setup();
+    let admin = h.vault.admin();
+    h.vault.pause(&admin);
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_unpause(&admin).is_err());
+    assert!(h.vault.paused());
+}
+
+#[test]
+fn set_trusted_vault_requires_admin_auth() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let (peer_id, _peer) = setup_peer_vault(&h, &admin);
+    // Drop the blanket mock: trusting a peer vault is an admin action.
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_set_trusted_vault(&peer_id, &true).is_err());
+    assert!(!h.vault.trusted_vault(&peer_id));
+}
+
+#[test]
+fn transfer_between_vaults_requires_the_user_auth() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let (peer_id, peer) = setup_peer_vault(&h, &admin);
+    let user = funded_user(&h, 10_000);
+    h.vault.set_trusted_vault(&peer_id, &true);
+    peer.set_trusted_vault(&h.vault_id, &true);
+    h.vault.deposit(&user, &h.token, &5_000);
+    // Drop the blanket mock: moving a user's funds needs the user's signature.
+    h.env.set_auths(&[]);
+    assert!(h
+        .vault
+        .try_transfer_between_vaults(&user, &h.token, &peer_id, &2_000)
+        .is_err());
+    assert_eq!(h.vault.balance(&user, &h.token), 5_000);
+}
+
+#[test]
+fn credit_from_vault_requires_the_from_vault_auth() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let (peer_id, _peer) = setup_peer_vault(&h, &admin);
+    let user = funded_user(&h, 10_000);
+    h.vault.set_trusted_vault(&peer_id, &true);
+    // Drop the blanket mock: a credit must carry the source vault's auth.
+    h.env.set_auths(&[]);
+    assert!(h
+        .vault
+        .try_credit_from_vault(&peer_id, &user, &h.token, &1_000)
+        .is_err());
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
 }
 
 #[test]

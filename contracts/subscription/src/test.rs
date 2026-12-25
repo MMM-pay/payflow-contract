@@ -13510,6 +13510,17 @@ impl World<'_> {
 }
 
 #[test]
+fn set_max_charges_requires_subscriber_auth() {
+    let w = world();
+    let user = w.subscriber(100_000);
+    let id = w.open(w.plan(), &user);
+
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_set_max_charges(&user, &id, &2).is_err());
+    assert_eq!(w.sub.get_mandate(&id).max_charges, 0);
+}
+
+#[test]
 fn set_operator_requires_admin_auth() {
     let w = world();
     let admin = w.sub.admin();

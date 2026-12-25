@@ -7464,23 +7464,34 @@ fn propose_merchant_owner_requires_merchant_auth() {
     let new_owner = Address::generate(&env);
     let token = Address::generate(&env);
 
-    let id = simple_plan(&env, &client, &merchant, &token);
-    let _ = id;
+    let _ = simple_plan(&env, &client, &merchant, &token);
 
-    // Without mock_all_auths this would fail auth; with it on, proposing for
-    // someone else's catalogue just sets a proposal on their behalf. The key
-    // property is that `merchant.require_auth()` gates the call, so in a real
-    // deployment only the merchant can propose their own transfer.
+    env.set_auths(&[]);
+    assert!(client
+        .try_propose_merchant_owner(&merchant, &new_owner)
+        .is_err());
+    // No proposal was written without the merchant's authorization.
+    env.mock_all_auths();
+    assert_eq!(
+        client.try_accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE),
+        Err(Ok(Error::MerchantOwnerProposalNotFound))
+    );
+}
+
+#[test]
+fn accept_merchant_owner_requires_new_owner_auth() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
     client.propose_merchant_owner(&merchant, &new_owner);
 
-    // Confirm the proposal was emitted as an event.
-    let last = env.events().all().events().last().cloned().unwrap();
-    let ContractEventBody::V0(body) = &last.body;
-    let ScVal::Symbol(ScSymbol(name)) = &body.topics[0] else {
-        panic!("topic 0 is not a symbol");
-    };
-    let expected: soroban_sdk::xdr::StringM<32> = "merchant_ownership_proposed".try_into().unwrap();
-    assert_eq!(name, &expected);
+    env.set_auths(&[]);
+    assert!(client
+        .try_accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE)
+        .is_err());
+    assert_eq!(client.get_plan(&id).merchant, merchant);
 }
 
 /// #219: a stale proposal cannot be accepted after a replacement proposal is accepted.
@@ -7899,6 +7910,159 @@ fn only_the_plan_owner_can_set_metadata() {
         Err(Ok(Error::PlanNotFound))
     );
     assert_eq!(client.plan_metadata(&id), None);
+}
+
+#[test]
+fn set_plan_trial_period_is_merchant_controlled() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let other = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+
+    assert_eq!(client.plan_trial_period(&id), 0);
+    client.set_plan_trial_period(&merchant, &id, &604_800);
+    assert_eq!(client.plan_trial_period(&id), 604_800);
+    assert_eq!(
+        client.try_set_plan_trial_period(&other, &id, &1),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_trial_period(&merchant, &999, &1),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(
+        client.try_plan_trial_period(&999),
+        Err(Ok(Error::PlanNotFound))
+    );
+
+    // Zero disables the trial again.
+    client.set_plan_trial_period(&merchant, &id, &0);
+    assert_eq!(client.plan_trial_period(&id), 0);
+}
+
+#[test]
+fn set_plan_trial_period_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_trial_period(&merchant, &id, &604_800)
+        .is_err());
+    assert_eq!(client.plan_trial_period(&id), 0);
+}
+
+#[test]
+fn set_plan_setup_fee_is_validated_and_merchant_controlled() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let other = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+
+    assert_eq!(client.plan_setup_fee(&id), 0);
+    client.set_plan_setup_fee(&merchant, &id, &500);
+    assert_eq!(client.plan_setup_fee(&id), 500);
+    assert_eq!(
+        client.try_set_plan_setup_fee(&other, &id, &500),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_setup_fee(&merchant, &999, &500),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(
+        client.try_set_plan_setup_fee(&merchant, &id, &-1),
+        Err(Ok(Error::InvalidSetupFee))
+    );
+    assert_eq!(
+        client.try_set_plan_setup_fee(&merchant, &id, &i128::MAX),
+        Err(Ok(Error::InvalidSetupFee))
+    );
+    assert_eq!(
+        client.try_plan_setup_fee(&999),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.plan_setup_fee(&id), 500);
+}
+
+#[test]
+fn set_plan_setup_fee_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+
+    env.set_auths(&[]);
+    assert!(client.try_set_plan_setup_fee(&merchant, &id, &500).is_err());
+    assert_eq!(client.plan_setup_fee(&id), 0);
+}
+
+#[test]
+fn set_plan_minimum_commitment_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_minimum_commitment(&merchant, &id, &3)
+        .is_err());
+    assert_eq!(client.plan_minimum_commitment(&id), 0);
+}
+
+#[test]
+fn set_subscription_contract_requires_admin_auth() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(PlanRegistry, (admin.clone(),));
+    let client = PlanRegistryClient::new(&env, &id);
+    let subscription = Address::generate(&env);
+
+    env.set_auths(&[]);
+    assert!(client.try_set_subscription_contract(&subscription).is_err());
+
+    env.mock_all_auths();
+    client.set_subscription_contract(&subscription);
+}
+
+#[test]
+fn propose_plan_owner_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_propose_plan_owner(&merchant, &id, &new_owner)
+        .is_err());
+    // No proposal was written.
+    env.mock_all_auths();
+    assert_eq!(
+        client.try_accept_plan_owner(&new_owner, &id),
+        Err(Ok(Error::PendingOwnershipNotFound))
+    );
+}
+
+#[test]
+fn accept_plan_owner_requires_new_owner_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+    client.propose_plan_owner(&merchant, &id, &new_owner);
+
+    env.set_auths(&[]);
+    assert!(client.try_accept_plan_owner(&new_owner, &id).is_err());
+    assert_eq!(client.get_plan(&id).merchant, merchant);
 }
 
 #[test]

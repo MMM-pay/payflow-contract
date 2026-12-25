@@ -283,6 +283,51 @@ fails if a raw signature primitive (`ed25519_verify`, `secp256k1_recover`,
 `secp256r1_verify`) is ever added to the subscription contract: such a check
 would have to bind the network id, contract address and a nonce by hand.
 
+### Explicit auth on every mutating entry point (#231)
+
+The audit covered every public mutating entry point in `vault`, `subscription`
+and `plan-registry`. Every one authorizes through the host's `require_auth` on
+the correct account (caller, subscriber, merchant, plan owner, admin, operator,
+keeper or peer contract), or is deliberately permissionless and documented as
+such: `Subscription::flag_failed_charge`, `notify_upcoming_charge`,
+`extend_merchant_mandates_ttl`, `activate_fee`, `cancel_deleted_plan_page`,
+`mark_past_due` and `expire_past_due`. Those permissionless calls either only
+record a fact anyone can check, finish work a merchant already authorized, or
+move no money. `Subscription::charge` is also listed in the gate's allowlist
+for historical reasons from ADR 0005, but it now requires `keeper.require_auth`
+and is covered by negative auth tests.
+
+No missing authorization was found, so this change adds **no externally
+visible behaviour change** for valid callers and no new error code. Rejected
+callers fail at the host's authorization check before any state is written.
+
+What did change is the source-level auth coverage gate and its tests:
+
+- `scripts/check_auth_tests.sh` stopped scanning a `#[contractimpl]` block at
+the first four-space `}` after a function that returns a struct literal, so it
+silently skipped almost every entry point after that function. The parser now
+matches the closing brace of the whole impl block. With the full set of entry
+points checked (54 public in plan-registry, 85 in subscription, 62 in vault),
+the allowlist was completed for view and permissionless functions.
+- Negative auth tests were added where the gate found no real assertion that a
+  missing signature fails: in the vault,
+  `set_allowed_tokens_requires_admin_auth`,
+  `set_reserves_requires_the_user_auth`,
+  `set_trusted_vault_requires_admin_auth`,
+  `credit_from_vault_requires_the_peer_vault_auth` and
+  `transfer_between_vaults_requires_the_user_auth`; in plan-registry,
+  `set_subscription_contract_requires_admin_auth`,
+  `set_plan_minimum_commitment_requires_merchant_auth`,
+  `set_plan_trial_period_requires_merchant_auth`,
+  `set_plan_setup_fee_requires_merchant_auth`,
+  `propose_plan_owner_requires_merchant_auth`,
+  `accept_plan_owner_requires_new_owner_auth` and
+  `accept_merchant_owner_requires_new_owner_auth`; and in subscription,
+  `set_max_charges_requires_subscriber_auth`. The existing
+  `propose_merchant_owner_requires_merchant_auth` test now fails the call with
+  an empty auth set and checks that no proposal was stored, instead of only
+  asserting an event emitted under `mock_all_auths`.
+
 ## Token Address Validation (#235)
 
 - `vault::set_token_allowed` (when `allowed == true`) and `plan-registry::create_plan` reject zero/burn addresses (`CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4`, `GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF`) and self-referential contract addresses with `Error::InvalidAddress`.
