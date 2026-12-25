@@ -4209,6 +4209,23 @@ mod contract {
             }
         }
 
+        /// Read plan terms that were added after older registries were
+        /// deployed. A registry without these getters has no stored value, so
+        /// treat the setting as disabled until that registry is upgraded.
+        fn read_plan_trial_period(env: &Env, registry: &Address, plan_id: u64) -> u64 {
+            match PlanRegistryClient::new(env, registry).try_plan_trial_period(&plan_id) {
+                Ok(Ok(trial_period_secs)) => trial_period_secs,
+                _ => 0,
+            }
+        }
+
+        fn read_plan_setup_fee(env: &Env, registry: &Address, plan_id: u64) -> i128 {
+            match PlanRegistryClient::new(env, registry).try_plan_setup_fee(&plan_id) {
+                Ok(Ok(setup_fee)) => setup_fee,
+                _ => 0,
+            }
+        }
+
         /// Read a plan from the registry, turning any cross-contract failure
         /// into a typed error instead of letting the client panic.
         fn read_plan(env: &Env, registry: &Address, plan_id: u64) -> Result<Plan, Error> {
