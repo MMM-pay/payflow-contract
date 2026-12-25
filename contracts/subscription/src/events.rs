@@ -1,6 +1,6 @@
 //! Events emitted by the subscription contract.
 
-use soroban_sdk::{contractevent, Address, BytesN};
+use soroban_sdk::{contractevent, Address, BytesN, Symbol};
 
 /// Emitted when a subscriber opens a new mandate against a plan.
 #[contractevent]
@@ -39,6 +39,9 @@ pub struct Subscribed {
     pub referral_bps: u32,
     /// Minimum number of billing periods frozen into this mandate.
     pub minimum_commitment: u32,
+    /// First ledger sequence at which the mandate may be charged (#508), or
+    /// `None` when the mandate is active from creation.
+    pub start_ledger: Option<u32>,
 }
 
 /// Emitted when a batch of mandates is opened in a single call by
@@ -92,6 +95,42 @@ pub struct Charged {
     pub referral: i128,
     /// Account paid the referral share, if any.
     pub referrer: Option<Address>,
+}
+
+/// Detailed receipt for a successful charge.
+///
+/// Emitted on every successful `charge` and for each mandate settled by
+/// `charge_batch`, alongside [`Charged`]. The amounts add up exactly:
+/// `gross_amount == protocol_fee + keeper_tip + referral + merchant_net`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChargeReceipt {
+    /// ID of the charged mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Account of the subscriber debited.
+    #[topic]
+    pub subscriber: Address,
+    /// Account of the merchant credited.
+    #[topic]
+    pub merchant: Address,
+    /// SEP-41 token the amounts are denominated in.
+    pub token: Address,
+    /// Total amount debited from the subscriber, including fee, tip and
+    /// referral.
+    pub gross_amount: i128,
+    /// Protocol fee deducted from `gross_amount`.
+    pub protocol_fee: i128,
+    /// Tip paid to the keeper out of the merchant share.
+    pub keeper_tip: i128,
+    /// Referral share paid to the referrer out of the merchant share, 0 when
+    /// the mandate has no referrer.
+    pub referral: i128,
+    /// Net amount the merchant receives: `gross_amount` minus fee, keeper tip
+    /// and referral.
+    pub merchant_net: i128,
+    /// Subscriber's vault balance in `token` after this charge settled.
+    pub vault_balance_remaining: i128,
 }
 
 /// Merchant notification hook (#296): emitted the first time a due mandate's
@@ -197,6 +236,24 @@ pub struct PauseExpired {
     pub max_pause_secs: u64,
     /// Timestamp at which the pause began.
     pub paused_at: u64,
+}
+
+/// Emitted once, on the first settled charge of a mandate created with a
+/// future activation ledger (#508). Mandates created without one are active
+/// from creation and never emit this event.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateActivated {
+    /// ID of the activated mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Account of the subscriber.
+    #[topic]
+    pub subscriber: Address,
+    /// Ledger sequence at which the mandate was scheduled to activate.
+    pub start_ledger: u32,
+    /// Ledger sequence in which the activating charge settled.
+    pub ledger: u32,
 }
 
 /// Emitted when a mandate reaches its maximum allowed charges and completes.
@@ -346,18 +403,75 @@ pub struct ExtraCharged {
     pub referrer: Option<Address>,
 }
 
-/// Emitted when the admin changes the protocol fee. Applies to mandates opened
-/// after this point only; existing mandates keep the fee they were opened with.
+/// Emitted when the admin schedules a protocol fee change (#426). A later
+/// `FeePending` replaces an earlier one that has not taken effect.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FeeChanged {
-    /// Admin account that changed the fee.
+pub struct FeePending {
+    /// Admin account that scheduled the change.
     #[topic]
     pub admin: Address,
+    /// Protocol fee in basis points in force until `effective_at`.
+    pub old_fee_bps: u32,
+    /// Protocol fee in basis points from `effective_at` on.
+    pub new_fee_bps: u32,
+    /// First ledger sequence at which the new fee applies.
+    pub effective_at: u64,
+}
+
+/// Emitted when a scheduled protocol fee is written as the current fee (#426),
+/// by the first new mandate, `activate_fee` or `set_fee_bps` call at or after
+/// `effective_at`. Existing mandates keep the fee they were opened with.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FeeActivated {
     /// Previous protocol fee in basis points.
     pub old_fee_bps: u32,
     /// New protocol fee in basis points.
     pub new_fee_bps: u32,
+    /// Ledger sequence from which the new fee applies.
+    pub effective_at: u64,
+}
+
+/// Emitted when the admin stops new mandates from being created (#425).
+/// Existing mandates are unaffected.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtocolPaused {
+    /// Admin account that paused mandate creation.
+    #[topic]
+    pub admin: Address,
+}
+
+/// Emitted when the admin allows new mandates again (#425).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtocolUnpaused {
+    /// Admin account that resumed mandate creation.
+    #[topic]
+    pub admin: Address,
+}
+
+/// Emitted when the admin sets, replaces or removes the operator (#424).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OperatorChanged {
+    /// Admin account that made the change.
+    #[topic]
+    pub admin: Address,
+    /// New operator, or `None` when the role was removed.
+    pub operator: Option<Address>,
+}
+
+/// Emitted when the operator changes the `charge_batch` limit (#424).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChargeBatchLimitChanged {
+    /// Operator that changed the limit.
+    #[topic]
+    pub operator: Address,
+    /// Most mandates one `charge_batch` may now take.
+    pub limit: u32,
 }
 
 /// Emitted when the admin pauses or resumes the protocol (#285). Only emitted
@@ -436,6 +550,41 @@ pub struct CommittedRevenueChanged {
     pub new_committed: i128,
     /// Billing period in seconds.
     pub period: u64,
+}
+
+/// Emitted ahead of a recurring charge, at most once per billing cycle, when
+/// the mandate's plan has a pre-charge notice window (#437). The subscription
+/// contract cannot run on a timer, so a keeper or indexer triggers it with
+/// `notify_upcoming_charge` once the window opens; the backend listens for it
+/// to warn the subscriber before the debit.
+///
+/// Topics mirror [`ChargeFailed`] so one filter on `merchant` or `subscriber`
+/// catches both the warning and a later failure.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChargeUpcoming {
+    /// ID of the mandate about to be charged.
+    #[topic]
+    pub mandate_id: u64,
+    /// Merchant that will be paid.
+    #[topic]
+    pub merchant: Address,
+    /// Subscriber who will be debited; the topic a notification service
+    /// filters on.
+    #[topic]
+    pub subscriber: Address,
+    /// Plan the mandate bills against.
+    pub plan_id: u64,
+    /// Token the charge is denominated in.
+    pub token: Address,
+    /// Amount `charge` would debit if settled now: the frozen price with any
+    /// active discount applied, or the usage reported so far for a metered
+    /// mandate.
+    pub amount: i128,
+    /// Unix seconds the charge falls due (`next_charge`).
+    pub due_at: u64,
+    /// The plan's notice window, in ledgers, when the notice was emitted.
+    pub notice_ledgers: u32,
 }
 
 /// Emitted when a subscriber deletes a cancelled or completed mandate,
@@ -526,4 +675,44 @@ pub struct ReferralPaid {
     pub token: Address,
     /// Amount paid to the referrer out of the merchant share.
     pub amount: i128,
+}
+
+/// Emitted with `Charged` when a charge settles for less than the full price
+/// because the vault could not cover it and the plan allows that (#429).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PartialCharge {
+    /// ID of the charged mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Account that was billed.
+    #[topic]
+    pub subscriber: Address,
+    /// Merchant of the mandate.
+    #[topic]
+    pub merchant: Address,
+    /// Token the charge was settled in.
+    pub token: Address,
+    /// Full amount that was due for the cycle.
+    pub amount_due: i128,
+    /// Amount actually debited from the subscriber, fee and tips included.
+    pub amount_billed: i128,
+}
+
+/// Emitted for each mandate cancelled without its subscriber asking, because
+/// its plan is gone (#428).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateCancelled {
+    /// ID of the cancelled mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber of the mandate.
+    #[topic]
+    pub subscriber: Address,
+    /// Plan the mandate was on.
+    #[topic]
+    pub plan_id: u64,
+    /// Why it was cancelled. Always `plan_deleted` today.
+    pub reason: Symbol,
 }

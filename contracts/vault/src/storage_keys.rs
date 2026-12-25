@@ -50,4 +50,40 @@ pub enum DataKey {
     /// List of mandate IDs with non-zero reserves for (user, token), used by
     /// `emergency_withdraw` (#341) to release every reserve in one call.
     ReservedMandates(Address, Address),
+    /// Minimum balance a subscriber must keep per token after a `withdraw` or
+    /// `withdraw_to` (#432). Instance storage; absent means 0 (no minimum).
+    MinBalance,
+    /// The operator a subscriber designated to `deposit_for` them (#431).
+    /// Absent means the subscriber has no operator.
+    Operator(Address),
+    /// The co-signer a subscriber's large withdrawals need (#433). Absent
+    /// means no co-signer.
+    WithdrawalCosigner(Address),
+    /// Amount above which a withdrawal needs the co-signer (#433). Instance
+    /// storage; absent means 0 (off).
+    LargeWithdrawalThreshold,
+    /// Length of the fee-free exit window after a deposit, in ledgers; fixed
+    /// when the contract is deployed (#430).
+    CooldownLedgers,
+    /// Ledger sequence at which the (user, token) exit window closes (#430).
+    /// Temporary storage: it expires with the window it describes.
+    CooldownEndsAt(Address, Address),
+    /// Complete list of tokens approved for deposit (#421). Absent or empty
+    /// means every token is allowed.
+    AllowedTokens,
+    /// Whether another vault contract is trusted to credit balances in this
+    /// vault through `credit_from_vault` (#485).
+    TrustedVault(Address),
+    /// Ledgers between balance snapshots (#481). Instance storage; absent
+    /// means `DEFAULT_SNAPSHOT_INTERVAL_LEDGERS`, and a stored 0 disables
+    /// snapshots.
+    SnapshotIntervalLedgers,
+    /// Recent balance snapshots for (user, token), oldest first (#481).
+    /// Temporary storage: the whole list expires once no snapshot has been
+    /// taken for the retention window.
+    BalanceSnapshots(Address, Address),
+    /// Whether the vault is in emergency pause (#204). While paused, debits
+    /// are blocked but subscriber withdrawals stay allowed. Absent means
+    /// false (not paused). Instance storage.
+    Paused,
 }

@@ -19,12 +19,30 @@
 //! | `set_subscription` | 1 (Admin) | 1 (Subscription) | 0 | 0 | Admin only, extends instance TTL |
 //! | `set_allowlist_enabled` | 1 (Admin) | 1 (AllowlistEnabled) | 0 | 0 | Admin only, extends instance TTL |
 //! | `set_token_allowed` | 1 (Admin) | 0 | 0 | 1 (TokenAllowed) | Admin only, extends persistent TTL |
+//! | `set_allowed_tokens` | 1 (Admin) | 0 | 0 | 1 (AllowedTokens) | Admin only (#421), extends persistent TTL |
+//! | `allowed_tokens` | 0 | 0 | 1 (AllowedTokens) | 0 | |
+//! | `set_trusted_vault` | 1 (Admin) | 0 | 0 | 1 (TrustedVault) | Admin only (#485), extends persistent TTL |
+//! | `trusted_vault` | 0 | 0 | 1 (TrustedVault) | 0 | |
+//! | `transfer_between_vaults` | 1 (Admin) | 0 | 2 (Balance, PeerAdmin) | 2 (Balance, OperationWindow) | Owner auth, single atomic cross-vault move (#485) |
+//! | `credit_from_vault` | 1 (Admin) | 0 | 2 (TrustedVault, Balance) | 1 (Balance) | Peer vault only, same-owner check (#485) |
 //! | `set_deposit_cap` | 1 (Admin) | 0 | 0 | 1 (DepositCap) | Admin only, extends persistent TTL |
 //! | `deposit` | 0 | 0 | 2 (Balance, DepositCap) | 1 (Balance) | Extends persistent TTL; token transfer |
-//! | `deposit_for` | 0 | 0 | 2 (Balance, DepositCap) | 1 (Balance) | Extends persistent TTL; token transfer |
-//! | `withdraw` | 0 | 0 | 1 (Balance) | 1 (Balance) | Extends persistent TTL; token transfer |
-//! | `withdraw_to` | 0 | 0 | 1 (Balance) | 1 (Balance) | Extends persistent TTL; token transfer |
+//! | `deposit_for` | 0 | 0 | 3 (Operator, Balance, DepositCap) | 1 (Balance) | Designated operator only (#431); extends persistent TTL; token transfer |
+//! | `set_operator` | 0 | 0 | 0 | 1 (Operator) | Subscriber auth (#431) |
+//! | `operator` | 0 | 0 | 1 (Operator) | 0 | |
+//! | `withdraw` | 1 (MinBalance) | 0 | 1 (Balance) | 1 (Balance) | Extends persistent TTL; token transfer |
+//! | `withdraw_to` | 1 (MinBalance) | 0 | 1 (Balance) | 1 (Balance) | Extends persistent TTL; token transfer |
+//! | `set_min_balance` | 1 (Admin) | 1 (MinBalance) | 0 | 0 | Admin only (#432), extends instance TTL |
+//! | `min_balance` | 1 (MinBalance) | 0 | 0 | 0 | |
+//! | `set_snapshot_interval` | 1 (Admin) | 1 (SnapshotIntervalLedgers) | 0 | 0 | Admin only (#481), extends instance TTL |
+//! | `snapshot_interval` | 1 (SnapshotIntervalLedgers) | 0 | 0 | 0 | |
+//! | `get_balance_at` / `balance_snapshot_at` | 0 | 0 | 0 | 0 | One temporary read (BalanceSnapshots) (#481) |
 //! | `withdraw_all` | 0 | 0 | 1 (Balance) | 1 (Balance) | Extends persistent TTL; token transfer |
+//! | `set_withdrawal_cosigner` | 0 | 0 | 1 (WithdrawalCosigner) | 1 (WithdrawalCosigner) | Subscriber auth, plus the current co-signer's when replacing one (#433) |
+//! | `remove_withdrawal_cosigner` | 0 | 0 | 1 (WithdrawalCosigner) | 1 (removes WithdrawalCosigner) | Subscriber and co-signer auth (#433) |
+//! | `withdrawal_cosigner` | 0 | 0 | 1 (WithdrawalCosigner) | 0 | |
+//! | `set_large_withdrawal_threshold` | 1 (Admin) | 1 (LargeWithdrawalThreshold) | 0 | 0 | Admin only (#433) |
+//! | `large_withdrawal_threshold` | 1 (LargeWithdrawalThreshold) | 0 | 0 | 0 | |
 //! | `debit` | 1 (Subscription) | 0 | 2 (Balance, SpendLimit/Window) | 2 (Balance, SpendWindow) | Subscription only, extends persistent TTLs |
 //! | `debit_split` | 1 (Subscription) | 0 | 2 (Balance, SpendLimit/Window) | 2 (Balance, SpendWindow) | Subscription only, extends persistent TTLs |
 //! | `balance` | 0 | 0 | 1 (Balance) | 0 | |
@@ -40,6 +58,9 @@
 //! | `set_reserves` | 0 | 0 | N+2 (Reserved, ReservedTotal, Balance) | N+1 (Reserved, ReservedTotal) | One aggregate total write and one event per mandate |
 //! | `spend_limit` | 0 | 0 | 1 (SpendLimit) | 0 | |
 //! | `emergency_withdraw` | 1 (Admin) | 0 | 1–2 (ReservedTotal, ReservedMandates) | 1+ (clears Reserved keys) | Admin only, releases all reserves |
+//! | `pause` | 1 (Admin) | 1 (Paused) | 0 | 0 | Admin only (#204), extends instance TTL |
+//! | `unpause` | 1 (Admin) | 1 (Paused) | 0 | 0 | Admin only (#204), extends instance TTL |
+//! | `paused` | 0 | 0 | 1 (Paused) | 0 | |
 //! | `propose_admin` | 1 (Admin) | 1 (PendingAdmin) | 0 | 0 | Extends instance TTL |
 //! | `accept_admin` | 2 (Admin, PendingAdmin) | 1 (Admin) | 0 | 0 | Removes PendingAdmin; extends instance TTL |
 //! | `admin` | 1 (Admin) | 0 | 0 | 0 | |
@@ -64,18 +85,26 @@ mod types;
 #[cfg(test)]
 mod test;
 #[cfg(test)]
+mod test_decimals;
+#[cfg(test)]
 mod test_errors;
 #[cfg(test)]
 mod test_events;
+#[cfg(test)]
+mod test_zero_address;
 
 pub use error::Error;
 pub use events::{
-    ContractUpgraded, Debit, Deposit, DepositCapSet, DepositFor, EmergencyWithdraw, ReserveSet,
-    Withdraw, WithdrawTo,
+    ContractUpgraded, CooldownWithdrawal, Debit, DelegatedDeposit, Deposit, DepositCapSet,
+    EmergencyWithdraw, LargeWithdrawalThresholdSet, MinBalanceSet, OperatorSet, PausedEvent,
+    ReserveSet, SnapshotIntervalSet, TokenAllowlistUpdated, UnpausedEvent, VaultTransfer, Withdraw,
+    WithdrawTo, WithdrawalCosignerSet,
 };
 pub use payflow_shared::ContractHealth;
-pub use types::{DataKey, OperationWindow, SpendLimit, SpendWindow, UpgradeRecord};
-pub use types::{DataKey, OperationWindow, ReserveUpdate, SpendLimit, SpendWindow, UpgradeRecord};
+pub use types::{
+    BalanceSnapshot, DataKey, OperationWindow, ReserveUpdate, SpendLimit, SpendWindow,
+    UpgradeRecord,
+};
 
 use soroban_sdk::{
     contract, contractimpl, token, Address, BytesN, ContractExecutable, Env, String, Vec,
@@ -86,12 +115,6 @@ const INSTANCE_BUMP: u32 = 30 * DAY_IN_LEDGERS;
 const INSTANCE_THRESHOLD: u32 = INSTANCE_BUMP - DAY_IN_LEDGERS;
 const PERSIST_BUMP: u32 = 90 * DAY_IN_LEDGERS;
 const PERSIST_THRESHOLD: u32 = PERSIST_BUMP - DAY_IN_LEDGERS;
-
-/// The all-zero account and contract strkeys (#236). Both are well-formed
-/// Stellar addresses, but neither can ever sign or hold a deployed contract,
-/// so tokens sent there are irretrievable.
-const ZERO_ACCOUNT: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
-const ZERO_CONTRACT: &str = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
 
 /// Length of the fixed window that bounds repeated deposit/withdraw cycling
 /// (#314). Windows are aligned to the Unix epoch, so every caller sees the
@@ -117,30 +140,55 @@ pub const MAX_BALANCES_PER_CALL: u32 = 20;
 /// whole balance and `0` forbids reserves.
 pub const DEFAULT_RESERVE_CAP_BPS: u32 = 9_000;
 
+/// Default length of the fee-free exit window after a deposit (#430): 24 hours
+/// at about 5 seconds a ledger.
+pub const DEFAULT_COOLDOWN_LEDGERS: u32 = DAY_IN_LEDGERS;
+
+/// Longest exit window a vault can be deployed with (#430): 30 days. Keeps the
+/// window's storage entry well inside the network's maximum TTL.
+pub const MAX_COOLDOWN_LEDGERS: u32 = 30 * DAY_IN_LEDGERS;
+
 /// Basis-point denominator used by the reserve cap.
 pub const BPS_DENOMINATOR: u32 = 10_000;
 /// Maximum number of mandate reserves updated by one `set_reserves` call.
 pub const MAX_RESERVE_UPDATES: u32 = 50;
 
+/// Default minimum ledgers between balance snapshots of one (user, token)
+/// pair (#481): 24 hours at about 5 seconds a ledger. A vault upgraded in
+/// place, which has no stored interval, uses this until the admin sets one.
+pub const DEFAULT_SNAPSHOT_INTERVAL_LEDGERS: u32 = DAY_IN_LEDGERS;
+
+/// Longest snapshot interval the admin may set (#481): 30 days. A snapshot
+/// older than the retention window is pruned, so a longer interval could
+/// never keep two snapshots to compare.
+pub const MAX_SNAPSHOT_INTERVAL_LEDGERS: u32 = 30 * DAY_IN_LEDGERS;
+
+/// How long balance snapshots are kept (#481): 30 days of ledgers. Entries
+/// older than this are pruned when the next snapshot is taken, and the
+/// temporary entry holding them expires this long after the last snapshot,
+/// so an idle balance's history lapses instead of being kept forever.
+pub const SNAPSHOT_RETENTION_LEDGERS: u32 = 30 * DAY_IN_LEDGERS;
+
+/// Most snapshots kept for one (user, token) pair (#481). At the default
+/// daily interval the retention window holds about 30; the cap binds when
+/// the admin sets a short interval, keeping the entry — and every balance
+/// write that may rewrite it — bounded.
+pub const MAX_BALANCE_SNAPSHOTS: u32 = 64;
+
 #[allow(missing_docs)]
 mod contract {
     use super::{
-        contract, contractimpl, token, Address, BytesN, ContractExecutable, ContractUpgraded,
-        DataKey, Debit, Deposit, DepositCapSet, DepositFor, EmergencyWithdraw, Env, Error,
-        OperationWindow, ReserveSet, SpendLimit, SpendWindow, String, UpgradeRecord, Vec, Withdraw,
-        WithdrawTo, BPS_DENOMINATOR, DEFAULT_RESERVE_CAP_BPS, INSTANCE_BUMP, INSTANCE_THRESHOLD,
-        MAX_BALANCES_PER_CALL, MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP, PERSIST_THRESHOLD,
-        VAULT_OPERATION_WINDOW_SECS, ZERO_ACCOUNT, ZERO_CONTRACT,
-        contract, contractimpl, token, Address, BytesN, ContractExecutable, ContractHealth,
-        ContractUpgraded, DataKey, Debit, Deposit, DepositCapSet, DepositFor, Env, Error,
-        OperationWindow, ReserveSet, SpendLimit, SpendWindow, String, UpgradeRecord, Withdraw,
-        WithdrawTo, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_VAULT_OPERATIONS_PER_WINDOW,
-        PERSIST_BUMP, PERSIST_THRESHOLD, VAULT_OPERATION_WINDOW_SECS,
-        DataKey, Debit, Deposit, DepositCapSet, DepositFor, Env, Error, OperationWindow,
-        ReserveSet, ReserveUpdate, SpendLimit, SpendWindow, String, UpgradeRecord, Vec, Withdraw,
-        WithdrawTo, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_RESERVE_UPDATES,
-        MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP, PERSIST_THRESHOLD,
-        VAULT_OPERATION_WINDOW_SECS, ZERO_ACCOUNT, ZERO_CONTRACT,
+        contract, contractimpl, token, Address, BalanceSnapshot, BytesN, ContractExecutable,
+        ContractHealth, ContractUpgraded, CooldownWithdrawal, DataKey, Debit, DelegatedDeposit,
+        Deposit, DepositCapSet, EmergencyWithdraw, Env, Error, LargeWithdrawalThresholdSet,
+        MinBalanceSet, OperationWindow, OperatorSet, PausedEvent, ReserveSet, ReserveUpdate,
+        SnapshotIntervalSet, SpendLimit, SpendWindow, String, TokenAllowlistUpdated, UnpausedEvent,
+        UpgradeRecord, VaultTransfer, Vec, Withdraw, WithdrawTo, WithdrawalCosignerSet,
+        BPS_DENOMINATOR, DEFAULT_COOLDOWN_LEDGERS, DEFAULT_RESERVE_CAP_BPS,
+        DEFAULT_SNAPSHOT_INTERVAL_LEDGERS, INSTANCE_BUMP, INSTANCE_THRESHOLD,
+        MAX_BALANCES_PER_CALL, MAX_BALANCE_SNAPSHOTS, MAX_COOLDOWN_LEDGERS, MAX_RESERVE_UPDATES,
+        MAX_SNAPSHOT_INTERVAL_LEDGERS, MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP,
+        PERSIST_THRESHOLD, SNAPSHOT_RETENTION_LEDGERS, VAULT_OPERATION_WINDOW_SECS,
     };
     use payflow_common::load_instance_or_err;
 
@@ -156,9 +204,14 @@ mod contract {
 
     #[contractimpl]
     impl Vault {
-        /// The version of this contract's crate.
+        /// This contract's name and version, as `name@semver`, for example
+        /// `payflow-vault@1.0.0`. Both parts come from Cargo at compile
+        /// time (#423). [`ContractHealth::version`] stays the bare semver.
         pub fn version(env: Env) -> String {
-            String::from_str(&env, env!("CARGO_PKG_VERSION"))
+            String::from_str(
+                &env,
+                concat!(env!("CARGO_PKG_NAME"), "@", env!("CARGO_PKG_VERSION")),
+            )
         }
 
         /// Read-only deployment identity and wiring information.
@@ -182,17 +235,36 @@ mod contract {
         /// all of their mandates (#348). `9_000` keeps 10% free, `0` forbids
         /// reserves entirely and `10_000` allows reserving the whole balance.
         ///
+        /// `cooldown_ledgers` is also fixed here: how many ledgers after each
+        /// deposit a subscriber may take their full balance back, reserves
+        /// included (#430). [`DEFAULT_COOLDOWN_LEDGERS`] is 24 hours and `0`
+        /// turns the window off.
+        ///
         /// # Errors
-        /// Returns [`Error::InvalidReserveCap`] if `reserve_cap_bps > 10_000`.
-        pub fn __constructor(env: Env, admin: Address, reserve_cap_bps: u32) -> Result<(), Error> {
+        /// Returns [`Error::InvalidReserveCap`] if `reserve_cap_bps > 10_000`,
+        /// or [`Error::InvalidCooldown`] if `cooldown_ledgers` exceeds
+        /// [`MAX_COOLDOWN_LEDGERS`].
+        pub fn __constructor(
+            env: Env,
+            admin: Address,
+            reserve_cap_bps: u32,
+            cooldown_ledgers: u32,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
             if reserve_cap_bps > BPS_DENOMINATOR {
                 return Err(Error::InvalidReserveCap);
+            }
+            if cooldown_ledgers > MAX_COOLDOWN_LEDGERS {
+                return Err(Error::InvalidCooldown);
             }
 
             env.storage().instance().set(&DataKey::Admin, &admin);
             env.storage()
                 .instance()
                 .set(&DataKey::ReserveCapBps, &reserve_cap_bps);
+            env.storage()
+                .instance()
+                .set(&DataKey::CooldownLedgers, &cooldown_ledgers);
             env.storage()
                 .instance()
                 .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
@@ -210,7 +282,11 @@ mod contract {
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured, or
         /// [`Error::InvalidAddress`] if `subscription` is this vault contract.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn set_subscription(env: Env, subscription: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscription, Error::ZeroAddress)?;
             Self::require_admin(&env)?;
             if subscription == env.current_contract_address() {
                 return Err(Error::InvalidAddress);
@@ -237,6 +313,9 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn set_allowlist_enabled(env: Env, enabled: bool) -> Result<(), Error> {
             Self::require_admin(&env)?;
 
@@ -261,7 +340,13 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn set_token_allowed(env: Env, token: Address, allowed: bool) -> Result<(), Error> {
+            // `InvalidAddress`, not `ZeroAddress`: the code this entry point has
+            // always returned for a zero token (#282), now for removals too.
+            payflow_common::validate_address(&env, &token, Error::InvalidAddress)?;
             Self::require_admin(&env)?;
             if allowed && !payflow_common::is_valid_token_address(&env, &token) {
                 return Err(Error::InvalidAddress);
@@ -273,6 +358,68 @@ mod contract {
                 .persistent()
                 .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
             Ok(())
+        }
+
+        /// Replace the complete list of approved SEP-41 token addresses
+        /// (#421). Deposits and `deposit_for` reject any token not in the
+        /// list with [`Error::TokenNotAllowed`]. Withdrawals are never gated,
+        /// so removing a token cannot trap existing balances.
+        ///
+        /// An empty list removes the restriction: every token is allowed,
+        /// which is also the default before this entry point is called.
+        ///
+        /// # Auth
+        /// Requires authorization from `admin`, which must be the configured
+        /// admin.
+        ///
+        /// # Events
+        /// Emits [`TokenAllowlistUpdated`] with the new list.
+        ///
+        /// # Errors
+        /// Returns [`Error::ZeroAddress`] if `admin` or any token is the zero
+        /// address, [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
+        /// [`Error::InvalidAddress`] if a token is this vault contract.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        pub fn set_allowed_tokens(
+            env: Env,
+            admin: Address,
+            tokens: Vec<Address>,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
+            payflow_common::validate_address_list(&env, &tokens, Error::ZeroAddress)?;
+            admin.require_auth();
+            let configured: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            if admin != configured {
+                return Err(Error::NotAdmin);
+            }
+            let me = env.current_contract_address();
+            for token in tokens.iter() {
+                if token == me {
+                    return Err(Error::InvalidAddress);
+                }
+            }
+
+            let key = DataKey::AllowedTokens;
+            let p = env.storage().persistent();
+            if tokens.is_empty() {
+                p.remove(&key);
+            } else {
+                p.set(&key, &tokens);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            }
+
+            TokenAllowlistUpdated { admin, tokens }.publish(&env);
+            Ok(())
+        }
+
+        /// The current token allowlist (#421). An empty list means every token
+        /// is allowed.
+        pub fn allowed_tokens(env: Env) -> Vec<Address> {
+            Self::read_allowed_tokens(&env)
         }
 
         /// Cap how much a subscriber may hold for one token.
@@ -299,12 +446,16 @@ mod contract {
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured, or
         /// [`Error::InvalidAmount`] if `amount < 0`.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn set_deposit_cap(
             env: Env,
             user: Address,
             token: Address,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             Self::require_admin(&env)?;
 
             if amount < 0 {
@@ -347,6 +498,7 @@ mod contract {
         /// (user, token) pair has used its deposit/withdraw budget for this
         /// window (#314).
         pub fn deposit(env: Env, user: Address, token: Address, amount: i128) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             user.require_auth();
             if amount <= 0 {
                 return Err(Error::InvalidAmount);
@@ -356,7 +508,7 @@ mod contract {
             // indexers and UIs show as real balances. When the allowlist is on,
             // only tokens the admin vouched for may add such events. Withdrawals
             // are deliberately not checked: allowlisting must not trap funds.
-            if Self::allowlist_on(&env) && !Self::token_on(&env, &token) {
+            if !Self::token_permitted(&env, &token) {
                 return Err(Error::TokenNotAllowed);
             }
 
@@ -375,6 +527,7 @@ mod contract {
             Self::transfer_in(&env, &token, &user, amount)?;
 
             Self::write_balance(&env, &user, &token, new_balance);
+            Self::start_cooldown(&env, &user, &token);
 
             Deposit {
                 user,
@@ -386,53 +539,261 @@ mod contract {
             Ok(())
         }
 
-        /// Credit `user`'s balance with tokens paid by a different account
-        /// `from` — third-party funding (merged from #136). `from` authorizes
-        /// and pays; `user` receives the spendable balance.
+        /// Designate the account allowed to deposit into `subscriber`'s vault
+        /// balance on their behalf with `deposit_for` (#431), for example a
+        /// custody wallet that tops the subscriber up. Each subscriber has at
+        /// most one operator; a new designation replaces the old one and
+        /// `None` removes it.
+        ///
+        /// An operator can only add funds. It cannot withdraw, reserve or
+        /// change limits, so designating one never puts the balance at risk.
+        ///
+        /// # Auth
+        /// Requires authorization from `subscriber`.
+        ///
+        /// # Events
+        /// Emits [`OperatorSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidAddress`] if `operator` is the subscriber
+        /// itself or this vault contract.
+        pub fn set_operator(
+            env: Env,
+            subscriber: Address,
+            operator: Option<Address>,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscriber, Error::ZeroAddress)?;
+            payflow_common::validate_optional_address(&env, operator.as_ref(), Error::ZeroAddress)?;
+            subscriber.require_auth();
+
+            let key = DataKey::Operator(subscriber.clone());
+            let p = env.storage().persistent();
+            match &operator {
+                Some(op) => {
+                    // Depositing for yourself is `deposit`, and the vault can
+                    // never authorize a transfer out of its own custody.
+                    if op == &subscriber || op == &env.current_contract_address() {
+                        return Err(Error::InvalidAddress);
+                    }
+                    p.set(&key, op);
+                    p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+                }
+                None => p.remove(&key),
+            }
+
+            OperatorSet {
+                subscriber,
+                operator,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// The operator `subscriber` designated for `deposit_for`, if any.
+        pub fn operator(env: Env, subscriber: Address) -> Option<Address> {
+            env.storage()
+                .persistent()
+                .get(&DataKey::Operator(subscriber))
+        }
+
+        /// Deposit `amount` of `token` from `operator`'s wallet into
+        /// `subscriber`'s vault balance (#431). Only the operator the
+        /// subscriber designated with [`Vault::set_operator`] may call this:
+        /// the operator is a per-subscriber setting, not a global role.
         ///
         /// Applies the same allowlist, deposit-cap and per-window operation
-        /// checks as `deposit`, so funding on someone's behalf cannot bypass
-        /// them. (#136 predated those features; enforcing them here keeps
-        /// third-party funding consistent with a direct deposit.)
+        /// checks as `deposit`, all judged against the subscriber, so funding
+        /// on someone's behalf cannot bypass them. Restricting the payer to
+        /// the designated operator also stops a stranger from spending a
+        /// subscriber's deposit/withdraw operation budget (#314) with dust
+        /// deposits.
+        ///
+        /// # Auth
+        /// Requires authorization from `operator`. The subscriber does not
+        /// sign; they consented when they designated the operator.
+        ///
+        /// # Events
+        /// Emits [`DelegatedDeposit`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotOperator`] if `operator` is not `subscriber`'s
+        /// designated operator, [`Error::InvalidAmount`] if `amount <= 0`,
+        /// [`Error::TokenNotAllowed`] if the allowlist is enabled and `token`
+        /// is not allowed, [`Error::DepositCapExceeded`] if the deposit would
+        /// exceed the subscriber's cap, [`Error::AmountOverflow`] if the
+        /// balance would overflow, or [`Error::RateLimitExceeded`] if the
+        /// (subscriber, token) pair has used its operation budget for this
+        /// window (#314).
         pub fn deposit_for(
             env: Env,
-            from: Address,
-            user: Address,
+            operator: Address,
+            subscriber: Address,
             token: Address,
             amount: i128,
         ) -> Result<(), Error> {
-            from.require_auth();
+            payflow_common::validate_addresses(
+                &env,
+                &[&operator, &subscriber, &token],
+                Error::ZeroAddress,
+            )?;
+            operator.require_auth();
+            let designated: Option<Address> = env
+                .storage()
+                .persistent()
+                .get(&DataKey::Operator(subscriber.clone()));
+            if designated.as_ref() != Some(&operator) {
+                return Err(Error::NotOperator);
+            }
             if amount <= 0 {
                 return Err(Error::InvalidAmount);
             }
 
-            if Self::allowlist_on(&env) && !Self::token_on(&env, &token) {
+            if !Self::token_permitted(&env, &token) {
                 return Err(Error::TokenNotAllowed);
             }
 
-            let new_balance = Self::read_balance(&env, &user, &token)
+            let new_balance = Self::read_balance(&env, &subscriber, &token)
                 .checked_add(amount)
                 .ok_or(Error::AmountOverflow)?;
-            let cap = Self::read_deposit_cap(&env, &user, &token);
+            let cap = Self::read_deposit_cap(&env, &subscriber, &token);
             if cap > 0 && new_balance > cap {
                 return Err(Error::DepositCapExceeded);
             }
 
-            Self::record_operation(&env, &user, &token)?;
+            Self::record_operation(&env, &subscriber, &token)?;
 
-            Self::transfer_in(&env, &token, &from, amount)?;
+            Self::transfer_in(&env, &token, &operator, amount)?;
 
-            Self::write_balance(&env, &user, &token, new_balance);
+            Self::write_balance(&env, &subscriber, &token, new_balance);
+            Self::start_cooldown(&env, &subscriber, &token);
 
-            DepositFor {
-                from,
-                user,
+            DelegatedDeposit {
+                operator,
+                subscriber,
                 token,
                 amount,
                 balance: new_balance,
             }
             .publish(&env);
             Ok(())
+        }
+
+        /// Set the minimum balance a subscriber must keep, per token, after a
+        /// `withdraw` or `withdraw_to` (#432), in the token's smallest unit.
+        /// The point is to leave at least one billing cycle covered. 0, the
+        /// default, disables the check (the historical behaviour).
+        ///
+        /// The minimum only blocks partial withdrawals. `withdraw_all` stays
+        /// the subscriber's guaranteed full exit, so the vault still never
+        /// locks funds; debits by the subscription contract are not affected
+        /// either.
+        ///
+        /// # Auth
+        /// Requires authorization from `admin`, which must be the configured
+        /// admin.
+        ///
+        /// # Events
+        /// Emits [`MinBalanceSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
+        /// [`Error::InvalidAmount`] if `min < 0`.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        pub fn set_min_balance(env: Env, admin: Address, min: i128) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
+            let configured: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            admin.require_auth();
+            if admin != configured {
+                return Err(Error::NotAdmin);
+            }
+            if min < 0 {
+                return Err(Error::InvalidAmount);
+            }
+
+            let i = env.storage().instance();
+            if min == 0 {
+                i.remove(&DataKey::MinBalance);
+            } else {
+                i.set(&DataKey::MinBalance, &min);
+            }
+            i.extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+
+            MinBalanceSet { admin, min }.publish(&env);
+            Ok(())
+        }
+
+        /// The minimum balance a `withdraw` or `withdraw_to` must leave
+        /// behind (#432). 0 means no minimum.
+        pub fn min_balance(env: Env) -> i128 {
+            Self::read_min_balance(&env)
+        }
+
+        /// Set how often balance snapshots are taken (#481): the minimum
+        /// ledgers between two snapshots of one (user, token) balance.
+        /// [`DEFAULT_SNAPSHOT_INTERVAL_LEDGERS`] (about a day) until the
+        /// admin sets one; `0` disables snapshots. Snapshots already taken
+        /// stay readable until they expire.
+        ///
+        /// A snapshot is taken when a balance is written — a deposit,
+        /// withdrawal or debit — and at least this many ledgers have passed
+        /// since that pair's last snapshot, so the first balance change
+        /// after snapshots are enabled is recorded at once and an idle
+        /// balance is not re-snapshotted. Read them back with
+        /// [`Vault::get_balance_at`].
+        ///
+        /// # Auth
+        /// Requires authorization from `admin`, which must be the configured
+        /// admin.
+        ///
+        /// # Events
+        /// Emits [`SnapshotIntervalSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
+        /// [`Error::InvalidSnapshotInterval`] if `interval_ledgers` exceeds
+        /// [`MAX_SNAPSHOT_INTERVAL_LEDGERS`].
+        ///
+        /// # Role
+        /// **admin** (#424).
+        pub fn set_snapshot_interval(
+            env: Env,
+            admin: Address,
+            interval_ledgers: u32,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
+            let configured: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            admin.require_auth();
+            if admin != configured {
+                return Err(Error::NotAdmin);
+            }
+            if interval_ledgers > MAX_SNAPSHOT_INTERVAL_LEDGERS {
+                return Err(Error::InvalidSnapshotInterval);
+            }
+
+            // Stored even when 0: an absent entry means the default, so
+            // disabling snapshots has to be recorded explicitly.
+            let i = env.storage().instance();
+            i.set(&DataKey::SnapshotIntervalLedgers, &interval_ledgers);
+            i.extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+
+            SnapshotIntervalSet {
+                admin,
+                interval_ledgers,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Minimum ledgers between balance snapshots of one (user, token)
+        /// pair (#481). 0 means snapshots are disabled.
+        pub fn snapshot_interval(env: Env) -> u32 {
+            Self::read_snapshot_interval(&env)
         }
 
         /// Return uncommitted funds to the subscriber. Always available: the vault
@@ -443,16 +804,27 @@ mod contract {
         /// releases it at any time, so reserving never traps funds: it only
         /// stops them leaving by accident while a mandate is counting on them.
         ///
+        /// Within the cooldown that follows every deposit (#430), withdrawing
+        /// exactly the full balance always pays it out, with no fee: the
+        /// subscriber's reserves are released in the same call and the minimum
+        /// balance does not apply. Any other amount follows the usual rules.
+        /// The co-signer and rate-limit protections stay in force throughout.
+        ///
         /// # Auth
-        /// Requires authorization from `user`.
+        /// Requires authorization from `user`. Above the large-withdrawal
+        /// threshold, a `user` with a co-signer also needs the co-signer's
+        /// authorization for this exact call (#433).
         ///
         /// # Events
-        /// Emits [`Withdraw`].
+        /// Emits [`Withdraw`], preceded by [`CooldownWithdrawal`] for a full
+        /// withdrawal within the cooldown.
         ///
         /// # Errors
         /// Returns [`Error::InvalidAmount`] if `amount <= 0`,
         /// [`Error::InsufficientBalance`] if `amount` exceeds the user's
-        /// unreserved balance, [`Error::ZeroAddress`] if `user` is the zero
+        /// unreserved balance, [`Error::BelowMinBalance`] if the withdrawal
+        /// would leave less than [`Vault::min_balance`] (#432),
+        /// [`Error::ZeroAddress`] if `user` is the zero
         /// address (#236), or [`Error::RateLimitExceeded`] if the
         /// (user, token) pair has used its deposit/withdraw budget for this
         /// window (#314).
@@ -462,9 +834,43 @@ mod contract {
             token: Address,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             user.require_auth();
-            Self::require_recipient(&env, &user)?;
-            let new_balance = Self::do_withdraw(&env, &user, &token, amount)?;
+            Self::require_cosigner_for(&env, &user, amount);
+
+            let balance = Self::read_balance(&env, &user, &token);
+            // Only a full exit can use the cooldown, so nothing else pays for
+            // looking it up.
+            let cooldown_ends_at = if amount > 0 && amount == balance {
+                Self::read_cooldown_ends_at(&env, &user, &token)
+            } else {
+                0
+            };
+            if env.ledger().sequence() < cooldown_ends_at {
+                Self::record_operation(&env, &user, &token)?;
+                let released_reserves = Self::release_reserves(&env, &user, &token);
+                Self::write_balance(&env, &user, &token, 0);
+                Self::transfer_out(&env, &token, &user, amount)?;
+
+                CooldownWithdrawal {
+                    user: user.clone(),
+                    token: token.clone(),
+                    amount,
+                    released_reserves,
+                    cooldown_ends_at,
+                }
+                .publish(&env);
+                Withdraw {
+                    user,
+                    token,
+                    amount,
+                    balance: 0,
+                }
+                .publish(&env);
+                return Ok(());
+            }
+
+            let new_balance = Self::do_withdraw(&env, &user, &token, balance, amount)?;
 
             Self::transfer_out(&env, &token, &user, amount)?;
 
@@ -492,6 +898,8 @@ mod contract {
         ///
         /// # Auth
         /// Requires authorization from `user`. `to` needs no authorization.
+        /// Above the large-withdrawal threshold, a `user` with a co-signer also
+        /// needs the co-signer's authorization for this exact call (#433).
         ///
         /// # Events
         /// Emits [`WithdrawTo`].
@@ -499,7 +907,9 @@ mod contract {
         /// # Errors
         /// Returns [`Error::InvalidAmount`] if `amount <= 0`,
         /// [`Error::InsufficientBalance`] if `amount` exceeds the user's
-        /// unreserved balance, [`Error::ZeroAddress`] if `to` is the zero
+        /// unreserved balance, [`Error::BelowMinBalance`] if the withdrawal
+        /// would leave less than [`Vault::min_balance`] (#432),
+        /// [`Error::ZeroAddress`] if `to` is the zero
         /// address (#236), or [`Error::RateLimitExceeded`] if the
         /// (user, token) pair has used its deposit/withdraw budget for this
         /// window (#314).
@@ -510,9 +920,11 @@ mod contract {
             to: Address,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token, &to], Error::ZeroAddress)?;
             user.require_auth();
-            Self::require_recipient(&env, &to)?;
-            let new_balance = Self::do_withdraw(&env, &user, &token, amount)?;
+            Self::require_cosigner_for(&env, &user, amount);
+            let balance = Self::read_balance(&env, &user, &token);
+            let new_balance = Self::do_withdraw(&env, &user, &token, balance, amount)?;
 
             Self::transfer_out(&env, &token, &to, amount)?;
 
@@ -539,8 +951,14 @@ mod contract {
         /// reserve stays behind until the subscriber releases it with
         /// `set_reserve(.., 0)`, after which this takes the rest.
         ///
+        /// The admin's minimum balance (#432) does not apply here: it guards
+        /// partial withdrawals against leaving a cycle unfunded, while this is
+        /// the deliberate full exit the vault always guarantees.
+        ///
         /// # Auth
-        /// Requires authorization from `user`.
+        /// Requires authorization from `user`. When the amount taken is above
+        /// the large-withdrawal threshold, a `user` with a co-signer also needs
+        /// the co-signer's authorization for this exact call (#433).
         ///
         /// # Events
         /// Emits [`Withdraw`] for a non-empty balance, and nothing at all for an
@@ -553,8 +971,8 @@ mod contract {
         /// (user, token) pair has used its deposit/withdraw budget for this
         /// window (#314).
         pub fn withdraw_all(env: Env, user: Address, token: Address) -> Result<i128, Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             user.require_auth();
-            Self::require_recipient(&env, &user)?;
 
             let balance = Self::read_balance(&env, &user, &token);
             let reserved = Self::read_reserved_total(&env, &user, &token);
@@ -563,6 +981,9 @@ mod contract {
                 // Nothing to move: no transfer, no event, no state change.
                 return Ok(0);
             }
+            // The amount is only known here, so the co-signer check follows
+            // the balance read; it still precedes every write and transfer.
+            Self::require_cosigner_for(&env, &user, amount);
 
             Self::record_operation(&env, &user, &token)?;
 
@@ -578,6 +999,154 @@ mod contract {
             }
             .publish(&env);
             Ok(amount)
+        }
+
+        /// Designate `cosigner` as the second signer `subscriber`'s large
+        /// withdrawals need (#433).
+        ///
+        /// Once a co-signer is set, any `withdraw`, `withdraw_to` or
+        /// `withdraw_all` that moves more than
+        /// [`large_withdrawal_threshold`](Self::large_withdrawal_threshold)
+        /// needs both the subscriber's and the co-signer's authorization of
+        /// that exact call. Withdrawals at or below the threshold, and
+        /// subscription charges, still need only their usual signer.
+        ///
+        /// Replacing an existing co-signer needs the current co-signer's
+        /// authorization too. Otherwise a stolen subscriber key could swap
+        /// the co-signer for one the attacker controls and then withdraw
+        /// everything, which is what the co-signer exists to prevent.
+        ///
+        /// # Auth
+        /// Requires authorization from `subscriber`, and from the current
+        /// co-signer when one is already set.
+        ///
+        /// # Events
+        /// Emits [`WithdrawalCosignerSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidAddress`] if `cosigner` is `subscriber`
+        /// itself or this vault, or [`Error::ZeroAddress`] if it is the zero
+        /// address (#236): none of them can provide an independent signature.
+        pub fn set_withdrawal_cosigner(
+            env: Env,
+            subscriber: Address,
+            cosigner: Address,
+        ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&subscriber, &cosigner],
+                Error::ZeroAddress,
+            )?;
+            subscriber.require_auth();
+            if let Some(current) = Self::read_cosigner(&env, &subscriber) {
+                current.require_auth();
+            }
+
+            if cosigner == subscriber || cosigner == env.current_contract_address() {
+                return Err(Error::InvalidAddress);
+            }
+
+            let key = DataKey::WithdrawalCosigner(subscriber.clone());
+            let p = env.storage().persistent();
+            p.set(&key, &cosigner);
+            p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+
+            WithdrawalCosignerSet {
+                subscriber,
+                cosigner: Some(cosigner),
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Remove `subscriber`'s withdrawal co-signer (#433), after which
+        /// every withdrawal needs only the subscriber's signature again.
+        ///
+        /// # Auth
+        /// Requires authorization from both `subscriber` and the current
+        /// co-signer, so neither can drop the protection alone.
+        ///
+        /// # Events
+        /// Emits [`WithdrawalCosignerSet`] with `cosigner: None`.
+        ///
+        /// # Errors
+        /// Returns [`Error::CosignerNotSet`] if `subscriber` has no co-signer.
+        pub fn remove_withdrawal_cosigner(env: Env, subscriber: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscriber, Error::ZeroAddress)?;
+            subscriber.require_auth();
+            let current = Self::read_cosigner(&env, &subscriber).ok_or(Error::CosignerNotSet)?;
+            current.require_auth();
+
+            env.storage()
+                .persistent()
+                .remove(&DataKey::WithdrawalCosigner(subscriber.clone()));
+
+            WithdrawalCosignerSet {
+                subscriber,
+                cosigner: None,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// The co-signer `subscriber` designated for large withdrawals, if any
+        /// (#433).
+        pub fn withdrawal_cosigner(env: Env, subscriber: Address) -> Option<Address> {
+            Self::read_cosigner(&env, &subscriber)
+        }
+
+        /// Set the amount above which a withdrawal needs the subscriber's
+        /// co-signer (#433). The amount is in each token's smallest unit and
+        /// applies to every token; 0 (the default) turns the requirement off.
+        ///
+        /// A withdrawal of exactly `threshold` needs only the subscriber. The
+        /// threshold only affects subscribers who designated a co-signer with
+        /// [`set_withdrawal_cosigner`](Self::set_withdrawal_cosigner): the
+        /// co-signer is opt-in, so raising or lowering the threshold never
+        /// traps the funds of a subscriber who has none.
+        ///
+        /// # Auth
+        /// Requires authorization from `admin`, which must be the configured
+        /// admin.
+        ///
+        /// # Events
+        /// Emits [`LargeWithdrawalThresholdSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
+        /// [`Error::InvalidAmount`] if `threshold < 0`.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        pub fn set_large_withdrawal_threshold(
+            env: Env,
+            admin: Address,
+            threshold: i128,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
+            admin.require_auth();
+            let configured: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            if admin != configured {
+                return Err(Error::NotAdmin);
+            }
+            if threshold < 0 {
+                return Err(Error::InvalidAmount);
+            }
+
+            let instance = env.storage().instance();
+            instance.set(&DataKey::LargeWithdrawalThreshold, &threshold);
+            instance.extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+
+            LargeWithdrawalThresholdSet { admin, threshold }.publish(&env);
+            Ok(())
+        }
+
+        /// The amount above which a withdrawal needs the subscriber's
+        /// co-signer (#433). 0 means no threshold.
+        pub fn large_withdrawal_threshold(env: Env) -> i128 {
+            Self::read_large_withdrawal_threshold(&env)
         }
 
         /// Debit a subscriber and pay `to`. Restricted to the subscription
@@ -603,6 +1172,8 @@ mod contract {
             to: Address,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token, &to], Error::ZeroAddress)?;
+            Self::require_not_paused(&env)?;
             Self::do_debit(&env, &user, &token, None, &to, amount)
         }
 
@@ -630,6 +1201,7 @@ mod contract {
             to: Address,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token, &to], Error::ZeroAddress)?;
             Self::do_debit(&env, &user, &token, Some(mandate_id), &to, amount)
         }
 
@@ -670,6 +1242,12 @@ mod contract {
             to_b: Address,
             amount_b: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&user, &token, &to_a, &to_b],
+                Error::ZeroAddress,
+            )?;
+            Self::require_not_paused(&env)?;
             Self::do_debit_split(&env, &user, &token, None, &to_a, amount_a, &to_b, amount_b)
         }
 
@@ -697,6 +1275,12 @@ mod contract {
             to_b: Address,
             amount_b: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&user, &token, &to_a, &to_b],
+                Error::ZeroAddress,
+            )?;
+            Self::require_not_paused(&env)?;
             Self::do_debit_split(
                 &env,
                 &user,
@@ -745,6 +1329,9 @@ mod contract {
             mandate_id: u64,
             legs: soroban_sdk::Vec<(Address, i128)>,
         ) -> Result<(), Error> {
+            // Each leg's recipient is checked in `do_debit_multi`.
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
+            Self::require_not_paused(&env)?;
             Self::do_debit_multi(&env, &user, &token, Some(mandate_id), legs)
         }
 
@@ -783,13 +1370,18 @@ mod contract {
             mandate_id: u64,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             user.require_auth();
             if amount < 0 {
                 return Err(Error::InvalidAmount);
             }
 
-            let old = Self::read_reserved(&env, &user, &token, mandate_id);
             let total = Self::read_reserved_total(&env, &user, &token);
+            // An entry the running total does not account for (one stored before
+            // the reserve list existed, and left behind when a full exit cleared
+            // the listed reserves) must not subtract from the total (#443).
+            let old =
+                Self::counted_reserve(Self::read_reserved(&env, &user, &token, mandate_id), total);
             let new_total = (total - old)
                 .checked_add(amount)
                 .ok_or(Error::ReserveExceedsBalance)?;
@@ -843,6 +1435,7 @@ mod contract {
             token: Address,
             updates: Vec<ReserveUpdate>,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             user.require_auth();
             if updates.is_empty() {
                 return Err(Error::EmptyReserveBatch);
@@ -864,7 +1457,10 @@ mod contract {
                     return Err(Error::DuplicateReserve);
                 }
                 seen.set(update.mandate_id, true);
-                let old = Self::read_reserved(&env, &user, &token, update.mandate_id);
+                let old = Self::counted_reserve(
+                    Self::read_reserved(&env, &user, &token, update.mandate_id),
+                    new_total,
+                );
                 new_total = new_total
                     .checked_sub(old)
                     .and_then(|total| total.checked_add(update.amount))
@@ -936,16 +1532,89 @@ mod contract {
             spendable >= amount && Self::spend_window(&env, &user, &token, amount).is_ok()
         }
 
+        /// The most `debit_mandate` could take for `mandate_id` right now: the
+        /// unreserved balance plus the mandate's own reserve, limited by what
+        /// is left of the subscriber's spend limit. Never negative.
+        ///
+        /// The subscription contract sizes partial charges with this (#429).
+        pub fn debitable(env: Env, user: Address, token: Address, mandate_id: u64) -> i128 {
+            let spendable = Self::spendable(&env, &user, &token, Some(mandate_id));
+            Self::spend_limit_left(&env, &user, &token)
+                .map_or(spendable, |left| spendable.min(left))
+                .max(0)
+        }
+
+        /// Length of the fee-free exit window after a deposit, in ledgers
+        /// (#430). 0 means there is none.
+        pub fn cooldown_ledgers(env: Env) -> u32 {
+            Self::read_cooldown_ledgers(&env)
+        }
+
+        /// Ledger sequence at which `user`'s current exit window for `token`
+        /// closes (#430), or 0 when none is open.
+        pub fn cooldown_ends_at(env: Env, user: Address, token: Address) -> u32 {
+            let ends_at = Self::read_cooldown_ends_at(&env, &user, &token);
+            if env.ledger().sequence() < ends_at {
+                ends_at
+            } else {
+                0
+            }
+        }
+
         /// Total balance of `user` in `token` held in the vault, reserved or
         /// not. See `unreserved_balance` for the part outside every reserve.
         pub fn balance(env: Env, user: Address, token: Address) -> i128 {
             Self::read_balance(&env, &user, &token)
         }
 
+        /// The balance `user` held in `token` at `ledger`, from the newest
+        /// snapshot taken at or before it (#481), or `None` when no snapshot
+        /// reaches that far back: snapshots were disabled, the pair had not
+        /// changed balance yet, or the snapshot has expired or been pruned.
+        ///
+        /// This is the balance as of that snapshot, not a reconstruction of
+        /// every movement since: between snapshots the balance may have
+        /// moved and come back. [`Vault::balance_snapshot_at`] also reports
+        /// the ledger the answer was actually taken at.
+        pub fn get_balance_at(
+            env: Env,
+            user: Address,
+            token: Address,
+            ledger: u32,
+        ) -> Option<i128> {
+            Self::balance_snapshot_at(env, user, token, ledger).map(|snapshot| snapshot.balance)
+        }
+
+        /// The newest balance snapshot of (user, token) taken at or before
+        /// `ledger` (#481), with the ledger it was taken at, or `None` when
+        /// there is none. See [`Vault::get_balance_at`].
+        pub fn balance_snapshot_at(
+            env: Env,
+            user: Address,
+            token: Address,
+            ledger: u32,
+        ) -> Option<BalanceSnapshot> {
+            let snapshots: Vec<BalanceSnapshot> = env
+                .storage()
+                .temporary()
+                .get(&DataKey::BalanceSnapshots(user, token))?;
+            // Oldest first, so the answer is the last one not past `ledger`.
+            let mut found = None;
+            for snapshot in snapshots.iter() {
+                if snapshot.ledger > ledger {
+                    break;
+                }
+                found = Some(snapshot);
+            }
+            found
+        }
+
         /// Balances of `user` for each token in `tokens`, in the same order as
         /// `tokens`. Missing entries are returned as 0. Fails with
         /// `TooManyTokens` when `tokens` contains more than 20 entries (#38).
         pub fn balances(env: Env, user: Address, tokens: Vec<Address>) -> Result<Vec<i128>, Error> {
+            payflow_common::validate_address(&env, &user, Error::ZeroAddress)?;
+            payflow_common::validate_address_list(&env, &tokens, Error::ZeroAddress)?;
             if tokens.len() > MAX_BALANCES_PER_CALL {
                 return Err(Error::TooManyTokens);
             }
@@ -954,6 +1623,8 @@ mod contract {
                 out.push_back(Self::read_balance(&env, &user, &token));
             }
             Ok(out)
+        }
+
         /// Amount the subscriber would need to deposit for `periods` charges
         /// of `charge_amount` each under `mandate_id`.
         ///
@@ -973,6 +1644,7 @@ mod contract {
             charge_amount: i128,
             periods: u32,
         ) -> Result<i128, Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             if charge_amount <= 0 {
                 return Err(Error::InvalidAmount);
             }
@@ -984,27 +1656,212 @@ mod contract {
             Ok(target.saturating_sub(available).max(0))
         }
 
-        /// Whether the token allowlist is enforced. Off unless the admin turned it
-        /// on.
+        /// Whether the token allowlist is enforced. True while a non-empty
+        /// allowlist (#421) is configured, or while the legacy per-token
+        /// allowlist switch is on. Off by default.
         pub fn allowlist_enabled(env: Env) -> bool {
-            Self::allowlist_on(&env)
+            Self::allowlist_on(&env) || !Self::read_allowed_tokens(&env).is_empty()
         }
 
-        /// Whether `token` is on the allowlist. Only meaningful while the
-        /// allowlist is enabled; absent means not allowed.
+        /// Whether `token` is on the allowlist. When a non-empty allowlist
+        /// (#421) is configured it is authoritative; otherwise the legacy
+        /// per-token flag is read (absent means not allowed).
         pub fn token_allowed(env: Env, token: Address) -> bool {
+            let list = Self::read_allowed_tokens(&env);
+            if !list.is_empty() {
+                return Self::list_contains(&list, &token);
+            }
             Self::token_on(&env, &token)
         }
 
         /// Whether `user` may deposit `token` into the vault. Returns `true`
-        /// when the allowlist is disabled, or when it is enabled and `token`
-        /// is explicitly allowed. This is a convenience view so callers do not
+        /// when no allowlist restricts deposits, or when `token` is on the
+        /// active allowlist. This is a convenience view so callers do not
         /// need to read both `allowlist_enabled` and `token_allowed`.
         pub fn can_deposit(env: Env, user: Address, token: Address) -> bool {
             // The user parameter is accepted for API symmetry with `deposit`
             // and `deposit_cap`; the allowlist does not gate by user.
             let _ = user;
-            !Self::allowlist_on(&env) || Self::token_on(&env, &token)
+            Self::token_permitted(&env, &token)
+        }
+
+        /// Register or unregister a peer vault contract that may call
+        /// `credit_from_vault` on this vault (#485). The destination vault
+        /// only accepts credits from peer vaults its own admin has trusted,
+        /// and registration enforces the same-owner rule: the peer's admin
+        /// must match this vault's admin.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits no events.
+        ///
+        /// # Errors
+        /// Returns [`Error::ZeroAddress`] if `vault` is the zero address,
+        /// [`Error::InvalidAddress`] if `vault` is this vault contract, or
+        /// [`Error::VaultOwnerMismatch`] if `vault` has a different admin.
+        pub fn set_trusted_vault(env: Env, vault: Address, trusted: bool) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &vault, Error::ZeroAddress)?;
+            if vault == env.current_contract_address() {
+                return Err(Error::InvalidAddress);
+            }
+            let admin = Self::require_admin(&env)?;
+
+            let key = DataKey::TrustedVault(vault.clone());
+            let p = env.storage().persistent();
+            if trusted {
+                // Read the peer's admin now, while there is no call stack
+                // between the two vaults. Re-entry is not allowed on Soroban.
+                if crate::VaultClient::new(&env, &vault).admin() != admin {
+                    return Err(Error::VaultOwnerMismatch);
+                }
+                p.set(&key, &admin);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            } else {
+                p.remove(&key);
+            }
+            Ok(())
+        }
+
+        /// Whether `vault` is trusted to credit balances in this vault (#485).
+        pub fn trusted_vault(env: Env, vault: Address) -> bool {
+            Self::is_trusted_vault(&env, &vault)
+        }
+
+        /// Move `user`'s funds from this vault contract to another vault
+        /// contract owned by the same admin, in one atomic call (#485).
+        ///
+        /// The owner authorizes once: this entry point debits the balance,
+        /// transfers the tokens to `to_vault`, and calls `credit_from_vault`
+        /// on the destination to credit `user` there. If any step fails the
+        /// whole invocation reverts, so funds never leave without being
+        /// credited. The destination must trust this vault through
+        /// [`Vault::set_trusted_vault`].
+        ///
+        /// # Auth
+        /// Requires authorization from `user`. Above the large-withdrawal
+        /// threshold, a `user` with a co-signer also needs the co-signer's
+        /// authorization for this exact call (#433).
+        ///
+        /// # Events
+        /// Emits [`VaultTransfer`].
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidAmount`] if `amount <= 0`,
+        /// [`Error::InsufficientBalance`] if `amount` exceeds the user's
+        /// unreserved balance, [`Error::BelowMinBalance`] if the transfer
+        /// would leave less than [`Vault::min_balance`],
+        /// [`Error::VaultOwnerMismatch`] if `to_vault` has a different admin,
+        /// or [`Error::InvalidAddress`] if `to_vault` is this vault.
+        pub fn transfer_between_vaults(
+            env: Env,
+            user: Address,
+            token: Address,
+            to_vault: Address,
+            amount: i128,
+        ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&user, &token, &to_vault],
+                Error::ZeroAddress,
+            )?;
+            user.require_auth();
+            if to_vault == env.current_contract_address() {
+                return Err(Error::InvalidAddress);
+            }
+            if amount <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+
+            let own_admin: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            let dest = crate::VaultClient::new(&env, &to_vault);
+            if dest.admin() != own_admin {
+                return Err(Error::VaultOwnerMismatch);
+            }
+
+            Self::require_cosigner_for(&env, &user, amount);
+            let balance = Self::read_balance(&env, &user, &token);
+            let new_balance = Self::do_withdraw(&env, &user, &token, balance, amount)?;
+
+            Self::transfer_out(&env, &token, &to_vault, amount)?;
+
+            let to_balance =
+                dest.credit_from_vault(&env.current_contract_address(), &user, &token, &amount);
+
+            VaultTransfer {
+                user,
+                token,
+                from_vault: env.current_contract_address(),
+                to_vault,
+                amount,
+                from_balance: new_balance,
+                to_balance,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Credit `user`'s balance in this vault for tokens sent by a trusted
+        /// peer vault (#485). Called by the source vault inside
+        /// [`Vault::transfer_between_vaults`]; requires the caller to be a
+        /// registered peer vault with the same admin/owner as this vault.
+        ///
+        /// # Auth
+        /// Requires authorization from `from_vault`, which must be a trusted
+        /// vault contract sharing this vault's admin.
+        ///
+        /// # Events
+        /// Emits no events; the source vault emits [`VaultTransfer`].
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidAmount`] if `amount <= 0`,
+        /// [`Error::VaultOwnerMismatch`] if `from_vault` has a different
+        /// admin, [`Error::VaultNotTrusted`] if `from_vault` was not trusted
+        /// with [`Vault::set_trusted_vault`], [`Error::DepositCapExceeded`] if
+        /// the credit would exceed the subscriber's cap, or
+        /// [`Error::AmountOverflow`] if the balance would overflow.
+        pub fn credit_from_vault(
+            env: Env,
+            from_vault: Address,
+            user: Address,
+            token: Address,
+            amount: i128,
+        ) -> Result<i128, Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&from_vault, &user, &token],
+                Error::ZeroAddress,
+            )?;
+            from_vault.require_auth();
+            if from_vault == env.current_contract_address() {
+                return Err(Error::InvalidAddress);
+            }
+            if amount <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+
+            let own_admin: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            let Some(trusted_owner) = Self::trusted_vault_owner(&env, &from_vault) else {
+                return Err(Error::VaultNotTrusted);
+            };
+            if trusted_owner != own_admin {
+                return Err(Error::VaultOwnerMismatch);
+            }
+
+            let new_balance = Self::read_balance(&env, &user, &token)
+                .checked_add(amount)
+                .ok_or(Error::AmountOverflow)?;
+            let cap = Self::read_deposit_cap(&env, &user, &token);
+            if cap > 0 && new_balance > cap {
+                return Err(Error::DepositCapExceeded);
+            }
+
+            Self::write_balance(&env, &user, &token, new_balance);
+            Self::start_cooldown(&env, &user, &token);
+            Ok(new_balance)
         }
 
         /// Address of the subscription contract currently allowed to debit funds.
@@ -1025,7 +1882,11 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &new_admin, Error::ZeroAddress)?;
             let current: Address = Self::admin(env.clone())?;
             current.require_auth();
 
@@ -1052,6 +1913,7 @@ mod contract {
         /// or [`Error::NotPendingAdmin`] if `new_admin` is not the proposed
         /// successor.
         pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &new_admin, Error::ZeroAddress)?;
             new_admin.require_auth();
 
             let pending: Address = env
@@ -1082,6 +1944,9 @@ mod contract {
         ///
         /// Records the upgrade in the contract's upgrade history, which can be
         /// queried via `upgrade_history` for transparency.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn upgrade_wasm(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
             let admin: Address =
                 load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
@@ -1152,6 +2017,7 @@ mod contract {
             amount: i128,
             window_secs: u64,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
             user.require_auth();
 
             if amount < 0 {
@@ -1211,27 +2077,18 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::NotInitialized`] if no admin is configured.
+        ///
+        /// # Role
+        /// **admin** (#424).
         pub fn emergency_withdraw(
             env: Env,
             subscriber: Address,
             token: Address,
         ) -> Result<i128, Error> {
+            payflow_common::validate_addresses(&env, &[&subscriber, &token], Error::ZeroAddress)?;
             Self::require_admin(&env)?;
 
-            let released = Self::read_reserved_total(&env, &subscriber, &token);
-            let list_key = DataKey::ReservedMandates(subscriber.clone(), token.clone());
-            let p = env.storage().persistent();
-            if let Some(mandate_ids) = p.get::<_, soroban_sdk::Vec<u64>>(&list_key) {
-                for mandate_id in mandate_ids.iter() {
-                    p.remove(&DataKey::Reserved(
-                        subscriber.clone(),
-                        token.clone(),
-                        mandate_id,
-                    ));
-                }
-                p.remove(&list_key);
-            }
-            Self::write_reserved_total(&env, &subscriber, &token, 0);
+            let released = Self::release_reserves(&env, &subscriber, &token);
 
             EmergencyWithdraw {
                 subscriber,
@@ -1241,18 +2098,182 @@ mod contract {
 
             Ok(released)
         }
+
+        /// Activate the emergency pause (#204). While paused, all debit
+        /// operations (`debit`, `debit_split`, `debit_split_mandate`,
+        /// `debit_multi_mandate`) are blocked, but subscriber withdrawals
+        /// (`withdraw`, `withdraw_to`, `withdraw_all`) continue to work, and
+        /// admin controls are unaffected.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits [`PausedEvent`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
+        /// [`Error::AlreadyPaused`] if the vault is already paused.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        pub fn pause(env: Env, admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
+            let configured: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            admin.require_auth();
+            if admin != configured {
+                return Err(Error::NotAdmin);
+            }
+            if Self::read_paused(&env) {
+                return Err(Error::AlreadyPaused);
+            }
+            env.storage().instance().set(&DataKey::Paused, &true);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            PausedEvent { admin }.publish(&env);
+            Ok(())
+        }
+
+        /// Deactivate the emergency pause (#204), re-enabling debit
+        /// operations.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits [`UnpausedEvent`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
+        /// [`Error::NotPaused`] if the vault is not paused.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        pub fn unpause(env: Env, admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
+            let configured: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            admin.require_auth();
+            if admin != configured {
+                return Err(Error::NotAdmin);
+            }
+            if !Self::read_paused(&env) {
+                return Err(Error::NotPaused);
+            }
+            env.storage().instance().set(&DataKey::Paused, &false);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            UnpausedEvent { admin }.publish(&env);
+            Ok(())
+        }
+
+        /// Whether the vault is in emergency pause (#204). While paused,
+        /// debits are blocked but subscriber withdrawals stay allowed.
+        pub fn paused(env: Env) -> bool {
+            Self::read_paused(&env)
+        }
     }
 
     impl Vault {
+        /// Drop every reserve `user` holds in `token` and return their sum.
+        fn release_reserves(env: &Env, user: &Address, token: &Address) -> i128 {
+            let released = Self::read_reserved_total(env, user, token);
+            let list_key = DataKey::ReservedMandates(user.clone(), token.clone());
+            let p = env.storage().persistent();
+            if let Some(mandate_ids) = p.get::<_, soroban_sdk::Vec<u64>>(&list_key) {
+                for mandate_id in mandate_ids.iter() {
+                    p.remove(&DataKey::Reserved(user.clone(), token.clone(), mandate_id));
+                }
+                p.remove(&list_key);
+            }
+            Self::write_reserved_total(env, user, token, 0);
+            released
+        }
+
+        /// The deploy-time cooldown. A vault upgraded from code without the
+        /// setting uses the default.
+        fn read_cooldown_ledgers(env: &Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::CooldownLedgers)
+                .unwrap_or(DEFAULT_COOLDOWN_LEDGERS)
+        }
+
+        fn read_cooldown_ends_at(env: &Env, user: &Address, token: &Address) -> u32 {
+            env.storage()
+                .temporary()
+                .get(&DataKey::CooldownEndsAt(user.clone(), token.clone()))
+                .unwrap_or(0)
+        }
+
+        /// Open, or restart, the exit window that follows a deposit (#430).
+        fn start_cooldown(env: &Env, user: &Address, token: &Address) {
+            let cooldown = Self::read_cooldown_ledgers(env);
+            if cooldown == 0 {
+                return;
+            }
+            let key = DataKey::CooldownEndsAt(user.clone(), token.clone());
+            let ends_at = env.ledger().sequence().saturating_add(cooldown);
+            let t = env.storage().temporary();
+            t.set(&key, &ends_at);
+            t.extend_ttl(&key, cooldown, cooldown);
+        }
+
+        /// What is left of `(user, token)`'s spend limit in the window that
+        /// contains now, or `None` when no limit is set.
+        fn spend_limit_left(env: &Env, user: &Address, token: &Address) -> Option<i128> {
+            let p = env.storage().persistent();
+            let limit = p
+                .get::<_, SpendLimit>(&DataKey::SpendLimit(user.clone(), token.clone()))
+                .filter(|limit| limit.amount > 0)?;
+            let now = env.ledger().timestamp();
+            let spent = p
+                .get::<_, SpendWindow>(&DataKey::SpendWindow(user.clone(), token.clone()))
+                .filter(|w| now < w.start.saturating_add(limit.window_secs))
+                .map_or(0, |w| w.spent);
+            Some(limit.amount.saturating_sub(spent))
+        }
+
+        /// Require `user`'s co-signer to authorize this call when `amount` is
+        /// above the large-withdrawal threshold (#433). A no-op when no
+        /// threshold is set, the amount is within it, or `user` has no
+        /// co-signer.
+        fn require_cosigner_for(env: &Env, user: &Address, amount: i128) {
+            let threshold = Self::read_large_withdrawal_threshold(env);
+            if threshold <= 0 || amount <= threshold {
+                return;
+            }
+            if let Some(cosigner) = Self::read_cosigner(env, user) {
+                cosigner.require_auth();
+            }
+        }
+
+        fn read_large_withdrawal_threshold(env: &Env) -> i128 {
+            env.storage()
+                .instance()
+                .get(&DataKey::LargeWithdrawalThreshold)
+                .unwrap_or(0)
+        }
+
+        fn read_cosigner(env: &Env, user: &Address) -> Option<Address> {
+            let key = DataKey::WithdrawalCosigner(user.clone());
+            let p = env.storage().persistent();
+            let cosigner = p.get::<_, Address>(&key)?;
+            // A live protection must not lapse through archival while the
+            // subscriber is still using the vault.
+            p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Some(cosigner)
+        }
+
         /// Reject an unset transfer destination before any balance is written
         /// or any token is moved (#236).
         fn require_recipient(env: &Env, to: &Address) -> Result<(), Error> {
-            if to == &Address::from_str(env, ZERO_ACCOUNT)
-                || to == &Address::from_str(env, ZERO_CONTRACT)
-            {
-                return Err(Error::ZeroAddress);
-            }
-            Ok(())
+            payflow_common::validate_address(env, to, Error::ZeroAddress)
         }
 
         /// Move `amount` from `from` into the vault only if the vault's token
@@ -1475,7 +2496,9 @@ mod contract {
         fn spendable(env: &Env, user: &Address, token: &Address, mandate_id: Option<u64>) -> i128 {
             let balance = Self::read_balance(env, user, token);
             let reserved_total = Self::read_reserved_total(env, user, token);
-            let own = mandate_id.map_or(0, |id| Self::read_reserved(env, user, token, id));
+            let own = mandate_id.map_or(0, |id| {
+                Self::counted_reserve(Self::read_reserved(env, user, token, id), reserved_total)
+            });
             balance - reserved_total + own
         }
 
@@ -1498,43 +2521,69 @@ mod contract {
 
             if let Some(id) = mandate_id {
                 let own = Self::read_reserved(env, user, token, id);
-                let from_reserve = own.min(total);
+                let reserved_total = Self::read_reserved_total(env, user, token);
+                let from_reserve = Self::counted_reserve(own, reserved_total).min(total);
                 if from_reserve > 0 {
                     Self::write_reserved(env, user, token, id, own - from_reserve);
-                    let reserved_total = Self::read_reserved_total(env, user, token);
                     Self::write_reserved_total(env, user, token, reserved_total - from_reserve);
                 }
             }
 
             let new_balance = Self::read_balance(env, user, token) - total;
+            // The payout invariant (#443): whatever the reserve bookkeeping
+            // says, a debit can never take more than the user's own balance,
+            // because the shortfall would be paid from other users' deposits.
+            if new_balance < 0 {
+                return Err(Error::InsufficientBalance);
+            }
             Self::write_balance(env, user, token, new_balance);
             Ok(new_balance)
         }
 
-        /// Validate and debit a withdrawal from `user`'s balance, returning the
+        /// Validate and debit a withdrawal from `user`'s `balance`, returning the
         /// new balance. The token transfer is the caller's responsibility so
         /// each entry point can emit the event that matches its destination.
         fn do_withdraw(
             env: &Env,
             user: &Address,
             token: &Address,
+            balance: i128,
             amount: i128,
         ) -> Result<i128, Error> {
             if amount <= 0 {
                 return Err(Error::InvalidAmount);
             }
 
-            let balance = Self::read_balance(env, user, token);
             let reserved = Self::read_reserved_total(env, user, token);
             if balance - reserved < amount {
                 return Err(Error::InsufficientBalance);
             }
+            let new_balance = balance - amount;
+            // The payout invariant (#443): never more than the user's balance,
+            // even if `reserved` were somehow negative.
+            if new_balance < 0 {
+                return Err(Error::InsufficientBalance);
+            }
+            // The minimum is checked before the operation is counted, so a
+            // rejected withdrawal costs nothing (#432).
+            if new_balance < Self::read_min_balance(env) {
+                return Err(Error::BelowMinBalance);
+            }
 
             Self::record_operation(env, user, token)?;
 
-            let new_balance = balance - amount;
             Self::write_balance(env, user, token, new_balance);
             Ok(new_balance)
+        }
+
+        /// The part of a mandate's stored reserve that the running total
+        /// accounts for (#443). A single reserve can never exceed the sum of
+        /// all reserves, so anything above `reserved_total` is an entry the
+        /// total does not know about (a reserve stored before the reserve list
+        /// existed and left behind by a full exit), and it must neither add to
+        /// what a debit may spend nor subtract from the total when replaced.
+        fn counted_reserve(stored: i128, reserved_total: i128) -> i128 {
+            stored.min(reserved_total).max(0)
         }
 
         fn read_reserved(env: &Env, user: &Address, token: &Address, mandate_id: u64) -> i128 {
@@ -1615,12 +2664,24 @@ mod contract {
         fn write_reserved_total(env: &Env, user: &Address, token: &Address, amount: i128) {
             let key = DataKey::ReservedTotal(user.clone(), token.clone());
             let p = env.storage().persistent();
+            // A negative total would make `balance - reserved_total` exceed the
+            // balance (#443); the callers above already keep it in range, and
+            // this keeps a future bug from storing one.
+            let amount = amount.max(0);
             if amount == 0 {
                 p.remove(&key);
             } else {
                 p.set(&key, &amount);
                 p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
             }
+        }
+
+        /// The admin-configured minimum balance (#432); 0 when unset.
+        fn read_min_balance(env: &Env) -> i128 {
+            env.storage()
+                .instance()
+                .get(&DataKey::MinBalance)
+                .unwrap_or(0)
         }
 
         fn read_reserve_cap_bps(env: &Env) -> u32 {
@@ -1645,6 +2706,21 @@ mod contract {
             Ok(admin)
         }
 
+        fn read_paused(env: &Env) -> bool {
+            env.storage()
+                .instance()
+                .get(&DataKey::Paused)
+                .unwrap_or(false)
+        }
+
+        /// Reject the call when the vault is in emergency pause (#204).
+        fn require_not_paused(env: &Env) -> Result<(), Error> {
+            if Self::read_paused(env) {
+                return Err(Error::Paused);
+            }
+            Ok(())
+        }
+
         fn allowlist_on(env: &Env) -> bool {
             env.storage()
                 .instance()
@@ -1657,6 +2733,43 @@ mod contract {
                 .persistent()
                 .get(&DataKey::TokenAllowed(token.clone()))
                 .unwrap_or(false)
+        }
+
+        fn read_allowed_tokens(env: &Env) -> Vec<Address> {
+            env.storage()
+                .persistent()
+                .get(&DataKey::AllowedTokens)
+                .unwrap_or_else(|| Vec::new(env))
+        }
+
+        fn list_contains(list: &Vec<Address>, token: &Address) -> bool {
+            for entry in list.iter() {
+                if &entry == token {
+                    return true;
+                }
+            }
+            false
+        }
+
+        /// Whether `token` may be deposited. A non-empty `set_allowed_tokens`
+        /// list (#421) is authoritative; an empty list falls back to the
+        /// legacy allowlist switch and per-token flags.
+        fn token_permitted(env: &Env, token: &Address) -> bool {
+            let list = Self::read_allowed_tokens(env);
+            if !list.is_empty() {
+                return Self::list_contains(&list, token);
+            }
+            !Self::allowlist_on(env) || Self::token_on(env, token)
+        }
+
+        fn trusted_vault_owner(env: &Env, vault: &Address) -> Option<Address> {
+            env.storage()
+                .persistent()
+                .get(&DataKey::TrustedVault(vault.clone()))
+        }
+
+        fn is_trusted_vault(env: &Env, vault: &Address) -> bool {
+            Self::trusted_vault_owner(env, vault).is_some()
         }
 
         /// The deposit cap for (user, token). Absent means unlimited.
@@ -1769,6 +2882,62 @@ mod contract {
             env.storage()
                 .persistent()
                 .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Self::maybe_snapshot_balance(env, user, token, amount);
+        }
+
+        /// The configured snapshot interval (#481); the default when the
+        /// admin has never set one, as on a vault upgraded in place.
+        fn read_snapshot_interval(env: &Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::SnapshotIntervalLedgers)
+                .unwrap_or(DEFAULT_SNAPSHOT_INTERVAL_LEDGERS)
+        }
+
+        /// Record `amount` as (user, token)'s balance snapshot when one is
+        /// due (#481): snapshots are enabled and at least the configured
+        /// interval has passed since the pair's last snapshot, so the first
+        /// balance change is recorded at once and later changes inside the
+        /// interval are not.
+        ///
+        /// The list lives in temporary storage with the retention window as
+        /// its TTL, refreshed on every snapshot: entries older than the
+        /// window are pruned here, the list is capped at
+        /// [`MAX_BALANCE_SNAPSHOTS`] oldest-first, and a pair that stops
+        /// changing balance lets the whole entry expire rather than paying
+        /// rent on its history forever.
+        fn maybe_snapshot_balance(env: &Env, user: &Address, token: &Address, amount: i128) {
+            let interval = Self::read_snapshot_interval(env);
+            if interval == 0 {
+                return;
+            }
+            let sequence = env.ledger().sequence();
+            let key = DataKey::BalanceSnapshots(user.clone(), token.clone());
+            let t = env.storage().temporary();
+            let mut snapshots: Vec<BalanceSnapshot> = t.get(&key).unwrap_or_else(|| Vec::new(env));
+            if let Some(last) = snapshots.last() {
+                if sequence.saturating_sub(last.ledger) < interval {
+                    return;
+                }
+            }
+            snapshots.push_back(BalanceSnapshot {
+                ledger: sequence,
+                balance: amount,
+            });
+            // Prune what the retention window no longer covers, then cap
+            // the length: both drop from the front, oldest first.
+            let oldest_kept = sequence.saturating_sub(SNAPSHOT_RETENTION_LEDGERS);
+            while snapshots
+                .first()
+                .is_some_and(|snapshot| snapshot.ledger < oldest_kept)
+            {
+                snapshots.remove(0);
+            }
+            while snapshots.len() > MAX_BALANCE_SNAPSHOTS {
+                snapshots.remove(0);
+            }
+            t.set(&key, &snapshots);
+            t.extend_ttl(&key, SNAPSHOT_RETENTION_LEDGERS, SNAPSHOT_RETENTION_LEDGERS);
         }
     }
 }

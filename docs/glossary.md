@@ -37,9 +37,10 @@ These are the terms the docs glossary defines, in the same order.
 | **Period** | plan-registry, subscription | `Plan.period`, `Mandate.period`, in seconds | At least `MIN_PERIOD`. The next charge is `now + period`; see [ADR 0002](adr/0002-now-plus-period-scheduling.md). |
 | **Mandate state** | subscription | `MandateStatus`: `Active`, `Paused`, `Cancelled`, `Completed` | `Cancelled` and `Completed` are terminal. No call moves a mandate out of either. |
 | **`next_charge` / `last_charge`** | subscription | `Mandate.next_charge`, `Mandate.last_charge` (Unix seconds) | `last_charge` is 0 until the first charge. `ChargeQuote.due_at` and `MandateSummary.next_charge` mirror `next_charge`. |
-| **`fee_bps`** | subscription | `Mandate.fee_bps` (frozen); the current rate at `DataKey::FeeBps`, read by `fee_bps()` and set by `set_fee_bps` | Capped at `MAX_FEE_BPS` = 1000 (10%). A change applies only to mandates opened afterwards. |
+| **`fee_bps`** | subscription | `Mandate.fee_bps` (frozen); the current rate at `DataKey::FeeBps`, read by `fee_bps()` and scheduled by `set_fee_bps` | Capped at `MAX_FEE_BPS` = 1000 (10%). A change takes effect at its `effective_at` ledger, at least `min_fee_delay()` ledgers ahead, and applies only to mandates opened from then on. |
 | **Subscription contract** | subscription | The `Subscription` contract | Holds the addresses of the registry (`plan_registry()`) and vault (`vault()`). |
-| **Subscription admin** | subscription | `DataKey::Admin`; `admin()`, `propose_admin`, `accept_admin`, `set_fee_bps`, `upgrade_wasm` | Handover is two-step and recorded in `PendingAdmin` until the successor accepts. Also the only key that can upgrade the contract's code. |
+| **Subscription admin** | subscription | `DataKey::Admin`; `admin()`, `propose_admin`, `accept_admin`, `set_fee_bps`, `set_protocol_paused`, `pause_protocol`, `set_operator`, `upgrade_wasm` | Handover is two-step and recorded in `PendingAdmin` until the successor accepts. Also the only key that can upgrade the contract's code. |
+| **Subscription operator** | subscription | `DataKey::Operator`; `operator()`, `charge_batch`, `set_charge_batch_limit` | Appointed with `set_operator` and removed with `remove_operator`, both admin only. Has no admin powers. Unrelated to the vault's per-subscriber deposit operator. |
 | **Vault admin** | vault | `DataKey::Admin`; `admin()`, `propose_admin`, `accept_admin`, `set_subscription`, `set_allowlist_enabled`, `set_token_allowed`, `set_deposit_cap`, `upgrade_wasm` | `set_subscription` is the custody risk the trust model describes; handover is two-step. |
 | **`MIN_PERIOD`** | plan-registry | `pub const MIN_PERIOD: u64 = 60` | `create_plan` rejects shorter periods with `InvalidPeriod`. |
 | **SEP-41** | vault | `soroban_sdk::token::TokenClient` calls in `deposit`, `withdraw*`, `debit*` | State is written before the transfer on every path. |
@@ -84,13 +85,14 @@ will meet them. They are candidates for the docs glossary.
 | **Availability cutoff** | plan-registry | `Plan.available_until` (0 = forever) | After this time the plan accepts no new subscribers. |
 | **Reserve** | vault | `set_reserve`, `reserved`, `reserved_total`, `unreserved_balance`; `DataKey::Reserved`, `DataKey::ReservedTotal` | Funds earmarked for one mandate. Only that mandate's debits can draw them, and `withdraw` cannot. |
 | **Spend limit** | vault | `set_spend_limit`, `spend_limit`; `SpendLimit`, `SpendWindow` | Subscriber's own ceiling on debits per fixed window, across all mandates in one token. |
+| **Withdrawal co-signer** | vault | `set_withdrawal_cosigner`, `remove_withdrawal_cosigner`, `withdrawal_cosigner`; `set_large_withdrawal_threshold`, `large_withdrawal_threshold` | Opt-in second signer for a subscriber's withdrawals above the admin-set threshold (#433). 0 = no threshold. |
 | **Deposit cap** | vault | `set_deposit_cap`, `deposit_cap`, `can_deposit` | Admin-set maximum balance per (user, token). 0 = unlimited. |
 | **Token allowlist** | vault | `set_allowlist_enabled`, `set_token_allowed`, `allowlist_enabled`, `token_allowed` | Off by default. When on, only listed tokens can be deposited. |
 | **Operation rate limit** | vault | `VAULT_OPERATION_WINDOW_SECS` = 60, `MAX_VAULT_OPERATIONS_PER_WINDOW` = 8 | Caps deposit and withdraw calls per (user, token) per window. |
 | **Upgrade history** | all three | `upgrade_history()`, `UpgradeRecord`, `DataKey::UpgradeHistory` | Append-only log of `upgrade_wasm` calls. The initial deployment is not recorded. |
 | **`MIN_CHARGE_AMOUNT`** | shared | `100` (stroops) | `create_plan` rejects smaller amounts with `AmountTooLow`. |
 | **`MAX_PAGE`** | plan-registry, subscription | `50` | Upper bound on every paged read. See [ADR 0004](adr/0004-per-position-indexes.md). |
-| **Error ranges** | shared | `PLAN_REGISTRY_ERROR_BASE` = 1000, `SUBSCRIPTION_ERROR_BASE` = 2000, `VAULT_ERROR_BASE` = 3000 | Every error code is unique across the three contracts. |
+| **Error ranges** | shared | `PLAN_REGISTRY_ERROR_BASE` = 100, `VAULT_ERROR_BASE` = 200, `SUBSCRIPTION_ERROR_BASE` = 300 | Every error code is unique across the three contracts. |
 
 ## Where the docs site and the contracts differ
 

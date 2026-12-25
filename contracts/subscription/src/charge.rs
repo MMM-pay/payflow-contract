@@ -1,11 +1,6 @@
 use crate::{Error, Mandate, BPS_DENOMINATOR};
 use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
 
-pub(super) fn split_amount(mandate: &Mandate, amount: i128) -> Result<(i128, i128, i128, i128), Error> {
-pub(super) fn split(mandate: &Mandate) -> Result<(i128, i128, i128, i128), Error> {
-    split_amount(mandate, mandate.amount)
-}
-
 pub(super) fn split_amount(
     mandate: &Mandate,
     amount: i128,

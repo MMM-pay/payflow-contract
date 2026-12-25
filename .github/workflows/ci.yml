@@ -95,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup target add wasm32v1-none
-      - uses: stellar/stellar-cli@v30.0.1
+      - uses: stellar/stellar-cli@v30.1.0
       - run: stellar contract build
       - uses: actions/upload-artifact@v7
         with:

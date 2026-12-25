@@ -19,6 +19,28 @@ pub struct ChargeResult {
     pub completed: bool,
 }
 
+/// Outcome of one mandate in a `charge_batch` call (#424).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchChargeResult {
+    /// Mandate this outcome is for.
+    pub mandate_id: u64,
+    /// Whether the mandate was charged.
+    pub charged: bool,
+    /// The `Error` code that stopped the charge, or 0 if it succeeded.
+    pub error_code: u32,
+}
+
+/// A fee change waiting for its effective ledger (#426).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingFee {
+    /// Protocol fee in basis points that will apply.
+    pub fee_bps: u32,
+    /// First ledger sequence at which it applies.
+    pub effective_at: u64,
+}
+
 pub use payflow_shared::ContractHealth;
 /// The registry's `Plan`, imported from the shared crate rather than copied.
 /// A field added to or removed from the registry's plan therefore changes the
@@ -129,7 +151,7 @@ pub struct Mandate {
     /// Current lifecycle state of the mandate.
     pub status: MandateStatus,
     /// Discount on the mandate's `amount` in basis points, set by the merchant.
-    /// A `discount_bps` of 1_000 means the subscriber pays 90% of the normal
+    /// A `discount_bps` of `1_000` means the subscriber pays 90% of the normal
     /// price. 0 means no discount is active. Discounts can only lower the price.
     pub discount_bps: u32,
     /// Number of remaining charges for which the discount still applies. After
@@ -149,6 +171,16 @@ pub struct Mandate {
     pub extra_charge_merchant_received: i128,
     /// Whether this mandate's single one-off authorization has been used.
     pub extra_charge_used: bool,
+    /// Minimum number of billing periods the subscriber committed to before
+    /// they may cancel, frozen from the plan at sign-up. 0 means none.
+    pub minimum_commitment: u32,
+    /// Plan terms copied at sign-up (or at the last plan upgrade).
+    pub plan_snapshot: PlanSnapshot,
+    /// First ledger sequence at which this mandate may be charged (#508).
+    /// `None` means the mandate was active from creation. A mandate with a
+    /// future activation ledger rejects `charge` with `NotYetActive` before
+    /// that ledger, and emits `MandateActivated` on its first settled charge.
+    pub start_ledger: Option<u32>,
 }
 
 /// Frozen billing terms and current pause state for a mandate.
@@ -235,6 +267,19 @@ pub struct ChargeQuote {
     /// plus the frozen window. Equals `due_at` when there is no window, so a
     /// client can always compare one deadline.
     pub retry_at: u64,
+}
+
+/// Read-only preview of an `upgrade` (#427).
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProrationQuote {
+    /// What the subscriber is debited on upgrading now: the price difference
+    /// for the rest of the current period. 0 for a downgrade.
+    pub debit_now: i128,
+    /// The new plan's price per period, before any active discount.
+    pub new_period_amount: i128,
+    /// Unix seconds of the next charge, the first at `new_period_amount`.
+    pub effective_at: u64,
 }
 
 /// Exact settlement recipients and amounts for a prospective charge.
@@ -329,58 +374,21 @@ pub struct UpgradeRecord {
 
 // Keep the historical types::DataKey path available to existing consumers.
 pub use crate::storage_keys::DataKey;
-/// Storage keys used by the subscription contract.
+
+/// A pending mandate ownership transfer (#445): the proposed subscriber and
+/// the current subscriber's index position, which `accept_mandate_owner`
+/// needs to move the mandate between subscriber indexes.
+///
+/// Both halves are always written, read and removed together, so they are
+/// stored as one entry under `DataKey::PendingMandateOwner` instead of two
+/// (`PendingMandateOwner` holding the address and `PendingSubscriberPosition`
+/// the position). A proposal stored before #445 keeps the two-entry form and
+/// is still read; see `docs/storage-layout.md`.
 #[contracttype]
-#[derive(Clone)]
-pub enum DataKey {
-    /// Admin address authorized to change configuration.
-    Admin,
-    /// Address of the plan registry contract.
-    PlanRegistry,
-    /// Address of the vault contract.
-    Vault,
-    /// Current protocol fee rate in basis points.
-    FeeBps,
-    /// Recipient address for protocol fees.
-    FeeTo,
-    /// Counter for generating sequential mandate IDs.
-    NextMandateId,
-    /// Mandate stored by its unique mandate ID.
-    Mandate(u64),
-    /// Number of mandates a subscriber has opened.
-    SubscriberMandateCount(Address),
-    /// The mandate at this subscriber's current index position (0-based).
-    SubscriberMandate(Address, u32),
-    /// Proposed new owner for a mandate awaiting acceptance.
-    PendingMandateOwner(u64),
-    /// Subscriber index position captured with the pending ownership proposal.
-    PendingSubscriberPosition(u64),
-    /// Number of mandates opened against a merchant's plans.
-    MerchantMandateCount(Address),
-    /// The n-th mandate opened against a merchant's plans (0-based).
-    MerchantMandate(Address, u32),
-    /// Number of mandates opened against a plan.
-    PlanMandateCount(u64),
-    /// The n-th mandate opened against a plan (0-based).
-    PlanMandate(u64, u32),
-    /// Count of simultaneously-open mandates against a plan, checked against
-    /// the plan's `max_subscribers` seat cap.
-    PlanSubscriberCount(u64),
-    /// Committed revenue per period for a plan (sum of active mandates' per-period amounts).
-    PlanCommittedRevenue(u64, Address),
-    /// Ledger timestamp at which the mandate's current run of failed charges
-    /// was first flagged by `flag_failed_charge` (#296). Cleared by the next
-    /// successful `charge`, so the following failure notifies again.
-    FirstFailedCharge(u64),
-    /// Grace window in seconds frozen into a mandate at sign-up (#312).
-    /// Missing means zero.
-    MandateGracePeriod(u64),
-    /// Ordered list of contract upgrades: (version, ledger, `wasm_hash`).
-    /// Append-only; the initial deployment is not recorded.
-    UpgradeHistory,
-    /// Protocol-wide pause switch set by the admin (#285). While `true`, new
-    /// subscriptions, charges and plan upgrades are refused; reads,
-    /// cancellations, refunds and vault withdrawals keep working. Missing
-    /// means `false`.
-    ProtocolPaused,
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingMandateTransfer {
+    /// The proposed new subscriber.
+    pub new_subscriber: Address,
+    /// The mandate's position in the current subscriber's index.
+    pub subscriber_position: u32,
 }

@@ -93,6 +93,8 @@ fn plan_created_layout() {
             payout: a.clone(),
             max_subscribers: 0,
             retry_window_ledgers: None,
+            trial_period_secs: 0,
+            setup_fee: 0,
         },
     );
 }
@@ -254,18 +256,113 @@ fn plan_transferred_layout() {
     );
 }
 
-// PlanRenamed events
 #[test]
-fn plan_renamed_layout() {
+fn plan_categories_set_layout() {
     let env = Env::default();
     snapshot(
         &env,
-        "plan_renamed",
-        super::PlanRenamed::spec_xdr(),
-        &super::PlanRenamed {
+        "plan_categories_set",
+        super::PlanCategoriesSet::spec_xdr(),
+        &super::PlanCategoriesSet {
             merchant: address(&env),
             plan_id: 7,
-            name: String::from_str(&env, "New Name"),
+            categories: soroban_sdk::vec![
+                &env,
+                String::from_str(&env, "saas"),
+                String::from_str(&env, "media")
+            ],
+        },
+    );
+}
+
+#[test]
+fn plan_pre_charge_notice_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_pre_charge_notice_set",
+        super::PlanPreChargeNoticeSet::spec_xdr(),
+        &super::PlanPreChargeNoticeSet {
+            merchant: address(&env),
+            plan_id: 7,
+            pre_charge_notice_ledgers: 17_280,
+        },
+    );
+}
+
+#[test]
+fn plan_partial_charge_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_partial_charge_set",
+        super::PlanPartialChargeSet::spec_xdr(),
+        &super::PlanPartialChargeSet {
+            merchant: address(&env),
+            plan_id: 7,
+            allow_partial_charge: true,
+        },
+    );
+}
+
+#[test]
+fn plan_deleted_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_deleted",
+        super::PlanDeleted::spec_xdr(),
+        &super::PlanDeleted {
+            merchant: address(&env),
+            plan_id: 7,
+            remaining: 3,
+        },
+    );
+}
+
+#[test]
+fn plan_expiry_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_expiry_set",
+        super::PlanExpirySet::spec_xdr(),
+        &super::PlanExpirySet {
+            merchant: address(&env),
+            plan_id: 7,
+            expiry_ledger: Some(123_456),
+        },
+    );
+}
+
+#[test]
+fn plan_expired_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_expired",
+        super::PlanExpired::spec_xdr(),
+        &super::PlanExpired {
+            merchant: address(&env),
+            plan_id: 7,
+            expiry_ledger: 123_456,
+        },
+    );
+}
+
+#[test]
+fn plan_metadata_updated_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_metadata_updated",
+        super::PlanMetadataUpdated::spec_xdr(),
+        &super::PlanMetadataUpdated {
+            merchant: address(&env),
+            plan_id: 7,
+            name_hash: Some(soroban_sdk::BytesN::from_array(&env, &[1; 32])),
+            description_hash: Some(soroban_sdk::BytesN::from_array(&env, &[2; 32])),
+            image_hash: None,
         },
     );
 }

@@ -25,6 +25,16 @@ pub trait PlanRegistryInterface {
     fn plan_charge_terms(env: Env, plan_id: u64) -> PlanChargeTerms;
     /// Minimum number of completed billing periods required before cancellation.
     fn plan_minimum_commitment(env: Env, plan_id: u64) -> u32;
+    /// Free trial length in seconds for a plan (#217); 0 means none.
+    fn plan_trial_period(env: Env, plan_id: u64) -> u64;
+    /// One-time setup fee for a plan (#217); 0 means none.
+    fn plan_setup_fee(env: Env, plan_id: u64) -> i128;
+    /// Ledgers before a charge falls due at which `ChargeUpcoming` may be
+    /// emitted for the plan's mandates; 0 means notices are off (#437).
+    fn pre_charge_notice_ledgers(env: Env, plan_id: u64) -> u32;
+    /// Ledger sequence at which the plan stops accepting new subscribers;
+    /// `None` means it never expires (#479).
+    fn plan_expiry_ledger(env: Env, plan_id: u64) -> Option<u32>;
 }
 
 /// Debit side of `payflow-vault`.
@@ -91,6 +101,10 @@ pub trait VaultInterface {
     /// to prove a due charge would fail before flagging it.
     fn can_debit(env: Env, user: Address, token: Address, mandate_id: u64, amount: i128) -> bool;
 
+    /// The most `debit_mandate` could take for this mandate right now, used to
+    /// size a partial charge (#429).
+    fn debitable(env: Env, user: Address, token: Address, mandate_id: u64) -> i128;
+
     /// Credit side of `payflow-vault`, used by `subscribe_with_deposit` so a
     /// subscriber can fund and subscribe in one transaction. The nested call
     /// requires the subscriber's auth, which is covered by the outer
@@ -99,4 +113,7 @@ pub trait VaultInterface {
 
     /// Balance available to a new mandate after existing reserves.
     fn unreserved_balance(env: Env, user: Address, token: Address) -> i128;
+
+    /// Total balance of `user` in `token` held in the vault, reserved or not.
+    fn balance(env: Env, user: Address, token: Address) -> i128;
 }

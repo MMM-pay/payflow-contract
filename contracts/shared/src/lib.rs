@@ -35,17 +35,17 @@ pub const MAX_DESCRIPTION_LEN: u32 = 280;
 pub const MIN_CHARGE_AMOUNT: i128 = 100; // 100 stroops = 0.00001 XLM
 
 /// First error code reserved for the plan registry contract.
-pub const PLAN_REGISTRY_ERROR_BASE: u32 = 1_000;
-/// First error code reserved for the subscription contract.
-pub const SUBSCRIPTION_ERROR_BASE: u32 = 2_000;
+pub const PLAN_REGISTRY_ERROR_BASE: u32 = 100;
 /// First error code reserved for the vault contract.
-pub const VAULT_ERROR_BASE: u32 = 3_000;
+pub const VAULT_ERROR_BASE: u32 = 200;
+/// First error code reserved for the subscription contract.
+pub const SUBSCRIPTION_ERROR_BASE: u32 = 300;
 /// Number of codes reserved for each contract. Local error numbers must be
 /// smaller than this so no two contracts can ever return the same code.
-pub const ERROR_RANGE_SIZE: u32 = 1_000;
+pub const ERROR_RANGE_SIZE: u32 = 100;
 
-const _: () = assert!(PLAN_REGISTRY_ERROR_BASE + ERROR_RANGE_SIZE <= SUBSCRIPTION_ERROR_BASE);
-const _: () = assert!(SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE <= VAULT_ERROR_BASE);
+const _: () = assert!(PLAN_REGISTRY_ERROR_BASE + ERROR_RANGE_SIZE <= VAULT_ERROR_BASE);
+const _: () = assert!(VAULT_ERROR_BASE + ERROR_RANGE_SIZE <= SUBSCRIPTION_ERROR_BASE);
 
 /// A Payflow contract family, used to interpret the absolute error codes
 /// returned by the contracts.
@@ -82,12 +82,14 @@ impl ErrorDomain {
     /// The contract that owns `code`, or `None` when the code is outside every
     /// reserved range.
     pub const fn from_code(code: u32) -> Option<Self> {
-        if code >= PLAN_REGISTRY_ERROR_BASE && code < SUBSCRIPTION_ERROR_BASE {
+        if code >= PLAN_REGISTRY_ERROR_BASE && code < VAULT_ERROR_BASE {
             Some(Self::PlanRegistry)
-        } else if code >= SUBSCRIPTION_ERROR_BASE && code < VAULT_ERROR_BASE {
-            Some(Self::Subscription)
-        } else if code >= VAULT_ERROR_BASE && code < VAULT_ERROR_BASE + ERROR_RANGE_SIZE {
+        } else if code >= VAULT_ERROR_BASE && code < SUBSCRIPTION_ERROR_BASE {
             Some(Self::Vault)
+        } else if code >= SUBSCRIPTION_ERROR_BASE
+            && code < SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE
+        {
+            Some(Self::Subscription)
         } else {
             None
         }
@@ -113,7 +115,7 @@ impl ErrorDomain {
 /// use payflow_shared::{ErrorCode, ErrorDomain};
 ///
 /// let code = ErrorCode::from_local(ErrorDomain::Vault, 4);
-/// assert_eq!(code.code(), 3_004);
+/// assert_eq!(code.code(), 204);
 /// assert_eq!(code.domain(), Some(ErrorDomain::Vault));
 /// assert_eq!(code.local(), Some(4));
 /// ```
@@ -199,6 +201,12 @@ mod plan {
         /// the symbol alphabet, which is what makes them cheap to index; this
         /// may be empty, and it is frozen with the rest of the plan's terms.
         pub category: Symbol,
+        /// Merchant-chosen taxonomy tags such as `saas`, `media` or
+        /// `services` (#434). At most `MAX_CATEGORIES` entries, each 1 to
+        /// `MAX_CATEGORY_LEN` bytes of ASCII letters, digits and hyphens, no
+        /// duplicates. Unlike `category` these are metadata, not frozen
+        /// terms: the merchant may retag a plan with `set_plan_categories`.
+        pub categories: soroban_sdk::Vec<String>,
         /// Share of each charge paid to whichever account settles it, in basis
         /// points of the merchant's share. 0 means the merchant keeps it all.
         /// At most `MAX_KEEPER_BPS`; the registry rejects anything higher.
@@ -235,6 +243,11 @@ mod plan {
         /// Frozen into each mandate at sign-up. `None` keeps the historical
         /// behaviour: a failure can be flagged as soon as the charge is due.
         pub retry_window_ledgers: Option<u32>,
+        /// Whether `charge` may bill whatever the subscriber's vault can cover
+        /// when it holds less than the full price (#429). `false`, the
+        /// default, skips such a charge entirely. The shortfall is not carried
+        /// over, and the next cycle is billed at the full price again.
+        pub allow_partial_charge: bool,
     }
 
     /// The slice of a plan that settling a charge needs, returned by the
@@ -254,6 +267,9 @@ mod plan {
         pub period: u64,
         /// Whether the merchant has paused charging for the plan (#315).
         pub charges_paused: bool,
+        /// Whether a charge may settle for less than the full price when the
+        /// vault falls short (#429).
+        pub allow_partial_charge: bool,
     }
 }
 pub use plan::{Plan, PlanChargeTerms};
@@ -307,7 +323,7 @@ mod test {
             0,
             1,
             PLAN_REGISTRY_ERROR_BASE - 1,
-            VAULT_ERROR_BASE + ERROR_RANGE_SIZE,
+            SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE,
         ] {
             let error = ErrorCode::new(code);
             assert_eq!(error.domain(), None);
@@ -317,8 +333,8 @@ mod test {
 
     #[test]
     fn error_code_converts_to_and_from_the_raw_u32() {
-        let code = ErrorCode::from(SUBSCRIPTION_ERROR_BASE + 7);
-        assert_eq!(u32::from(code), SUBSCRIPTION_ERROR_BASE + 7);
+        let code = ErrorCode::from(VAULT_ERROR_BASE + 7);
+        assert_eq!(u32::from(code), VAULT_ERROR_BASE + 7);
         assert_eq!(code.local(), Some(7));
     }
 }

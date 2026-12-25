@@ -50,7 +50,8 @@ snapshot.
 
 ## 4. Update the event reference
 
-Update the relevant flow in
+Regenerate the [events reference](./events.md) with
+`python3 scripts/generate-events-reference.py`, and update the relevant flow in
 [`sequence-diagrams.md`](./sequence-diagrams.md) and any other documentation
 that describes the contract's emitted events. If consumers outside this
 repository index the event, coordinate their references and event handling as

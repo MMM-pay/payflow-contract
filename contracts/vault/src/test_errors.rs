@@ -29,9 +29,17 @@ fn every_error_code_is_in_the_vault_range() {
         (Error::PendingAdminNotFound, 20),
         (Error::NotPendingAdmin, 21),
         (Error::InvalidAddress, 22),
-        (Error::EmptyReserveBatch, 18),
-        (Error::ReserveBatchTooLarge, 19),
-        (Error::DuplicateReserve, 20),
+        (Error::EmptyReserveBatch, 24),
+        (Error::ReserveBatchTooLarge, 25),
+        (Error::DuplicateReserve, 26),
+        (Error::BelowMinBalance, 27),
+        (Error::NotOperator, 28),
+        (Error::NotAdmin, 29),
+        (Error::CosignerNotSet, 30),
+        (Error::InvalidCooldown, 31),
+        (Error::VaultOwnerMismatch, 32),
+        (Error::VaultNotTrusted, 33),
+        (Error::InvalidSnapshotInterval, 34),
     ];
 
     let mut seen = std::vec::Vec::new();
