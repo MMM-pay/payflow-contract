@@ -100,6 +100,16 @@ change the contract interface.
 
 ### Added
 
+- **subscription: `upgrade_mandate(subscriber, mandate_id, new_plan_id)`**
+  returns the prorated credit and emits `MandateUpgraded` with `credit` and
+  `credit_amount`. Adds the pure view `calculate_proration(old_amount,
+  new_amount, old_period, next_charge, now)`. Regenerate bindings.
+- **plan-registry: explicit plan tag aliases.** `set_plan_tags` emits
+  `PlanTagsSet`, `plan_tags` reads a plan's tags, and `list_plans_by_tag`
+  filters the catalogue. They use the same stored `categories` list as
+  `set_plan_categories` and `list_plans`. Regenerate bindings.
+- **subscription: full lifecycle integration test** covering plan creation,
+  deposit-and-subscribe, charge after the due date, cancel, and withdrawal.
 - **#481: vault balance snapshots.** The vault records a (user, token)
   balance snapshot when a balance is written and at least
   `snapshot_interval()` ledgers (default 17,280, about a day) have passed
@@ -724,6 +734,24 @@ Redeployed to testnet; the ids are in [`deployments/testnet.env`](deployments/te
 - Interface follow-up: `payflow-backend`, `payflow-frontend` and
   `payflow-docs` need to add the transfer workflow and consume
   `MandateTransferred`; track those downstream issues in the implementation PR.
+
+- **#359: plan-registry lazy-loads plan metadata.** Plan storage is split into a
+  hot `PlanCore` entry (charge fields: merchant, tokens, amount, period, active,
+  payout, fees) and a cold `PlanMeta` entry (display fields: name, description,
+  category, tags, terms URI). `plan_charge_terms` reads only `PlanCore`, so
+  settling a charge no longer loads display metadata; `get_plan` reads both and
+  merges them for a full plan view. Legacy single-entry `Plan` records written
+  before the split remain readable. New types: `PlanCore`, `PlanMeta`.
+  Regenerate bindings.
+- **#219: plan-registry merchant catalogue ownership transfer.** A merchant can
+  propose handing their entire plan catalogue to a new owner
+  (`propose_merchant_owner`), and the new owner accepts it one page at a time
+  (`accept_merchant_owner`, capped at `MAX_PAGE` plans per call). Each page
+  moves plans between the merchants' indexes and updates each plan's `merchant`
+  field; mandates keep paying the frozen payout address. The proposal is
+  consumed only after the final page is transferred. New events:
+  `MerchantOwnershipProposed`, `MerchantPlanTransferred`; new errors:
+  `MerchantOwnerProposalNotFound`, `NotPendingMerchantOwner`. Regenerate bindings.
 
 ### Security
 

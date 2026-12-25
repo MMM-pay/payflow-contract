@@ -274,3 +274,23 @@ pub struct SnapshotIntervalSet {
     /// New minimum ledgers between snapshots of one (user, token) balance.
     pub interval_ledgers: u32,
 }
+
+/// Emitted when the admin activates the emergency pause (#204). While paused,
+/// debits are blocked but subscriber withdrawals stay allowed.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PausedEvent {
+    /// Admin that activated the pause.
+    #[topic]
+    pub admin: Address,
+}
+
+/// Emitted when the admin deactivates the emergency pause (#204), re-enabling
+/// debits.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnpausedEvent {
+    /// Admin that deactivated the pause.
+    #[topic]
+    pub admin: Address,
+}

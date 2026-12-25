@@ -210,6 +210,16 @@ Emitted when a merchant points a plan at the plan that replaces it, if any.
 | `plan_id` | `u64` | yes | ID of the retiring plan. |
 | `successor_id` | `u64` |  | ID of the successor replacement plan. |
 
+### `PlanTagsSet` (`plan_tags_set`)
+
+Emitted when a merchant sets or replaces a plan's discovery tags through `set_plan_tags`. The tags are the same list stored as `categories`, so `list_plans` can filter on them.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose tags changed. |
+| `tags` | `Vec<String>` |  | The plan's complete new tag list. |
+
 ### `PlanTransferred` (`plan_transferred`)
 
 Emitted when the proposed owner accepts and the plan becomes theirs. The plan moves between the two merchants' plan indexes.
@@ -491,6 +501,24 @@ Emitted after every state change to a mandate, carrying a complete snapshot of t
 | --- | --- | --- | --- |
 | `mandate_id` | `u64` | yes | Id of the updated mandate. |
 | `mandate` | `crate::types::Mandate` |  | Complete snapshot of the mandate after update. |
+
+### `MandateUpgraded` (`mandate_upgraded`)
+
+Emitted when a subscriber upgrades a mandate onto another plan via `upgrade_mandate` (or `upgrade`). `credit` is the prorated credit collected for the unused part of the current billing period and applied to the new plan. It is zero for a downgrade or when the prorated share truncates to zero. `credit_amount` carries the same value for consumers that name the field in full.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the upgraded mandate. |
+| `subscriber` | `Address` | yes | Subscriber who upgraded. |
+| `merchant` | `Address` | yes | Merchant receiving payment under the mandate. |
+| `old_plan_id` | `u64` |  | Previous plan ID. |
+| `new_plan_id` | `u64` |  | New plan ID. |
+| `old_amount` | `i128` |  | The price the mandate paid per period before the upgrade. |
+| `new_amount` | `i128` |  | The price the mandate pays per period from the upgrade on. |
+| `credit` | `i128` |  | Prorated credit collected now and applied to the new plan. |
+| `credit_amount` | `i128` |  | Same value as `credit`, named in full. |
+| `period` | `u64` |  | The new plan's period, in seconds. |
+| `next_charge` | `u64` |  | When the next charge falls due. The upgrade does not move it. |
 
 ### `MarkedPastDue` (`marked_past_due`)
 

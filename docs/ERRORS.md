@@ -8,7 +8,7 @@ This page is the integration reference for the errors returned by the contracts 
 
 The Rust enums remain the source of truth: [plan-registry errors](../contracts/plan-registry/src/error.rs), [subscription errors](../contracts/subscription/src/error.rs), and [vault errors](../contracts/vault/src/error.rs). Error variants are append-only so existing client mappings remain stable.
 
-## Plan registry (101–135)
+## Plan registry (101–137)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -43,7 +43,9 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 129 | `InvalidAcceptedTokens` | A plan has no accepted tokens or lists the same token more than once. |
 | 133 | `SubscriptionCallFailed` | `delete_plan` could not cancel the plan's mandates through the subscription contract; nothing is deleted. |
 | 134 | `InvalidExpiryLedger` | `set_plan_expiry` was given an expiry ledger that is not in the future (#479). |
-| 135 | `InvalidSetupFee` | A plan setup fee is negative, or adding it to the plan amount would overflow `i128` (#217). |
+| 135 | `InvalidSetupFee` | A setup fee is negative or would overflow when added to the plan's charge (#217). |
+| 136 | `MerchantOwnerProposalNotFound` | `accept_merchant_owner` was called without a pending catalogue-ownership proposal (#219). |
+| 137 | `NotPendingMerchantOwner` | The accepting address is not the proposed merchant owner (#219). |
 
 ## Subscription (301–373)
 

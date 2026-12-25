@@ -50,6 +50,21 @@ pub struct PlanCreated {
     pub setup_fee: i128,
 }
 
+/// Emitted when a new version of an existing plan is created.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanVersionCreated {
+    #[topic]
+    pub merchant: Address,
+    #[topic]
+    pub plan_id: u64,
+    #[topic]
+    pub version: u32,
+    pub amount: i128,
+    pub period: u64,
+    pub name: String,
+}
+
 /// Emitted once after a successful `create_plans` batch. Individual
 /// [`PlanCreated`] events precede it; this event lets an indexer group the
 /// plans that were created by one call.
@@ -84,6 +99,35 @@ pub struct PlanTransferred {
     pub merchant: Address,
     #[topic]
     pub plan_id: u64,
+    pub new_owner: Address,
+}
+
+/// Emitted when a merchant proposes transferring their entire catalogue to a
+/// new owner (#219). The transfer takes effect only once the new owner
+/// accepts with `accept_merchant_owner`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MerchantOwnershipProposed {
+    /// Merchant proposing the transfer.
+    #[topic]
+    pub merchant: Address,
+    /// Proposed new owner of all of `merchant`'s plans.
+    #[topic]
+    pub new_owner: Address,
+}
+
+/// Emitted when a plan is transferred as part of a catalogue ownership
+/// handover (#219).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MerchantPlanTransferred {
+    /// Merchant whose plan is being transferred.
+    #[topic]
+    pub merchant: Address,
+    /// Plan being transferred.
+    #[topic]
+    pub plan_id: u64,
+    /// New owner of the plan.
     pub new_owner: Address,
 }
 
@@ -185,6 +229,22 @@ pub struct PlanCategoriesSet {
     pub plan_id: u64,
     /// The plan's complete new tag list.
     pub categories: Vec<String>,
+}
+
+/// Emitted when a merchant sets or replaces a plan's discovery tags through
+/// `set_plan_tags`. The tags are the same list stored as `categories`, so
+/// `list_plans` can filter on them.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTagsSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose tags changed.
+    #[topic]
+    pub plan_id: u64,
+    /// The plan's complete new tag list.
+    pub tags: Vec<String>,
 }
 
 /// Emitted when a merchant changes how many ledgers before a charge falls due

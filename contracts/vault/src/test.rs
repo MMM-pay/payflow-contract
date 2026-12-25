@@ -3333,6 +3333,100 @@ fn reserves_are_scoped_to_user_and_token() {
 }
 
 // ---------------------------------------------------------------------------
+// Committed vs free balance: total locked for active mandates versus the part
+// that is freely withdrawable (#205).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn committed_vs_free_balance_happy_path() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &300);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_B, &200);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 500);
+    assert_eq!(split.free, 500);
+    assert_eq!(
+        split.committed + split.free,
+        h.vault.balance(&user, &h.token)
+    );
+}
+
+#[test]
+fn committed_vs_free_balance_zero_balance() {
+    let h = setup();
+    let user = Address::generate(&h.env);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 0);
+    assert_eq!(split.free, 0);
+}
+
+#[test]
+fn committed_vs_free_balance_no_active_mandates() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 0);
+    assert_eq!(split.free, 1_000);
+}
+
+#[test]
+fn committed_vs_free_balance_fully_committed() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &1_000);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 1_000);
+    assert_eq!(split.free, 0);
+}
+
+#[test]
+fn committed_vs_free_balance_multiple_active_mandates() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &100);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_B, &200);
+    h.vault.set_reserve(&user, &h.token, &3u64, &300);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 600);
+    assert_eq!(split.free, 400);
+}
+
+#[test]
+fn committed_vs_free_balance_excludes_released_cancelled_mandates() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &400);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_B, &300);
+
+    // Mandate B is cancelled: the subscriber releases its reserve, so it no
+    // longer counts toward the committed balance.
+    h.vault.set_reserve(&user, &h.token, &MANDATE_B, &0);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 400);
+    assert_eq!(split.free, 600);
+}
+
+#[test]
+fn committed_vs_free_balance_free_never_underflows() {
+    let h = setup_with_reserve_cap(0);
+    let user = depositor(&h, 1_000);
+
+    // No reserve may be held with a zero cap, so committed is 0 and free
+    // equals the whole balance. The saturating subtraction guards against any
+    // state where committed would exceed balance.
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 0);
+    assert_eq!(split.free, 1_000);
+}
+
+// ---------------------------------------------------------------------------
 // Total reserve cap per subscriber (#348): many mandates can no longer
 // earmark the whole balance, so a minimum free balance stays withdrawable.
 // ---------------------------------------------------------------------------
@@ -4476,6 +4570,39 @@ fn balances_returns_zero_for_unknown_token() {
 
     assert_eq!(result.len(), 1);
     assert_eq!(result.get(0).unwrap(), 0i128);
+}
+
+/// #207: a subscriber can hold balances in more than one token, funding plans
+/// priced in different assets from one vault.
+#[test]
+fn subscriber_holds_balances_in_multiple_tokens() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+
+    // Deposit into the first token.
+    h.vault.deposit(&user, &h.token, &3_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 3_000);
+
+    // A second, distinct token.
+    let other_issuer = Address::generate(&h.env);
+    let other_sac = h.env.register_stellar_asset_contract_v2(other_issuer);
+    let other_token = other_sac.address();
+    let other_token_admin = StellarAssetClient::new(&h.env, &other_token);
+    other_token_admin.mint(&user, &5_000);
+    h.vault.deposit(&user, &other_token, &5_000);
+    assert_eq!(h.vault.balance(&user, &other_token), 5_000);
+
+    // Both balances are independently tracked.
+    let tokens = soroban_sdk::vec![&h.env, h.token.clone(), other_token.clone()];
+    let result = h.vault.balances(&user, &tokens);
+    assert_eq!(result.len(), 2);
+    assert_eq!(result.get(0).unwrap(), 3_000i128);
+    assert_eq!(result.get(1).unwrap(), 5_000i128);
+
+    // Withdrawing from one token does not affect the other.
+    h.vault.withdraw(&user, &h.token, &1_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 2_000);
+    assert_eq!(h.vault.balance(&user, &other_token), 5_000);
 }
 
 #[test]
@@ -5862,4 +5989,147 @@ fn transfer_between_vaults_validates_inputs_and_auth() {
     h.env.set_auths(&[]);
     assert!(h.vault.try_set_trusted_vault(&peer_id, &true).is_err());
     assert!(!h.vault.trusted_vault(&peer_id));
+}
+
+// ---------------------------------------------------------------------------
+// Emergency pause (#204): admin-gated circuit breaker that blocks debits while
+// keeping subscriber withdrawals allowed.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn pause_blocks_debits_but_allows_withdrawals() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let user = depositor(&h, 5_000);
+    let merchant = Address::generate(&h.env);
+    let other = Address::generate(&h.env);
+
+    // Unpaused: debits succeed.
+    h.vault.debit(&user, &h.token, &merchant, &1_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 4_000);
+
+    // Admin activates the pause.
+    h.vault.pause(&admin);
+    assert!(h.vault.paused());
+
+    // Debits are blocked while paused.
+    assert_eq!(
+        h.vault.try_debit(&user, &h.token, &merchant, &1_000),
+        Err(Ok(Error::Paused))
+    );
+    assert_eq!(
+        h.vault
+            .try_debit_split(&user, &h.token, &merchant, &500, &other, &500),
+        Err(Ok(Error::Paused))
+    );
+
+    // Subscriber withdrawals still succeed while paused.
+    h.vault.withdraw(&user, &h.token, &2_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 2_000);
+
+    // Admin deactivates the pause: debits work again.
+    h.vault.unpause(&admin);
+    assert!(!h.vault.paused());
+    h.vault.debit(&user, &h.token, &merchant, &1_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 1_000);
+}
+
+#[test]
+fn pause_emits_paused_event() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    h.vault.pause(&admin);
+    assert_event_emitted(&h, "paused_event");
+    assert!(h.vault.paused());
+}
+
+#[test]
+fn unpause_emits_unpaused_event() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    h.vault.pause(&admin);
+    h.vault.unpause(&admin);
+    assert_event_emitted(&h, "unpaused_event");
+    assert!(!h.vault.paused());
+}
+
+#[test]
+fn pause_rejects_non_admin() {
+    let h = setup();
+    let intruder = Address::generate(&h.env);
+
+    // mock_all_auths from setup authorizes the intruder, so the admin check
+    // (not the auth check) is what rejects the call.
+    assert_eq!(h.vault.try_pause(&intruder), Err(Ok(Error::NotAdmin)));
+    assert!(!h.vault.paused());
+}
+
+#[test]
+fn unpause_rejects_non_admin() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let intruder = Address::generate(&h.env);
+
+    h.vault.pause(&admin);
+    assert_eq!(h.vault.try_unpause(&intruder), Err(Ok(Error::NotAdmin)));
+    assert!(h.vault.paused());
+}
+
+#[test]
+fn duplicate_pause_is_rejected() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    h.vault.pause(&admin);
+    assert_eq!(h.vault.try_pause(&admin), Err(Ok(Error::AlreadyPaused)));
+    assert!(h.vault.paused());
+}
+
+#[test]
+fn duplicate_unpause_is_rejected() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    assert_eq!(h.vault.try_unpause(&admin), Err(Ok(Error::NotPaused)));
+    assert!(!h.vault.paused());
+}
+
+#[test]
+fn withdrawal_while_paused() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let user = depositor(&h, 1_000);
+    let destination = Address::generate(&h.env);
+
+    h.vault.pause(&admin);
+    assert!(h.vault.paused());
+
+    // Partial withdrawal while paused.
+    h.vault.withdraw_to(&user, &h.token, &destination, &400);
+    assert_eq!(h.vault.balance(&user, &h.token), 600);
+    assert_eq!(h.token_client.balance(&destination), 400);
+
+    // Full exit (withdraw_all) while paused.
+    h.vault.withdraw_all(&user, &h.token);
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+    assert_eq!(h.token_client.balance(&user), 600);
+    assert_eq!(h.token_client.balance(&destination), 400);
+
+    // Unpause restores debits.
+    h.vault.unpause(&admin);
+    assert!(!h.vault.paused());
+}
+
+/// Scans the events from the last invocation for one whose name matches.
+fn assert_event_emitted(h: &Harness, name: &str) {
+    let found = h.env.events().all().events().iter().any(|event| {
+        let ContractEventBody::V0(body) = &event.body;
+        body.topics.first().is_some_and(|topic| match topic {
+            ScVal::Symbol(ScSymbol(event_name)) => event_name.to_utf8_string_lossy() == name,
+            _ => false,
+        })
+    });
+    assert!(found, "event {name} was not emitted");
 }
