@@ -334,7 +334,7 @@ pub struct PlanExpired {
 
 /// Emitted when a merchant publishes or replaces a plan's metadata hashes
 /// (#474), carrying the complete new set so an indexer needs no follow-up
-    /// read. A `None` hash means that piece of metadata is not published.
+/// read. A `None` hash means that piece of metadata is not published.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlanMetadataUpdated {
