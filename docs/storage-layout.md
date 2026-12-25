@@ -61,7 +61,7 @@ Plan registry, for one plan:
 |---|---|---:|
 | `Plan(id)` | always | 1 |
 | `PlanIndex(id)`, `MerchantPlan` slot, one `TokenPlan` slot per accepted token | always | 2 + tokens |
-| `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanMinimumCommitment(id)`, `PlanPreChargeNotice(id)`, `PlanExpiryLedger(id)`, `PlanMetadata(id)` | when the merchant set that option | 0–6 |
+| `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanMinimumCommitment(id)`, `PlanPreChargeNotice(id)`, `PlanExpiryLedger(id)`, `PlanMetadata(id)`, `PlanTrialPeriod(id)`, `PlanSetupFee(id)` | when the merchant set that option | 0–8 |
 | `PlanExpiryNotified(id)` | after the plan's expiry was announced (#479) | 0–1 |
 | `PlanOwnerProposal(id)` | while an ownership transfer is pending | 0–1 |
 
@@ -111,7 +111,7 @@ case. Doing it without that read needs a way to tell old mandates from new ones
 them), for example an instance-storage cut-over marker written by an explicit
 migration.
 
-### 3. Plan options: 0–6 entries → 0–1 (proposed)
+### 3. Plan options: 0–8 entries → 0–1 (proposed)
 
 The four per-plan option entries could be one `PlanSettings` entry. Each setter
 would then read-modify-write that entry instead of writing its own key, and the
@@ -145,6 +145,6 @@ in `Plan`. It was rejected:
 |---|---:|---:|---:|
 | Pending mandate transfer | 2 | **1** | 1 |
 | Mandate sign-up terms (both set) | 2 | 2 | 1 |
-| Plan options (all set) | 6 | 6 | 1 |
+| Plan options (all set) | 8 | 8 | 1 |
 | `Mandate` struct body | 1 | 1 | 1 |
 | `Plan` struct body | 1 | 1 | 1 |

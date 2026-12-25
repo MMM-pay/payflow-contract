@@ -9,6 +9,13 @@ change the contract interface.
 
 ### Added
 
+- **#214: a merchant can change a plan's subscriber cap after publishing it.**
+  `create_plan` already took `max_subscribers`, but nothing could change it
+  later. New merchant entry point `set_plan_max_subscribers` (`0` = unlimited)
+  with event `PlanMaxSubscribersSet`. The subscription contract keeps enforcing
+  the cap with `PlanFull` (334) on every sign-up route and on `upgrade`.
+  Lowering the cap below the open count closes no mandate; it only stops new
+  ones until enough have closed. `Plan` keeps its layout. Regenerate bindings.
 - **#217: per-plan trial length and setup fee.** `PlanParams` gains
   `trial_period_secs` and `setup_fee` (defaults `0`). They are stored per plan
   under `PlanTrialPeriod(id)` and `PlanSetupFee(id)` so existing `Plan`
@@ -16,7 +23,7 @@ change the contract interface.
   entry points `set_plan_trial_period`, `set_plan_setup_fee`,
   `plan_trial_period` and `plan_setup_fee`, with events `PlanTrialPeriodSet`
   and `PlanSetupFeeSet`; `PlanCreated` now carries both fields. A negative or
-  overflow-inducing setup fee returns `InvalidSetupFee` (134). The
+  overflow-inducing setup fee returns `InvalidSetupFee` (135). The
   subscription contract freezes both into each mandate at sign-up: the trial
   delays the first charge, and the setup fee is added to that first charge
   once. `Subscribed` carries both fields, and `mandate_trial_period` /
@@ -100,6 +107,27 @@ change the contract interface.
 
 ### Added
 
+- **#457: WASM size budgets in CI.** `ci/wasm_budgets.json` sets a byte budget
+  per deployable contract, and the `wasm-size-budget` job fails when a build
+  exceeds it. Raising a budget is an explicit, reviewed edit with a reason.
+- **#458: nightly TypeScript bindings.** Every merge to `main` publishes
+  `@mmm-pay/payflow-contracts@0.0.0-nightly.<sha>` under the `nightly`
+  dist-tag, generated from that commit's contracts. Tagged releases are
+  published as before.
+- **#453: `docs/ARCHITECTURE.md`.** Contract overview and one sequence diagram
+  of the full subscribe, charge and settle flow.
+- **#454: `docs/INTEGRATION_FEE_COLLECTOR.md`.** How an external protocol
+  receives a share of fees, with Rust and TypeScript examples.
+- **subscription: `upgrade_mandate(subscriber, mandate_id, new_plan_id)`**
+  returns the prorated credit and emits `MandateUpgraded` with `credit` and
+  `credit_amount`. Adds the pure view `calculate_proration(old_amount,
+  new_amount, old_period, next_charge, now)`. Regenerate bindings.
+- **plan-registry: explicit plan tag aliases.** `set_plan_tags` emits
+  `PlanTagsSet`, `plan_tags` reads a plan's tags, and `list_plans_by_tag`
+  filters the catalogue. They use the same stored `categories` list as
+  `set_plan_categories` and `list_plans`. Regenerate bindings.
+- **subscription: full lifecycle integration test** covering plan creation,
+  deposit-and-subscribe, charge after the due date, cancel, and withdrawal.
 - **#481: vault balance snapshots.** The vault records a (user, token)
   balance snapshot when a balance is written and at least
   `snapshot_interval()` ledgers (default 17,280, about a day) have passed
@@ -724,6 +752,24 @@ Redeployed to testnet; the ids are in [`deployments/testnet.env`](deployments/te
 - Interface follow-up: `payflow-backend`, `payflow-frontend` and
   `payflow-docs` need to add the transfer workflow and consume
   `MandateTransferred`; track those downstream issues in the implementation PR.
+
+- **#359: plan-registry lazy-loads plan metadata.** Plan storage is split into a
+  hot `PlanCore` entry (charge fields: merchant, tokens, amount, period, active,
+  payout, fees) and a cold `PlanMeta` entry (display fields: name, description,
+  category, tags, terms URI). `plan_charge_terms` reads only `PlanCore`, so
+  settling a charge no longer loads display metadata; `get_plan` reads both and
+  merges them for a full plan view. Legacy single-entry `Plan` records written
+  before the split remain readable. New types: `PlanCore`, `PlanMeta`.
+  Regenerate bindings.
+- **#219: plan-registry merchant catalogue ownership transfer.** A merchant can
+  propose handing their entire plan catalogue to a new owner
+  (`propose_merchant_owner`), and the new owner accepts it one page at a time
+  (`accept_merchant_owner`, capped at `MAX_PAGE` plans per call). Each page
+  moves plans between the merchants' indexes and updates each plan's `merchant`
+  field; mandates keep paying the frozen payout address. The proposal is
+  consumed only after the final page is transferred. New events:
+  `MerchantOwnershipProposed`, `MerchantPlanTransferred`; new errors:
+  `MerchantOwnerProposalNotFound`, `NotPendingMerchantOwner`. Regenerate bindings.
 
 ### Security
 

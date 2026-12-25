@@ -119,7 +119,8 @@ export const Error = {
   326 : { message: "EmptyBatch" },
   /**
    * `subscribe_at` was given a `start` before the current ledger timestamp
-   * or more than `MAX_START_OFFSET` (one year) after it.
+   * or more than `MAX_START_OFFSET` (one year) after it, or a `start_ledger`
+   * earlier than the current ledger sequence (#508).
    */
   327 : { message: "InvalidStart" },
   /**
@@ -343,7 +344,13 @@ export const Error = {
   /**
    * `charge` was attempted before the mandate's activation ledger (#508).
    */
-  372 : { message: "NotYetActive" }
+  372 : { message: "NotYetActive" },
+  /**
+   * A new subscription was rejected because the plan's expiry ledger has
+   * been reached (#479). Mandates opened before the expiry are unaffected
+   * and keep charging.
+   */
+  373 : { message: "PlanExpired" }
 }
 
 /**
@@ -1198,33 +1205,16 @@ export interface SubscribedEvent {
      * `None` when the mandate is active from creation.
      */
     start_ledger?: number | null;
-  };
-}
-
-/**
- * Emitted once, on the first settled charge of a mandate created with a
- * future activation ledger (#508). Mandates created without one are active
- * from creation and never emit this event.
- */
-export interface MandateActivatedEvent {
-  name: "MandateActivated";
-  data: {
     /**
-     * ID of the activated mandate.
+     * Free trial length in seconds frozen from the plan (#217). `0` means no
+     * trial, so `next_charge` equals the start time.
      */
-    mandate_id: bigint;
+    trial_period_secs?: bigint;
     /**
-     * Account of the subscriber.
+     * One-time setup fee frozen from the plan (#217), added to the first
+     * charge. `0` means none.
      */
-    subscriber: string;
-    /**
-     * Ledger sequence at which the mandate was scheduled to activate.
-     */
-    start_ledger?: number;
-    /**
-     * Ledger sequence in which the activating charge settled.
-     */
-    ledger?: number;
+    setup_fee?: bigint;
   };
 }
 
@@ -1910,6 +1900,33 @@ export interface DiscountAttachedEvent {
 }
 
 /**
+ * Emitted once, on the first settled charge of a mandate created with a
+ * future activation ledger (#508). Mandates created without one are active
+ * from creation and never emit this event.
+ */
+export interface MandateActivatedEvent {
+  name: "MandateActivated";
+  data: {
+    /**
+     * ID of the activated mandate.
+     */
+    mandate_id: bigint;
+    /**
+     * Account of the subscriber.
+     */
+    subscriber: string;
+    /**
+     * Ledger sequence at which the mandate was scheduled to activate.
+     */
+    start_ledger?: number;
+    /**
+     * Ledger sequence in which the activating charge settled.
+     */
+    ledger?: number;
+  };
+}
+
+/**
  * Emitted for each mandate cancelled without its subscriber asking, because
  * its plan is gone (#428).
  */
@@ -2157,5 +2174,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateCancelledEvent | MandateActivatedEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
+    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateActivatedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
     

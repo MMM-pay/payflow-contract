@@ -58,6 +58,21 @@ pub struct PlanCreated {
     pub setup_fee: i128,
 }
 
+/// Emitted when a new version of an existing plan is created.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanVersionCreated {
+    #[topic]
+    pub merchant: Address,
+    #[topic]
+    pub plan_id: u64,
+    #[topic]
+    pub version: u32,
+    pub amount: i128,
+    pub period: u64,
+    pub name: String,
+}
+
 /// Emitted once after a successful `create_plans` batch. Individual
 /// [`PlanCreated`] events precede it; this event lets an indexer group the
 /// plans that were created by one call.
@@ -99,6 +114,35 @@ pub struct PlanTransferred {
     pub new_owner: Address,
     /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
     pub version: u32,
+}
+
+/// Emitted when a merchant proposes transferring their entire catalogue to a
+/// new owner (#219). The transfer takes effect only once the new owner
+/// accepts with `accept_merchant_owner`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MerchantOwnershipProposed {
+    /// Merchant proposing the transfer.
+    #[topic]
+    pub merchant: Address,
+    /// Proposed new owner of all of `merchant`'s plans.
+    #[topic]
+    pub new_owner: Address,
+}
+
+/// Emitted when a plan is transferred as part of a catalogue ownership
+/// handover (#219).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MerchantPlanTransferred {
+    /// Merchant whose plan is being transferred.
+    #[topic]
+    pub merchant: Address,
+    /// Plan being transferred.
+    #[topic]
+    pub plan_id: u64,
+    /// New owner of the plan.
+    pub new_owner: Address,
 }
 
 /// Emitted when a merchant activates or deactivates a plan.
@@ -213,6 +257,22 @@ pub struct PlanCategoriesSet {
     pub categories: Vec<String>,
     /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
     pub version: u32,
+}
+
+/// Emitted when a merchant sets or replaces a plan's discovery tags through
+/// `set_plan_tags`. The tags are the same list stored as `categories`, so
+/// `list_plans` can filter on them.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTagsSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose tags changed.
+    #[topic]
+    pub plan_id: u64,
+    /// The plan's complete new tag list.
+    pub tags: Vec<String>,
 }
 
 /// Emitted when a merchant changes how many ledgers before a charge falls due
@@ -344,4 +404,50 @@ pub struct PlanMetadataUpdated {
     pub description_hash: Option<BytesN<32>>,
     /// SHA-256 of the plan's image, if published.
     pub image_hash: Option<BytesN<32>>,
+}
+
+/// Emitted when a merchant changes a plan's free trial length (#217). Only
+/// mandates opened after the change get the new trial.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTrialPeriodSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose trial length changed.
+    #[topic]
+    pub plan_id: u64,
+    /// New free trial length in seconds. `0` disables the trial.
+    pub trial_period_secs: u64,
+}
+
+/// Emitted when a merchant changes a plan's one-time setup fee (#217). Only
+/// mandates opened after the change get the new fee.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanSetupFeeSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose setup fee changed.
+    #[topic]
+    pub plan_id: u64,
+    /// New one-time setup fee in the token's smallest unit. `0` disables it.
+    pub setup_fee: i128,
+}
+
+/// Emitted when a merchant sets, changes or removes a plan's seat cap (#214).
+/// Only sign-ups after the change are checked against the new cap; mandates
+/// that are already open are never closed by it.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanMaxSubscribersSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose seat cap changed.
+    #[topic]
+    pub plan_id: u64,
+    /// Most mandates that may be open at once. `0` means unlimited.
+    pub max_subscribers: u32,
 }

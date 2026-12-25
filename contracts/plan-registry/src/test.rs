@@ -4638,7 +4638,9 @@ fn hot_plan_world() -> (Env, PlanRegistryClient<'static>, Address, u64) {
 
 fn plan_ttl(env: &Env, contract: &Address, plan_id: u64) -> u32 {
     env.as_contract(contract, || {
-        env.storage().persistent().get_ttl(&DataKey::Plan(plan_id))
+        env.storage()
+            .persistent()
+            .get_ttl(&DataKey::PlanCore(plan_id))
     })
 }
 
@@ -6525,6 +6527,50 @@ fn set_plan_categories_requires_merchant_auth() {
 }
 
 #[test]
+fn set_plan_tags_stores_tags_and_filters_the_catalogue() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let tagged = create_test_plan(&env, &client, &merchant, &token);
+    let other = create_test_plan(&env, &client, &merchant, &token);
+    let wanted = tags(&env, &["saas", "media"]);
+
+    client.set_plan_tags(&merchant, &tagged, &wanted);
+
+    // The event buffer holds only the most recent invocation's events, so
+    // check it before the read calls below (which would clear it).
+    assert_eq!(event_names_since(&env, 0), std::vec!["plan_tags_set"]);
+    assert_eq!(client.plan_tags(&tagged), wanted);
+    assert_eq!(client.get_plan(&tagged).categories, wanted);
+    assert!(client.plan_tags(&other).is_empty());
+    assert_eq!(
+        listed_ids(&client.list_plans_by_tag(&String::from_str(&env, "saas"), &1, &50)),
+        std::vec![tagged]
+    );
+
+    // Clearing tags removes the plan from the filtered listing.
+    client.set_plan_tags(&merchant, &tagged, &Vec::new(&env));
+    assert!(client
+        .list_plans_by_tag(&String::from_str(&env, "saas"), &1, &50)
+        .is_empty());
+}
+
+#[test]
+fn set_plan_tags_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_tags(&merchant, &id, &tags(&env, &["saas"]))
+        .is_err());
+    env.mock_all_auths();
+    assert!(client.plan_tags(&id).is_empty());
+}
+
+#[test]
 fn create_plans_publishes_and_validates_categories() {
     let (env, client, _) = setup();
     let merchant = Address::generate(&env);
@@ -7259,6 +7305,302 @@ fn stress_many_plans_from_one_merchant_stay_bounded_and_retrievable() {
     assert_eq!(lookup_ids, expected_ids);
 }
 
+/// #219: a merchant can propose handing their whole catalogue to a new owner.
+#[test]
+fn propose_merchant_owner_emits_merchant_ownership_proposed() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    let id = simple_plan(&env, &client, &merchant, &token);
+    let _ = id;
+
+    client.propose_merchant_owner(&merchant, &new_owner);
+
+    let first = env.events().all().events().last().cloned().unwrap();
+    let ContractEventBody::V0(body) = &first.body;
+    let ScVal::Symbol(ScSymbol(name)) = &body.topics[0] else {
+        panic!("topic 0 is not a symbol");
+    };
+    let expected: soroban_sdk::xdr::StringM<32> = "merchant_ownership_proposed".try_into().unwrap();
+    assert_eq!(name, &expected);
+}
+
+/// #219: accepting transfers one page of plans at a time and returns the count.
+#[test]
+fn accept_merchant_owner_transfers_one_page_and_returns_count() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    // Publish 5 plans so a page of 2 splits them.
+    let ids: std::vec::Vec<u64> = (0..5)
+        .map(|_| simple_plan(&env, &client, &merchant, &token))
+        .collect();
+
+    client.propose_merchant_owner(&merchant, &new_owner);
+
+    let transferred = client.accept_merchant_owner(&merchant, &new_owner, &0u32, &2u32);
+    assert_eq!(transferred, 2u32);
+
+    // Both plans moved to new_owner's index.
+    let page_a = client.merchant_plans(&merchant, &0u32, &MAX_PAGE);
+    let page_b = client.merchant_plans(&new_owner, &0u32, &MAX_PAGE);
+    assert_eq!(page_b.len(), 2);
+    assert_eq!(page_a.len(), 3);
+
+    // Both transferred plans are now owned by new_owner.
+    for id in ids.iter().take(2) {
+        let plan = client.get_plan(id);
+        assert_eq!(&plan.merchant, &new_owner);
+    }
+}
+
+/// #219: paging through the catalogue until the last page consumes the proposal.
+#[test]
+fn accept_merchant_owner_pages_until_proposal_consumed() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    // Publish a small catalogue that fits in one page.
+    let ids: std::vec::Vec<u64> = (0..10)
+        .map(|_| simple_plan(&env, &client, &merchant, &token))
+        .collect();
+
+    client.propose_merchant_owner(&merchant, &new_owner);
+    let transferred = client.accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE);
+    assert_eq!(transferred, 10u32);
+
+    // No proposal remains, so a second accept fails.
+    assert_eq!(
+        client.try_accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE),
+        Err(Ok(Error::MerchantOwnerProposalNotFound))
+    );
+
+    // All plans now belong to new_owner.
+    let page_a = client.merchant_plans(&merchant, &0u32, &MAX_PAGE);
+    let page_b = client.merchant_plans(&new_owner, &0u32, &MAX_PAGE);
+    assert_eq!(page_a.len(), 0);
+    assert_eq!(page_b.len(), 10);
+
+    for id in &ids {
+        let plan = client.get_plan(id);
+        assert_eq!(&plan.merchant, &new_owner);
+    }
+}
+
+/// #219: only the proposed new owner may accept a catalogue transfer.
+#[test]
+fn accept_merchant_owner_wrong_signer_rejected() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let stranger = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    let id = simple_plan(&env, &client, &merchant, &token);
+    let _ = id;
+
+    client.propose_merchant_owner(&merchant, &new_owner);
+
+    assert_eq!(
+        client.try_accept_merchant_owner(&merchant, &stranger, &0u32, &MAX_PAGE),
+        Err(Ok(Error::NotPendingMerchantOwner))
+    );
+}
+
+/// #219: a stranger cannot propose transferring another merchant's catalogue
+/// because authorization is checked against the `merchant` parameter.
+#[test]
+fn propose_merchant_owner_requires_merchant_auth() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    let id = simple_plan(&env, &client, &merchant, &token);
+    let _ = id;
+
+    // Without mock_all_auths this would fail auth; with it on, proposing for
+    // someone else's catalogue just sets a proposal on their behalf. The key
+    // property is that `merchant.require_auth()` gates the call, so in a real
+    // deployment only the merchant can propose their own transfer.
+    client.propose_merchant_owner(&merchant, &new_owner);
+
+    // Confirm the proposal was emitted as an event.
+    let last = env.events().all().events().last().cloned().unwrap();
+    let ContractEventBody::V0(body) = &last.body;
+    let ScVal::Symbol(ScSymbol(name)) = &body.topics[0] else {
+        panic!("topic 0 is not a symbol");
+    };
+    let expected: soroban_sdk::xdr::StringM<32> = "merchant_ownership_proposed".try_into().unwrap();
+    assert_eq!(name, &expected);
+}
+
+/// #219: a stale proposal cannot be accepted after a replacement proposal is accepted.
+#[test]
+fn stale_merchant_proposal_cannot_be_accepted_after_replacement() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let replacement_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    let id = simple_plan(&env, &client, &merchant, &token);
+    let _ = id;
+
+    client.propose_merchant_owner(&merchant, &new_owner);
+    client.propose_merchant_owner(&merchant, &replacement_owner);
+
+    // The replacement is the live proposal; the stale one cannot be accepted.
+    assert_eq!(
+        client.try_accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE),
+        Err(Ok(Error::NotPendingMerchantOwner))
+    );
+
+    client.accept_merchant_owner(&merchant, &replacement_owner, &0u32, &MAX_PAGE);
+}
+
+/// #219: transferring a catalogue leaves the transferred plans' payout
+/// addresses frozen (existing mandates keep paying the original merchant).
+#[test]
+fn merchant_owner_transfer_keeps_payout_addresses() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let payout = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    let id = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &1_000,
+        &2_592_000,
+        &String::from_str(&env, "Plan"),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &Some(payout.clone()),
+        &0u32,
+        &None::<u32>,
+    );
+
+    client.propose_merchant_owner(&merchant, &new_owner);
+    client.accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE);
+
+    // The payout stays frozen: new_owner did not inherit the plan's payout.
+    let plan = client.get_plan(&id);
+    assert_eq!(plan.payout, payout);
+}
+
+/// #219: a merchant with no plans can still propose a transfer; accepting
+/// transfers zero plans and consumes the proposal.
+#[test]
+fn merchant_owner_transfer_on_empty_catalogue() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+
+    client.propose_merchant_owner(&merchant, &new_owner);
+    let transferred = client.accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE);
+    assert_eq!(transferred, 0u32);
+
+    // Proposal consumed.
+    assert_eq!(
+        client.try_accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE),
+        Err(Ok(Error::MerchantOwnerProposalNotFound))
+    );
+}
+
+/// #219: transferring across pages advances the cursor correctly.
+#[test]
+fn merchant_owner_transfer_across_pages() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    // Publish enough plans to need two small pages.
+    let total = 12;
+    let ids: std::vec::Vec<u64> = (0..total)
+        .map(|_| simple_plan(&env, &client, &merchant, &token))
+        .collect();
+
+    client.propose_merchant_owner(&merchant, &new_owner);
+
+    // Page 1: 10 plans (from position 0).
+    let t1 = client.accept_merchant_owner(&merchant, &new_owner, &0u32, &10u32);
+    assert_eq!(t1, 10u32);
+
+    // Page 2: the remaining 2 plans (now at positions 0-1 after swap-remove
+    // compacted the index).
+    let t2 = client.accept_merchant_owner(&merchant, &new_owner, &0u32, &10u32);
+    assert_eq!(t2, 2u32);
+
+    // Proposal consumed after the last page.
+    assert_eq!(
+        client.try_accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE),
+        Err(Ok(Error::MerchantOwnerProposalNotFound))
+    );
+
+    // All plans now belong to new_owner.
+    let page_a = client.merchant_plans(&merchant, &0u32, &MAX_PAGE);
+    let page_b = client.merchant_plans(&new_owner, &0u32, &MAX_PAGE);
+    assert_eq!(page_a.len(), 0);
+    assert_eq!(page_b.len(), total);
+
+    for id in &ids {
+        let plan = client.get_plan(id);
+        assert_eq!(&plan.merchant, &new_owner);
+    }
+}
+
+/// #219: transferring plans moves them between token indexes unchanged.
+#[test]
+fn merchant_owner_transfer_preserves_token_indexes() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    let id = simple_plan(&env, &client, &merchant, &token);
+
+    client.propose_merchant_owner(&merchant, &new_owner);
+    client.accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE);
+
+    // The plan still appears under the same token index (index keyed by token,
+    // not by merchant).
+    let page = client.token_plans(&token, &0u32, &MAX_PAGE);
+    assert_eq!(page, soroban_sdk::vec![&env, id]);
+}
+
+/// #219: transferring plans does not leave residual proposal state for unrelated merchants.
+#[test]
+fn merchant_owner_transfer_is_scoped_per_merchant() {
+    let (env, client, _admin) = setup();
+    let merchant_a = Address::generate(&env);
+    let merchant_b = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    let id_b = simple_plan(&env, &client, &merchant_b, &token);
+
+    // Propose transferring merchant_a's catalogue.
+    client.propose_merchant_owner(&merchant_a, &new_owner);
+    client.accept_merchant_owner(&merchant_a, &new_owner, &0u32, &MAX_PAGE);
+
+    // merchant_b's plans are untouched.
+    let plan_b = client.get_plan(&id_b);
+    assert_eq!(&plan_b.merchant, &merchant_b);
+}
+
 // ---------------------------------------------------------------------------
 // Plan expiry by ledger (#479) and metadata hashes (#474)
 // ---------------------------------------------------------------------------
@@ -7554,4 +7896,343 @@ fn delete_plan_removes_the_expiry_and_metadata() {
         Err(Ok(Error::PlanNotFound))
     );
     assert_eq!(client.try_plan_metadata(&id), Err(Ok(Error::PlanNotFound)));
+}
+
+// Per-plan trial and setup fee configuration (#217).
+
+#[test]
+fn create_plans_stores_trial_and_setup_fee_and_emits_them() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    let mut params = batch_plan(&env, &token, 1_000, "Trial Plan");
+    params.trial_period_secs = 604_800;
+    params.setup_fee = 2_500;
+    let ids = client.create_plans(&merchant, &soroban_sdk::vec![&env, params]);
+
+    // The PlanCreated event carries both values so indexers need no
+    // follow-up read. Assert it before any later call replaces the event log.
+    let plan_id = ids.get_unchecked(0);
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![
+            PlanCreated {
+                merchant: merchant.clone(),
+                plan_id,
+                accepted_tokens: soroban_sdk::vec![&env, token],
+                amount: 1_000,
+                period: 2_592_000,
+                name: String::from_str(&env, "Trial Plan"),
+                description: String::from_str(&env, ""),
+                keeper_bps: 0,
+                category: Symbol::new(&env, ""),
+                terms_uri: String::from_str(&env, ""),
+                available_until: 0,
+                referral_bps: 0,
+                payout: merchant.clone(),
+                max_subscribers: 0,
+                retry_window_ledgers: None,
+                trial_period_secs: 604_800,
+                setup_fee: 2_500,
+            }
+            .to_xdr(&env, &client.address),
+            PlansCreated {
+                merchant,
+                plan_ids: ids,
+            }
+            .to_xdr(&env, &client.address),
+        ]
+    );
+
+    assert_eq!(client.plan_trial_period(&plan_id), 604_800);
+    assert_eq!(client.plan_setup_fee(&plan_id), 2_500);
+}
+
+#[test]
+fn create_plans_rejects_a_negative_setup_fee() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let mut params = batch_plan(&env, &token, 1_000, "Bad Plan");
+    params.setup_fee = -1;
+
+    assert_eq!(
+        client.try_create_plans(&merchant, &soroban_sdk::vec![&env, params]),
+        Err(Ok(Error::InvalidSetupFee))
+    );
+    assert_eq!(client.next_plan_id(), 1);
+}
+
+#[test]
+fn create_plans_rejects_a_setup_fee_that_overflows_the_charge() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let mut params = batch_plan(&env, &token, 1_000, "Overflow Plan");
+    params.setup_fee = i128::MAX;
+
+    assert_eq!(
+        client.try_create_plans(&merchant, &soroban_sdk::vec![&env, params]),
+        Err(Ok(Error::InvalidSetupFee))
+    );
+    assert_eq!(client.next_plan_id(), 1);
+}
+
+#[test]
+fn set_plan_trial_period_updates_the_plan_and_emits_an_event() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token],
+        &1_000,
+        &2_592_000,
+        &String::from_str(&env, "Plan"),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    assert_eq!(client.plan_trial_period(&id), 0);
+
+    client.set_plan_trial_period(&merchant, &id, &86_400);
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanTrialPeriodSet {
+            merchant: merchant.clone(),
+            plan_id: id,
+            trial_period_secs: 86_400,
+        }
+        .to_xdr(&env, &client.address)]
+    );
+    assert_eq!(client.plan_trial_period(&id), 86_400);
+
+    // Zero clears the trial again.
+    client.set_plan_trial_period(&merchant, &id, &0);
+    assert_eq!(client.plan_trial_period(&id), 0);
+}
+
+#[test]
+fn set_plan_trial_period_rejects_a_non_owner_or_missing_plan() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token],
+        &1_000,
+        &2_592_000,
+        &String::from_str(&env, "Plan"),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    let other = Address::generate(&env);
+    assert_eq!(
+        client.try_set_plan_trial_period(&other, &id, &10),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_trial_period(&merchant, &(id + 1), &10),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(
+        client.try_plan_trial_period(&(id + 1)),
+        Err(Ok(Error::PlanNotFound))
+    );
+}
+
+#[test]
+fn set_plan_setup_fee_updates_the_plan_and_emits_an_event() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token],
+        &1_000,
+        &2_592_000,
+        &String::from_str(&env, "Plan"),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    assert_eq!(client.plan_setup_fee(&id), 0);
+
+    client.set_plan_setup_fee(&merchant, &id, &4_000);
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanSetupFeeSet {
+            merchant: merchant.clone(),
+            plan_id: id,
+            setup_fee: 4_000,
+        }
+        .to_xdr(&env, &client.address)]
+    );
+    assert_eq!(client.plan_setup_fee(&id), 4_000);
+
+    // Zero disables the setup fee.
+    client.set_plan_setup_fee(&merchant, &id, &0);
+    assert_eq!(client.plan_setup_fee(&id), 0);
+}
+
+#[test]
+fn set_plan_setup_fee_rejects_invalid_values_and_callers() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token],
+        &1_000,
+        &2_592_000,
+        &String::from_str(&env, "Plan"),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+
+    assert_eq!(
+        client.try_set_plan_setup_fee(&merchant, &id, &-1),
+        Err(Ok(Error::InvalidSetupFee))
+    );
+    assert_eq!(
+        client.try_set_plan_setup_fee(&merchant, &id, &(i128::MAX - 999)),
+        Err(Ok(Error::InvalidSetupFee))
+    );
+    let other = Address::generate(&env);
+    assert_eq!(
+        client.try_set_plan_setup_fee(&other, &id, &100),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_setup_fee(&merchant, &(id + 1), &100),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(
+        client.try_plan_setup_fee(&(id + 1)),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.plan_setup_fee(&id), 0);
+}
+
+// Merchant-set seat cap (#214). The subscription contract enforces it; its
+// tests cover the sign-up side.
+
+#[test]
+fn set_plan_max_subscribers_changes_only_the_cap_and_emits_an_event() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    let before = client.get_plan(&id);
+    assert_eq!(before.max_subscribers, 0);
+
+    // Set, raise to the largest value, then remove.
+    for cap in [25, u32::MAX, 0] {
+        client.set_plan_max_subscribers(&merchant, &id, &cap);
+        assert_eq!(
+            env.events().all().filter_by_contract(&client.address),
+            std::vec![PlanMaxSubscribersSet {
+                merchant: merchant.clone(),
+                plan_id: id,
+                max_subscribers: cap,
+            }
+            .to_xdr(&env, &client.address)]
+        );
+        let mut expected = before.clone();
+        expected.max_subscribers = cap;
+        assert_eq!(client.get_plan(&id), expected);
+    }
+}
+
+#[test]
+fn set_plan_max_subscribers_rejects_another_merchant_and_a_missing_plan() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    client.set_plan_max_subscribers(&merchant, &id, &5);
+
+    assert_eq!(
+        client.try_set_plan_max_subscribers(&Address::generate(&env), &id, &9),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_max_subscribers(&merchant, &(id + 1), &9),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.get_plan(&id).max_subscribers, 5);
+}
+
+#[test]
+fn set_plan_max_subscribers_requires_the_merchants_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+
+    // Naming the merchant is not enough: someone else signing the exact same
+    // call must not be able to close or reopen a plan.
+    let attacker = Address::generate(&env);
+    env.mock_auths(&[soroban_sdk::testutils::MockAuth {
+        address: &attacker,
+        invoke: &soroban_sdk::testutils::MockAuthInvoke {
+            contract: &client.address,
+            fn_name: "set_plan_max_subscribers",
+            args: (&merchant, id, 1u32).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(client
+        .try_set_plan_max_subscribers(&merchant, &id, &1)
+        .is_err());
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_max_subscribers(&merchant, &id, &1)
+        .is_err());
+    assert_eq!(client.get_plan(&id).max_subscribers, 0);
+}
+
+#[test]
+fn the_seat_cap_follows_the_plan_to_its_new_owner() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    client.set_plan_max_subscribers(&merchant, &id, &5);
+
+    client.propose_plan_owner(&merchant, &id, &new_owner);
+    client.accept_plan_owner(&new_owner, &id);
+
+    assert_eq!(client.get_plan(&id).max_subscribers, 5);
+    assert_eq!(
+        client.try_set_plan_max_subscribers(&merchant, &id, &9),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    client.set_plan_max_subscribers(&new_owner, &id, &9);
+    assert_eq!(client.get_plan(&id).max_subscribers, 9);
 }

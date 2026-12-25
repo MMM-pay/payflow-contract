@@ -96,6 +96,8 @@ fn subscribed_layout() {
             referral_bps: 0,
             minimum_commitment: 3,
             start_ledger: Some(1_000),
+            trial_period_secs: 0,
+            setup_fee: 0,
         },
     );
 }

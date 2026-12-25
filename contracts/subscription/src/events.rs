@@ -50,6 +50,12 @@ pub struct Subscribed {
     /// First ledger sequence at which the mandate may be charged (#508), or
     /// `None` when the mandate is active from creation.
     pub start_ledger: Option<u32>,
+    /// Free trial length in seconds frozen from the plan (#217). `0` means no
+    /// trial, so `next_charge` equals the start time.
+    pub trial_period_secs: u64,
+    /// One-time setup fee frozen from the plan (#217), added to the first
+    /// charge. `0` means none.
+    pub setup_fee: i128,
 }
 
 /// Emitted when a batch of mandates is opened in a single call by
@@ -375,6 +381,43 @@ pub struct Upgraded {
     pub next_charge: u64,
     /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
     pub version: u32,
+}
+
+/// Emitted when a subscriber upgrades a mandate onto another plan via
+/// `upgrade_mandate` (or `upgrade`).
+///
+/// `credit` is the prorated credit collected for the unused part of the
+/// current billing period and applied to the new plan. It is zero for a
+/// downgrade or when the prorated share truncates to zero. `credit_amount`
+/// carries the same value for consumers that name the field in full.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateUpgraded {
+    /// ID of the upgraded mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber who upgraded.
+    #[topic]
+    pub subscriber: Address,
+    /// Merchant receiving payment under the mandate.
+    #[topic]
+    pub merchant: Address,
+    /// Previous plan ID.
+    pub old_plan_id: u64,
+    /// New plan ID.
+    pub new_plan_id: u64,
+    /// The price the mandate paid per period before the upgrade.
+    pub old_amount: i128,
+    /// The price the mandate pays per period from the upgrade on.
+    pub new_amount: i128,
+    /// Prorated credit collected now and applied to the new plan.
+    pub credit: i128,
+    /// Same value as `credit`, named in full.
+    pub credit_amount: i128,
+    /// The new plan's period, in seconds.
+    pub period: u64,
+    /// When the next charge falls due. The upgrade does not move it.
+    pub next_charge: u64,
 }
 
 /// Emitted when a subscriber changes the charge cap of their own open

@@ -23,7 +23,7 @@ jobs:
         continue-on-error: true
       - name: Open issue on new advisory
         if: steps.audit.outputs.exit != '0'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const fs = require('fs');

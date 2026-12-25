@@ -116,6 +116,16 @@ Emitted when a merchant changes a plan's grace window (#312). Only new mandates 
 | `grace_period_secs` | `u64` |  | Grace window in seconds. `0` disables the grace view. |
 | `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
+### `PlanMaxSubscribersSet` (`plan_max_subscribers_set`)
+
+Emitted when a merchant sets, changes or removes a plan's seat cap (#214). Only sign-ups after the change are checked against the new cap; mandates that are already open are never closed by it.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose seat cap changed. |
+| `max_subscribers` | `u32` |  | Most mandates that may be open at once. `0` means unlimited. |
+
 ### `PlanMetadataUpdated` (`plan_metadata_updated`)
 
 Emitted when a merchant publishes or replaces a plan's metadata hashes (#474), carrying the complete new set so an indexer needs no follow-up read. A `None` hash means that piece of metadata is not published.
@@ -214,6 +224,16 @@ Emitted when a merchant points a plan at the plan that replaces it, if any.
 | `plan_id` | `u64` | yes | ID of the retiring plan. |
 | `successor_id` | `u64` |  | ID of the successor replacement plan. |
 | `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
+
+### `PlanTagsSet` (`plan_tags_set`)
+
+Emitted when a merchant sets or replaces a plan's discovery tags through `set_plan_tags`. The tags are the same list stored as `categories`, so `list_plans` can filter on them.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose tags changed. |
+| `tags` | `Vec<String>` |  | The plan's complete new tag list. |
 
 ### `PlanTransferred` (`plan_transferred`)
 
@@ -536,6 +556,24 @@ Emitted after every state change to a mandate, carrying a complete snapshot of t
 | `mandate` | `crate::types::Mandate` |  | Complete snapshot of the mandate after update. |
 | `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
+### `MandateUpgraded` (`mandate_upgraded`)
+
+Emitted when a subscriber upgrades a mandate onto another plan via `upgrade_mandate` (or `upgrade`). `credit` is the prorated credit collected for the unused part of the current billing period and applied to the new plan. It is zero for a downgrade or when the prorated share truncates to zero. `credit_amount` carries the same value for consumers that name the field in full.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the upgraded mandate. |
+| `subscriber` | `Address` | yes | Subscriber who upgraded. |
+| `merchant` | `Address` | yes | Merchant receiving payment under the mandate. |
+| `old_plan_id` | `u64` |  | Previous plan ID. |
+| `new_plan_id` | `u64` |  | New plan ID. |
+| `old_amount` | `i128` |  | The price the mandate paid per period before the upgrade. |
+| `new_amount` | `i128` |  | The price the mandate pays per period from the upgrade on. |
+| `credit` | `i128` |  | Prorated credit collected now and applied to the new plan. |
+| `credit_amount` | `i128` |  | Same value as `credit`, named in full. |
+| `period` | `u64` |  | The new plan's period, in seconds. |
+| `next_charge` | `u64` |  | When the next charge falls due. The upgrade does not move it. |
+
 ### `MarkedPastDue` (`marked_past_due`)
 
 Emitted when a mandate transitions into the `PastDue` state (#34).
@@ -703,6 +741,8 @@ Emitted when a subscriber opens a new mandate against a plan.
 | `referral_bps` | `u32` |  | The referral rate frozen into this mandate, in basis points of the merchant's share. |
 | `minimum_commitment` | `u32` |  | Minimum number of billing periods frozen into this mandate. |
 | `start_ledger` | `Option<u32>` |  | First ledger sequence at which the mandate may be charged (#508), or `None` when the mandate is active from creation. |
+| `trial_period_secs` | `u64` |  | Free trial length in seconds frozen from the plan (#217). `0` means no trial, so `next_charge` equals the start time. |
+| `setup_fee` | `i128` |  | One-time setup fee frozen from the plan (#217), added to the first charge. `0` means none. |
 
 ### `SubscribedMany` (`subscribed_many`)
 

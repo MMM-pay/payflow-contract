@@ -110,6 +110,13 @@ pub enum Error {
     /// `set_snapshot_interval` was given an interval above
     /// `MAX_SNAPSHOT_INTERVAL_LEDGERS` (#481).
     InvalidSnapshotInterval = 234,
+    /// A debit was attempted while the vault is in emergency pause (#204).
+    /// Withdrawals stay allowed while paused.
+    Paused = 235,
+    /// `pause` was called while the vault is already paused (#204).
+    AlreadyPaused = 236,
+    /// `unpause` was called while the vault is not paused (#204).
+    NotPaused = 237,
 }
 
 impl From<Error> for ErrorCode {
