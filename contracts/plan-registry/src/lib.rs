@@ -25,6 +25,10 @@
 //! | `set_plan_name` | 0 | 0 | 1 (Plan) | 1 (Plan) | Extends persistent TTL |
 //! | `set_plan_minimum_commitment` | 0 | 0 | 1 (Plan) | 1 (PlanMinimumCommitment) | Extends persistent TTL |
 //! | `plan_minimum_commitment` | 0 | 0 | 1–2 (Plan, PlanMinimumCommitment) | 0 | |
+//! | `set_plan_expiry` | 0 | 0 | 1 (Plan) | 1–2 (PlanExpiryLedger, removes PlanExpiryNotified) | Merchant auth (#479); extends persistent TTL |
+//! | `plan_expiry_ledger` / `plan_expired` | 0 | 0 | 2 (Plan, PlanExpiryLedger) | 0 | |
+//! | `set_plan_metadata` | 0 | 0 | 1 (Plan) | 1 (PlanMetadata) | Merchant auth (#474); extends persistent TTL |
+//! | `plan_metadata` | 0 | 0 | 2 (Plan, PlanMetadata) | 0 | |
 //! | `set_plan_active` | 0 | 0 | 1 (Plan) | 1 (Plan) | Extends persistent TTL |
 //! | `set_plan_charges_paused` | 0 | 0 | 1 (Plan) | 1 (PlanChargesPaused) | Extends persistent TTL |
 //! | `set_plan_grace_period` | 0 | 0 | 1 (Plan) | 1 (PlanGracePeriod) | Extends persistent TTL |
@@ -32,7 +36,7 @@
 //! | `set_profile` | 0 | 0 | 0 | 1 (Profile) | Extends persistent TTL |
 //! | `profile` | 0 | 0 | 1 (Profile) | 0 | |
 //! | `deactivate_page` | 0 | 0 | ≤100 (index slots + Plans) | ≤50 (Plans) | Page size ≤50, extends persistent TTLs |
-//! | `get_plan` | 0 | 0 | 1 (Plan) | 0 | |
+//! | `get_plan` | 0 | 0 | 1–3 (Plan, PlanExpiryLedger, PlanExpiryNotified) | 0–1 (PlanExpiryNotified) | Writes once, when it first announces an expiry (#479) |
 //! | `plan_charges_paused` | 0 | 0 | 2 (Plan, PlanChargesPaused) | 0 | |
 //! | `plan_grace_period` | 0 | 0 | 2 (Plan, PlanGracePeriod) | 0 | |
 //! | `plan_charge_terms` | 0 | 0 | 2 (Plan, PlanChargesPaused) | 0 | What `charge` needs in one call |
@@ -80,14 +84,19 @@ mod test_zero_address;
 
 pub use error::Error;
 pub use events::{
-    ContractUpgraded, PlanCategoriesSet, PlanChargesPausedChanged, PlanCreated, PlanDeleted,
-    PlanGracePeriodSet, PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPartialChargeSet,
-    PlanPreChargeNoticeSet, PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTagsSet,
-    PlanTransferred, PlansCreated, ProfileUpdated,
+    ContractUpgraded, MerchantOwnershipProposed, MerchantPlanTransferred, PlanCategoriesSet,
+    PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanExpired, PlanExpirySet,
+    PlanGracePeriodSet, PlanMetadataUpdated, PlanMinimumCommitmentSet, PlanOwnershipProposed,
+    PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet, PlanStatusChanged,
+    PlanSuccessorSet, PlanTagsSet, PlanTransferred, PlanTrialPeriodSet, PlansCreated,
+    ProfileUpdated,
 };
 pub use interfaces::SubscriptionContractClient;
 pub use payflow_shared::ContractHealth;
-pub use types::{DataKey, Plan, PlanChargeTerms, PlanListing, PlanParams, Profile, UpgradeRecord};
+pub use types::{
+    DataKey, Plan, PlanChargeTerms, PlanCore, PlanListing, PlanMeta, PlanMetadata, PlanParams,
+    Profile, UpgradeRecord,
+};
 
 use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
 use soroban_sdk::{
@@ -150,14 +159,16 @@ pub const MAX_CATEGORY_LEN: u32 = 32;
 mod contract {
     use super::{
         contract, contractimpl, Address, BytesN, ContractExecutable, ContractHealth,
-        ContractUpgraded, DataKey, Env, Error, Plan, PlanCategoriesSet, PlanChargeTerms,
-        PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanGracePeriodSet, PlanListing,
-        PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanParams, PlanPartialChargeSet,
-        PlanPreChargeNoticeSet, PlanRenamed, PlanStatusChanged, PlanSuccessorSet, PlanTagsSet,
-        PlanTransferred, PlansCreated, Profile, ProfileUpdated, String, SubscriptionContractClient,
-        Symbol, UpgradeRecord, Vec, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_BATCH_PLANS,
-        MAX_CATEGORIES, MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS, MAX_NAME_LEN,
-        MAX_PAGE, MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_URL_LEN,
+        ContractUpgraded, DataKey, Env, Error, MerchantOwnershipProposed, MerchantPlanTransferred,
+        Plan, PlanCategoriesSet, PlanChargeTerms, PlanChargesPausedChanged, PlanCore, PlanCreated,
+        PlanDeleted, PlanExpired, PlanExpirySet, PlanGracePeriodSet, PlanListing, PlanMeta,
+        PlanMetadata, PlanMetadataUpdated, PlanMinimumCommitmentSet, PlanOwnershipProposed,
+        PlanParams, PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet,
+        PlanStatusChanged, PlanSuccessorSet, PlanTagsSet, PlanTransferred, PlanTrialPeriodSet,
+        PlansCreated, Profile, ProfileUpdated, String, SubscriptionContractClient, Symbol,
+        UpgradeRecord, Vec, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_BATCH_PLANS, MAX_CATEGORIES,
+        MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE,
+        MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_URL_LEN,
         MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
     };
     use payflow_common::{load_instance_or_err, load_or_err};
@@ -322,6 +333,8 @@ mod contract {
                 max_subscribers,
                 retry_window_ledgers,
                 allow_partial_charge: false,
+                trial_period_secs: 0,
+                setup_fee: 0,
             };
             let subscription = Self::read_subscription_contract(&env)?;
             Self::validate_plan(&env, &params, &subscription)?;
@@ -432,18 +445,13 @@ mod contract {
                 return Err(Error::PlanNameTooLong);
             }
 
-            let key = DataKey::Plan(plan_id);
-            let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
-
+            let mut plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
             if plan.merchant != merchant {
                 return Err(Error::NotPlanOwner);
             }
 
             plan.name = name.clone();
-            env.storage().persistent().set(&key, &plan);
-            env.storage()
-                .persistent()
-                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Self::write_plan(&env, &plan);
 
             PlanRenamed {
                 merchant,
@@ -486,17 +494,13 @@ mod contract {
             merchant.require_auth();
             Self::validate_categories(&categories)?;
 
-            let key = DataKey::Plan(plan_id);
-            let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            let mut plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
             if plan.merchant != merchant {
                 return Err(Error::NotPlanOwner);
             }
 
             plan.categories = categories.clone();
-            env.storage().persistent().set(&key, &plan);
-            env.storage()
-                .persistent()
-                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Self::write_plan(&env, &plan);
 
             PlanCategoriesSet {
                 merchant,
@@ -617,15 +621,13 @@ mod contract {
             payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
-            let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            let mut plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
             if plan.merchant != merchant {
                 return Err(Error::NotPlanOwner);
             }
 
             plan.allow_partial_charge = allow_partial_charge;
-            env.storage()
-                .persistent()
-                .set(&DataKey::Plan(plan_id), &plan);
+            Self::write_plan(&env, &plan);
 
             PlanPartialChargeSet {
                 merchant,
@@ -634,6 +636,125 @@ mod contract {
             }
             .publish(&env);
             Ok(())
+        }
+
+        /// Set a plan's free trial length in seconds (#217). Billing starts
+        /// `trial_period_secs` after the mandate's scheduled start, so `0`
+        /// disables the trial. The value is copied into each new mandate at
+        /// sign-up, so a change affects only mandates opened after it.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanTrialPeriodSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist, or
+        /// [`Error::NotPlanOwner`] if `merchant` does not own it.
+        pub fn set_plan_trial_period(
+            env: Env,
+            merchant: Address,
+            plan_id: u64,
+            trial_period_secs: u64,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
+            merchant.require_auth();
+
+            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+
+            let key = DataKey::PlanTrialPeriod(plan_id);
+            env.storage().persistent().set(&key, &trial_period_secs);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+
+            PlanTrialPeriodSet {
+                merchant,
+                plan_id,
+                trial_period_secs,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// The plan's free trial length in seconds (#217); `0` means none.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist.
+        pub fn plan_trial_period(env: Env, plan_id: u64) -> Result<u64, Error> {
+            let _ = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            Ok(env
+                .storage()
+                .persistent()
+                .get(&DataKey::PlanTrialPeriod(plan_id))
+                .unwrap_or(0))
+        }
+
+        /// Set a plan's one-time setup fee (#217), in the token's smallest
+        /// unit. The fee is added to each new mandate's first charge and `0`
+        /// disables it. The value is copied into each new mandate at sign-up,
+        /// so a change affects only mandates opened after it.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanSetupFeeSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidSetupFee`] if `setup_fee` is negative or
+        /// adding it to the plan amount overflows `i128`,
+        /// [`Error::PlanNotFound`] if the plan does not exist, or
+        /// [`Error::NotPlanOwner`] if `merchant` does not own it.
+        pub fn set_plan_setup_fee(
+            env: Env,
+            merchant: Address,
+            plan_id: u64,
+            setup_fee: i128,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
+            merchant.require_auth();
+
+            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+            if setup_fee < 0 || plan.amount.checked_add(setup_fee).is_none() {
+                return Err(Error::InvalidSetupFee);
+            }
+
+            let key = DataKey::PlanSetupFee(plan_id);
+            env.storage().persistent().set(&key, &setup_fee);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+
+            PlanSetupFeeSet {
+                merchant,
+                plan_id,
+                setup_fee,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// The plan's one-time setup fee (#217), in the token's smallest unit;
+        /// `0` means none.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist.
+        pub fn plan_setup_fee(env: Env, plan_id: u64) -> Result<i128, Error> {
+            let _ = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            let fee: i128 = env
+                .storage()
+                .persistent()
+                .get(&DataKey::PlanSetupFee(plan_id))
+                .unwrap_or(0);
+            Ok(fee)
         }
 
         /// Permanently delete a plan and cancel the mandates open against it
@@ -676,12 +797,18 @@ mod contract {
 
             Self::index_remove(&env, &merchant, plan_id);
             let p = env.storage().persistent();
+            // Remove both the split entries and any legacy entry (#359).
+            p.remove(&DataKey::PlanCore(plan_id));
+            p.remove(&DataKey::PlanMeta(plan_id));
             p.remove(&DataKey::Plan(plan_id));
             p.remove(&DataKey::PlanOwnerProposal(plan_id));
             p.remove(&DataKey::PlanChargesPaused(plan_id));
             p.remove(&DataKey::PlanGracePeriod(plan_id));
             p.remove(&DataKey::PlanMinimumCommitment(plan_id));
             p.remove(&DataKey::PlanPreChargeNotice(plan_id));
+            p.remove(&DataKey::PlanExpiryLedger(plan_id));
+            p.remove(&DataKey::PlanExpiryNotified(plan_id));
+            p.remove(&DataKey::PlanMetadata(plan_id));
 
             // The plan's details travel with the call: the subscription
             // contract cannot read them back, because Soroban forbids
@@ -722,21 +849,14 @@ mod contract {
             payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
-            let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            let mut plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
 
             if plan.merchant != merchant {
                 return Err(Error::NotPlanOwner);
             }
 
             plan.active = active;
-            env.storage()
-                .persistent()
-                .set(&DataKey::Plan(plan_id), &plan);
-            env.storage().persistent().extend_ttl(
-                &DataKey::Plan(plan_id),
-                PERSIST_THRESHOLD,
-                PERSIST_BUMP,
-            );
+            Self::write_plan(&env, &plan);
 
             PlanStatusChanged {
                 merchant,
@@ -781,7 +901,7 @@ mod contract {
             }
 
             env.storage().persistent().extend_ttl(
-                &DataKey::Plan(plan_id),
+                &DataKey::PlanCore(plan_id),
                 PERSIST_THRESHOLD,
                 PERSIST_BUMP,
             );
@@ -845,7 +965,7 @@ mod contract {
             }
 
             env.storage().persistent().extend_ttl(
-                &DataKey::Plan(plan_id),
+                &DataKey::PlanCore(plan_id),
                 PERSIST_THRESHOLD,
                 PERSIST_BUMP,
             );
@@ -886,17 +1006,42 @@ mod contract {
         /// # Errors
         /// Returns [`Error::PlanNotFound`] if the plan does not exist.
         pub fn plan_charge_terms(env: Env, plan_id: u64) -> Result<PlanChargeTerms, Error> {
-            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            // Charge reads only the hot PlanCore entry, never the cold PlanMeta
+            // display fields (#359). Legacy plans (single Plan entry) fall
+            // through to read_plan_core which returns None for them, so we
+            // fall back to the legacy read for full backward compatibility.
+            let core = Self::read_plan_core(&env, plan_id);
+            let core = if let Some(c) = core {
+                c
+            } else {
+                let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+                PlanCore {
+                    id: plan.id,
+                    merchant: plan.merchant,
+                    accepted_tokens: plan.accepted_tokens,
+                    amount: plan.amount,
+                    period: plan.period,
+                    active: plan.active,
+                    payout: plan.payout,
+                    keeper_bps: plan.keeper_bps,
+                    referral_bps: plan.referral_bps,
+                    successor_id: plan.successor_id,
+                    available_until: plan.available_until,
+                    max_subscribers: plan.max_subscribers,
+                    retry_window_ledgers: plan.retry_window_ledgers,
+                    allow_partial_charge: plan.allow_partial_charge,
+                }
+            };
             Ok(PlanChargeTerms {
-                merchant: plan.merchant,
-                token: plan.accepted_tokens.get_unchecked(0),
-                period: plan.period,
+                merchant: core.merchant,
+                token: core.accepted_tokens.get_unchecked(0),
+                period: core.period,
                 charges_paused: env
                     .storage()
                     .persistent()
                     .get(&DataKey::PlanChargesPaused(plan_id))
                     .unwrap_or(false),
-                allow_partial_charge: plan.allow_partial_charge,
+                allow_partial_charge: core.allow_partial_charge,
             })
         }
 
@@ -1050,6 +1195,157 @@ mod contract {
                 .unwrap_or(0))
         }
 
+        /// Set, move or clear the ledger at which a plan stops accepting new
+        /// subscribers (#479). `Some(expiry_ledger)` must be in the future;
+        /// `None` clears the expiry, so the plan never expires.
+        ///
+        /// Expiry only stops new sign-ups: the subscription contract rejects
+        /// a subscribe at or after the expiry ledger with its `PlanExpired`
+        /// error, while mandates opened before it keep charging on their
+        /// frozen terms. This is the ledger-sequence counterpart of the
+        /// plan's `available_until` timestamp, for merchants who think in
+        /// ledgers. Any change re-arms the one-time [`PlanExpired`]
+        /// announcement, so a moved expiry is announced when it passes.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanExpirySet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidExpiryLedger`] if `expiry_ledger` is not
+        /// after the current ledger sequence, [`Error::PlanNotFound`] if the
+        /// plan does not exist, or [`Error::NotPlanOwner`] if `merchant`
+        /// does not own it.
+        pub fn set_plan_expiry(
+            env: Env,
+            merchant: Address,
+            plan_id: u64,
+            expiry_ledger: Option<u32>,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
+            merchant.require_auth();
+            if let Some(expiry) = expiry_ledger {
+                if expiry <= env.ledger().sequence() {
+                    return Err(Error::InvalidExpiryLedger);
+                }
+            }
+
+            // `read_plan`, not `get_plan`: replacing an expiry that has
+            // already passed must not first announce the old one.
+            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+
+            let key = DataKey::PlanExpiryLedger(plan_id);
+            let p = env.storage().persistent();
+            match expiry_ledger {
+                Some(expiry) => {
+                    p.set(&key, &expiry);
+                    p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+                }
+                None => p.remove(&key),
+            }
+            p.remove(&DataKey::PlanExpiryNotified(plan_id));
+
+            PlanExpirySet {
+                merchant,
+                plan_id,
+                expiry_ledger,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// The ledger at which `plan_id` stops accepting new subscribers
+        /// (#479), or `None` when the plan never expires.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist.
+        pub fn plan_expiry_ledger(env: Env, plan_id: u64) -> Result<Option<u32>, Error> {
+            let _ = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            Ok(Self::read_plan_expiry(&env, plan_id))
+        }
+
+        /// Whether `plan_id`'s expiry ledger has been reached (#479): the
+        /// plan accepts no new subscribers, though mandates opened before
+        /// the expiry keep charging. Reading this does not emit
+        /// [`PlanExpired`]; the announcement rides on [`PlanRegistry::get_plan`].
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist.
+        pub fn plan_expired(env: Env, plan_id: u64) -> Result<bool, Error> {
+            let expiry = Self::plan_expiry_ledger(env.clone(), plan_id)?;
+            Ok(expiry.is_some_and(|expiry| env.ledger().sequence() >= expiry))
+        }
+
+        /// Publish or replace a plan's metadata hashes (#474): SHA-256
+        /// digests of the display name, description and image a frontend
+        /// shows for the plan, each optional. The merchant may update them
+        /// at any time; subscribers' mandates are priced from the plan's
+        /// frozen terms, never from its presentation, so an update cannot
+        /// reprice anyone. Each hash is a fixed 32 bytes, so the entry
+        /// stays bounded however large the off-chain content is.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanMetadataUpdated`] with the complete new set.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist, or
+        /// [`Error::NotPlanOwner`] if `merchant` does not own it.
+        pub fn set_plan_metadata(
+            env: Env,
+            merchant: Address,
+            plan_id: u64,
+            metadata: PlanMetadata,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
+            merchant.require_auth();
+
+            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+
+            let key = DataKey::PlanMetadata(plan_id);
+            let p = env.storage().persistent();
+            p.set(&key, &metadata);
+            p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+
+            PlanMetadataUpdated {
+                merchant,
+                plan_id,
+                name_hash: metadata.name_hash,
+                description_hash: metadata.description_hash,
+                image_hash: metadata.image_hash,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// The metadata hashes `plan_id`'s merchant published (#474), or
+        /// `None` when none have been set.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist.
+        pub fn plan_metadata(env: Env, plan_id: u64) -> Result<Option<PlanMetadata>, Error> {
+            let _ = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            let key = DataKey::PlanMetadata(plan_id);
+            let p = env.storage().persistent();
+            let Some(metadata) = p.get::<_, PlanMetadata>(&key) else {
+                return Ok(None);
+            };
+            // Read alongside the plan in catalogue views: keep it from
+            // expiring while the plan is in use (#247).
+            p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Ok(Some(metadata))
+        }
+
         /// Point a plan at the plan that replaces it, if any.
         ///
         /// A merchant that replaces a plan retires the old one and opens a new one
@@ -1089,7 +1385,6 @@ mod contract {
             payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
-            let plan_key = DataKey::Plan(plan_id);
             let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
 
             if plan.merchant != merchant {
@@ -1110,10 +1405,7 @@ mod contract {
             }
 
             plan.successor_id = successor_id;
-            env.storage().persistent().set(&plan_key, &plan);
-            env.storage()
-                .persistent()
-                .extend_ttl(&plan_key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Self::write_plan(&env, &plan);
 
             PlanSuccessorSet {
                 merchant,
@@ -1219,7 +1511,6 @@ mod contract {
                     continue;
                 };
 
-                let plan_key = DataKey::Plan(plan_id);
                 let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
                 if plan.merchant != merchant {
                     // Defensive: the per-merchant index only lists its own plans.
@@ -1230,8 +1521,7 @@ mod contract {
                 }
 
                 plan.active = false;
-                p.set(&plan_key, &plan);
-                p.extend_ttl(&plan_key, PERSIST_THRESHOLD, PERSIST_BUMP);
+                Self::write_plan(&env, &plan);
 
                 PlanStatusChanged {
                     merchant: merchant.clone(),
@@ -1252,8 +1542,17 @@ mod contract {
         /// unchanged until the next write would let it expire while mandates
         /// are open against it. The bump is conditional: an entry already past
         /// the threshold keeps its TTL exactly as it was.
+        ///
+        /// The first successful read at or after the plan's expiry ledger
+        /// also emits [`PlanExpired`], once per expiry (#479). No transaction
+        /// marks the expiry itself, so the announcement rides on this read:
+        /// a subscribe attempt against the expired plan reads the plan, then
+        /// fails and rolls back, announcement included, so the event fires
+        /// on the first access that succeeds instead.
         pub fn get_plan(env: Env, plan_id: u64) -> Result<Plan, Error> {
-            Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)
+            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            Self::maybe_notify_plan_expired(&env, &plan);
+            Ok(plan)
         }
 
         /// How many plans `merchant` has published, active or not.
@@ -1580,18 +1879,14 @@ mod contract {
                 return Err(Error::NotPendingOwner);
             }
 
-            let plan_key = DataKey::Plan(plan_id);
-            let mut plan: Plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            let mut plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
 
             let old_owner = plan.merchant.clone();
             Self::index_remove(&env, &old_owner, plan_id);
             Self::index_push(&env, &new_owner, plan_id);
 
             plan.merchant = new_owner.clone();
-            env.storage().persistent().set(&plan_key, &plan);
-            env.storage()
-                .persistent()
-                .extend_ttl(&plan_key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Self::write_plan(&env, &plan);
 
             // The proposal is one-shot: a second accept must fail.
             env.storage().persistent().remove(&proposal_key);
@@ -1603,6 +1898,134 @@ mod contract {
             }
             .publish(&env);
             Ok(())
+        }
+
+        /// Propose transferring all of `merchant`'s plans to `new_owner`
+        /// (#219). Step one of a two-step handshake: only the merchant may
+        /// propose, and the transfer takes effect only once `new_owner`
+        /// accepts with [`accept_merchant_owner`](Self::accept_merchant_owner).
+        /// Proposing alone changes no authority; a later proposal to another
+        /// address overwrites the pending one.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`MerchantOwnershipProposed`].
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidAddress`] if either address is invalid.
+        pub fn propose_merchant_owner(
+            env: Env,
+            merchant: Address,
+            new_owner: Address,
+        ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&merchant, &new_owner],
+                Error::InvalidAddress,
+            )?;
+            merchant.require_auth();
+
+            let key = DataKey::MerchantOwnerProposal(merchant.clone());
+            env.storage().persistent().set(&key, &new_owner);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+
+            MerchantOwnershipProposed {
+                merchant,
+                new_owner,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Accept a proposed catalogue ownership transfer (#219). Only the
+        /// proposed `new_owner` may accept. Transfers one page of `merchant`'s
+        /// plans per call, starting at index position `start` and transferring
+        /// at most `limit` (capped at [`MAX_PAGE`]). Returns the number of
+        /// plans transferred in this page; call again with `start` advanced by
+        /// the returned count until fewer plans are transferred than
+        /// requested, which means the catalogue is fully handed over.
+        ///
+        /// Each transferred plan moves from `merchant`'s plan index to
+        /// `new_owner`'s plan index, and its `merchant` field is updated.
+        /// Mandates already open against a plan keep paying the `payout`
+        /// address frozen at sign-up; a transfer never redirects existing
+        /// subscribers.
+        ///
+        /// # Auth
+        /// Requires authorization from `new_owner`.
+        ///
+        /// # Events
+        /// Emits [`MerchantPlanTransferred`] for each plan transferred.
+        ///
+        /// # Errors
+        /// Returns [`Error::MerchantOwnerProposalNotFound`] if no catalogue
+        /// transfer is pending for `merchant`, or
+        /// [`Error::NotPendingMerchantOwner`] if `new_owner` is not the
+        /// proposed successor.
+        pub fn accept_merchant_owner(
+            env: Env,
+            merchant: Address,
+            new_owner: Address,
+            start: u32,
+            limit: u32,
+        ) -> Result<u32, Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&merchant, &new_owner],
+                Error::InvalidAddress,
+            )?;
+            new_owner.require_auth();
+
+            let proposal_key = DataKey::MerchantOwnerProposal(merchant.clone());
+            let proposed: Address =
+                load_or_err(&env, &proposal_key, Error::MerchantOwnerProposalNotFound)?;
+            if proposed != new_owner {
+                return Err(Error::NotPendingMerchantOwner);
+            }
+
+            let len = Self::merchant_plan_count(env.clone(), merchant.clone());
+            let end = start.saturating_add(limit.min(MAX_PAGE)).min(len);
+            let mut transferred: u32 = 0;
+            let p = env.storage().persistent();
+
+            for i in start..end {
+                let slot_key = DataKey::MerchantPlan(merchant.clone(), i);
+                let Some(plan_id) = p.get::<_, u64>(&slot_key) else {
+                    continue;
+                };
+
+                let mut plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+                if plan.merchant != merchant {
+                    // Defensive: the per-merchant index only lists its own plans.
+                    continue;
+                }
+
+                Self::index_remove(&env, &merchant, plan_id);
+                Self::index_push(&env, &new_owner, plan_id);
+
+                plan.merchant = new_owner.clone();
+                Self::write_plan(&env, &plan);
+
+                MerchantPlanTransferred {
+                    merchant: merchant.clone(),
+                    plan_id,
+                    new_owner: new_owner.clone(),
+                }
+                .publish(&env);
+
+                transferred += 1;
+            }
+
+            // If the last page was transferred, consume the proposal.
+            if end >= len {
+                p.remove(&proposal_key);
+            }
+
+            Ok(transferred)
         }
 
         /// One page of the per-token plan index: positions `start..start+limit`
@@ -1677,13 +2100,154 @@ mod contract {
         /// Read a plan and refresh its TTL when it is close to expiry (#247).
         /// The bump is bounded by `PERSIST_THRESHOLD`, so an entry with plenty
         /// of rent left is untouched. Returns `None` for an unknown plan.
+        ///
+        /// Reads the split `PlanCore` + `PlanMeta` storage when present
+        /// (#359), falling back to the legacy `Plan` entry for plans written
+        /// before the split. The two are merged into a single `Plan`.
         fn read_plan(env: &Env, plan_id: u64) -> Option<Plan> {
+            // New split format: PlanCore + PlanMeta.
+            if let Some(core) = env
+                .storage()
+                .persistent()
+                .get::<_, PlanCore>(&DataKey::PlanCore(plan_id))
+            {
+                let meta: PlanMeta = env
+                    .storage()
+                    .persistent()
+                    .get(&DataKey::PlanMeta(plan_id))
+                    .unwrap_or_else(|| PlanMeta {
+                        name: String::from_str(env, ""),
+                        description: String::from_str(env, ""),
+                        category: Symbol::new(env, ""),
+                        categories: Vec::new(env),
+                        terms_uri: String::from_str(env, ""),
+                    });
+                let key = DataKey::PlanCore(plan_id);
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+                let meta_key = DataKey::PlanMeta(plan_id);
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&meta_key, PERSIST_THRESHOLD, PERSIST_BUMP);
+                return Some(Self::merge_plan(core, meta));
+            }
+            // Legacy format: a single Plan entry written before #359.
             let key = DataKey::Plan(plan_id);
             let plan: Plan = env.storage().persistent().get(&key)?;
             env.storage()
                 .persistent()
                 .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
             Some(plan)
+        }
+
+        /// Read only the charge-relevant core of a plan (#359), without
+        /// touching the display metadata. Returns `None` for an unknown plan.
+        fn read_plan_core(env: &Env, plan_id: u64) -> Option<PlanCore> {
+            let key = DataKey::PlanCore(plan_id);
+            let core: PlanCore = env.storage().persistent().get(&key)?;
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Some(core)
+        }
+
+        /// Merge a `PlanCore` and `PlanMeta` into a full `Plan`.
+        fn merge_plan(core: PlanCore, meta: PlanMeta) -> Plan {
+            Plan {
+                id: core.id,
+                merchant: core.merchant,
+                payout: core.payout,
+                name: meta.name,
+                description: meta.description,
+                accepted_tokens: core.accepted_tokens,
+                amount: core.amount,
+                period: core.period,
+                active: core.active,
+                keeper_bps: core.keeper_bps,
+                referral_bps: core.referral_bps,
+                category: meta.category,
+                categories: meta.categories,
+                successor_id: core.successor_id,
+                terms_uri: meta.terms_uri,
+                available_until: core.available_until,
+                max_subscribers: core.max_subscribers,
+                retry_window_ledgers: core.retry_window_ledgers,
+                allow_partial_charge: core.allow_partial_charge,
+            }
+        }
+
+        /// Persist a full `Plan` as `PlanCore` + `PlanMeta` (#359), while also
+        /// keeping the legacy `Plan` entry readable so that code upgraded from
+        /// an older version can still decode existing plans.
+        fn write_plan(env: &Env, plan: &Plan) {
+            let core = PlanCore {
+                id: plan.id,
+                merchant: plan.merchant.clone(),
+                accepted_tokens: plan.accepted_tokens.clone(),
+                amount: plan.amount,
+                period: plan.period,
+                active: plan.active,
+                payout: plan.payout.clone(),
+                keeper_bps: plan.keeper_bps,
+                referral_bps: plan.referral_bps,
+                successor_id: plan.successor_id,
+                available_until: plan.available_until,
+                max_subscribers: plan.max_subscribers,
+                retry_window_ledgers: plan.retry_window_ledgers,
+                allow_partial_charge: plan.allow_partial_charge,
+            };
+            let meta = PlanMeta {
+                name: plan.name.clone(),
+                description: plan.description.clone(),
+                category: plan.category.clone(),
+                categories: plan.categories.clone(),
+                terms_uri: plan.terms_uri.clone(),
+            };
+            let p = env.storage().persistent();
+            p.set(&DataKey::PlanCore(plan.id), &core);
+            p.extend_ttl(&DataKey::PlanCore(plan.id), PERSIST_THRESHOLD, PERSIST_BUMP);
+            p.set(&DataKey::PlanMeta(plan.id), &meta);
+            p.extend_ttl(&DataKey::PlanMeta(plan.id), PERSIST_THRESHOLD, PERSIST_BUMP);
+            // Keep the legacy entry so older code versions can still read it.
+            p.set(&DataKey::Plan(plan.id), plan);
+            p.extend_ttl(&DataKey::Plan(plan.id), PERSIST_THRESHOLD, PERSIST_BUMP);
+        }
+
+        /// The plan's expiry ledger, if one is set (#479), refreshing its
+        /// TTL on access like the plan entry itself (#247).
+        fn read_plan_expiry(env: &Env, plan_id: u64) -> Option<u32> {
+            let key = DataKey::PlanExpiryLedger(plan_id);
+            let p = env.storage().persistent();
+            let expiry = p.get::<_, u32>(&key)?;
+            p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Some(expiry)
+        }
+
+        /// Announce a plan's expiry the first time it is read at or after
+        /// its expiry ledger (#479). The notified flag is what makes the
+        /// announcement one-time; `set_plan_expiry` clears it, so a moved
+        /// expiry is announced again when the new one passes.
+        fn maybe_notify_plan_expired(env: &Env, plan: &Plan) {
+            let Some(expiry_ledger) = Self::read_plan_expiry(env, plan.id) else {
+                return;
+            };
+            if env.ledger().sequence() < expiry_ledger {
+                return;
+            }
+            let key = DataKey::PlanExpiryNotified(plan.id);
+            let p = env.storage().persistent();
+            if p.get::<_, bool>(&key).unwrap_or(false) {
+                return;
+            }
+            p.set(&key, &true);
+            p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            PlanExpired {
+                merchant: plan.merchant.clone(),
+                plan_id: plan.id,
+                expiry_ledger,
+            }
+            .publish(env);
         }
 
         fn read_next_plan_id(env: &Env) -> Result<u64, Error> {
@@ -1747,6 +2311,9 @@ mod contract {
             if params.referral_bps > MAX_REFERRAL_BPS {
                 return Err(Error::ReferralBpsTooHigh);
             }
+            if params.setup_fee < 0 || params.amount.checked_add(params.setup_fee).is_none() {
+                return Err(Error::InvalidSetupFee);
+            }
             Self::validate_categories(&params.categories)?;
             if params.accepted_tokens.is_empty() {
                 return Err(Error::InvalidAcceptedTokens);
@@ -1773,7 +2340,8 @@ mod contract {
             false
         }
 
-        /// Persist one validated plan and emit its `PlanCreated` event.
+        /// Persist one validated plan as `PlanCore` (charge fields) and
+        /// `PlanMeta` (display fields), then emit its `PlanCreated` event.
         fn store_plan(env: &Env, merchant: &Address, id: u64, params: &PlanParams) {
             // A payout of None means "pay me"; anything else is an explicit
             // treasury address, which may be the merchant itself.
@@ -1801,12 +2369,7 @@ mod contract {
                 allow_partial_charge: params.allow_partial_charge,
             };
 
-            env.storage().persistent().set(&DataKey::Plan(id), &plan);
-            env.storage().persistent().extend_ttl(
-                &DataKey::Plan(id),
-                PERSIST_THRESHOLD,
-                PERSIST_BUMP,
-            );
+            Self::write_plan(env, &plan);
 
             // One entry per position, so publishing a plan costs the same however
             // many plans the merchant already has. The position is also recorded
@@ -1815,6 +2378,17 @@ mod contract {
             Self::index_push(env, merchant, id);
 
             let p = env.storage().persistent();
+
+            if params.trial_period_secs != 0 {
+                let key = DataKey::PlanTrialPeriod(id);
+                p.set(&key, &params.trial_period_secs);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            }
+            if params.setup_fee != 0 {
+                let key = DataKey::PlanSetupFee(id);
+                p.set(&key, &params.setup_fee);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            }
 
             for token in params.accepted_tokens.iter() {
                 let token_count_key = DataKey::TokenPlanCount(token.clone());
@@ -1842,6 +2416,8 @@ mod contract {
                 payout,
                 max_subscribers: params.max_subscribers,
                 retry_window_ledgers: params.retry_window_ledgers,
+                trial_period_secs: params.trial_period_secs,
+                setup_fee: params.setup_fee,
             }
             .publish(env);
 

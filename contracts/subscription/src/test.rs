@@ -11019,6 +11019,8 @@ mod deterministic_ids {
                 max_subscribers,
                 retry_window_ledgers: None,
                 allow_partial_charge: false,
+                trial_period_secs: 0,
+                setup_fee: 0,
             }
         }
 
@@ -14506,4 +14508,82 @@ fn charge_fee_never_exceeds_gross_at_rounding_boundaries() {
             assert_eq!(w.vault.balance(&user, &w.token), 0);
         }
     }
+}
+
+// ── #479: plan expiry by ledger ────────────────────────────────────────────
+
+#[test]
+fn subscribe_is_rejected_once_the_plan_expiry_ledger_is_reached() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let expiry = w.env.ledger().sequence() + 10;
+    w.registry
+        .set_plan_expiry(&w.merchant, &plan_id, &Some(expiry));
+
+    // One ledger before the expiry the plan is still open.
+    w.env.ledger().set_sequence_number(expiry - 1);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    // At the expiry itself it accepts no one new, and the rejected
+    // subscribe opens nothing.
+    w.env.ledger().set_sequence_number(expiry);
+    let late = w.subscriber(100_000);
+    assert_eq!(
+        w.sub
+            .try_subscribe(&late, &plan_id, &w.token, &0, &0, &None::<Address>,),
+        Err(Ok(Error::PlanExpired))
+    );
+    assert_eq!(w.sub.subscriber_mandate_count(&late), 0);
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Active);
+}
+
+#[test]
+fn a_mandate_opened_before_plan_expiry_keeps_charging_after_it() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let expiry = w.env.ledger().sequence() + 10;
+    w.registry
+        .set_plan_expiry(&w.merchant, &plan_id, &Some(expiry));
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    // Past the expiry, and a period later: the existing mandate bills as
+    // usual even though the plan takes no new subscribers.
+    w.env.ledger().set_sequence_number(expiry + 1_000);
+    w.advance(MONTH);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+    assert_eq!(
+        w.token_client.balance(&w.merchant),
+        PRICE - PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR
+    );
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000 - PRICE);
+}
+
+#[test]
+fn clearing_a_plan_expiry_lets_subscribers_back_in() {
+    let w = world();
+    let plan_id = w.plan();
+    let expiry = w.env.ledger().sequence() + 10;
+    w.registry
+        .set_plan_expiry(&w.merchant, &plan_id, &Some(expiry));
+    w.env.ledger().set_sequence_number(expiry);
+
+    let user = w.subscriber(100_000);
+    assert_eq!(
+        w.sub
+            .try_subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>,),
+        Err(Ok(Error::PlanExpired))
+    );
+
+    w.registry.set_plan_expiry(&w.merchant, &plan_id, &None);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    assert_eq!(w.sub.get_mandate(&id).plan_id, plan_id);
 }

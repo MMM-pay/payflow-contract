@@ -106,6 +106,13 @@ fn every_address_argument_refuses_the_zero_address() {
         );
         assert!(
             matches!(
+                c.try_set_snapshot_interval(&zero, &0u32),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "set_snapshot_interval accepted a zero `admin` ({strkey})"
+        );
+        assert!(
+            matches!(
                 c.try_withdraw(&zero, &real, &0i128),
                 Err(Ok(Error::ZeroAddress))
             ),
@@ -384,6 +391,69 @@ fn every_address_argument_refuses_the_zero_address() {
                 Err(Ok(Error::ZeroAddress))
             ),
             "emergency_withdraw accepted a zero `token` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_allowed_tokens(&zero, &soroban_sdk::Vec::new(&env)),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "set_allowed_tokens accepted a zero `admin` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_allowed_tokens(&real, &soroban_sdk::vec![&env, zero.clone()]),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "set_allowed_tokens accepted a zero token ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_trusted_vault(&zero, &true),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "set_trusted_vault accepted a zero `vault` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_transfer_between_vaults(&zero, &real, &real, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "transfer_between_vaults accepted a zero `user` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_transfer_between_vaults(&real, &zero, &real, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "transfer_between_vaults accepted a zero `token` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_transfer_between_vaults(&real, &real, &zero, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "transfer_between_vaults accepted a zero `to_vault` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_credit_from_vault(&zero, &real, &real, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "credit_from_vault accepted a zero `from_vault` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_credit_from_vault(&real, &zero, &real, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "credit_from_vault accepted a zero `user` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_credit_from_vault(&real, &real, &zero, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "credit_from_vault accepted a zero `token` ({strkey})"
         );
     }
 }

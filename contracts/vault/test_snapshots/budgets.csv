@@ -1,6 +1,6 @@
 call,cpu_instructions,memory_bytes,write_entries,write_bytes
-deposit,474876,167355,5,944
-withdraw,502895,162155,5,944
-debit_multi_mandate,779132,225154,5,928
-set_spend_limit,115375,57031,3,320
-withdraw_all,524845,167005,5,944
+deposit,536622,189567,6,1200
+withdraw,533809,179246,5,944
+debit_multi_mandate,830282,243025,5,928
+set_spend_limit,116436,57439,3,320
+withdraw_all,565138,184028,5,944

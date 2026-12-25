@@ -90,6 +90,20 @@ pub enum Error {
     /// `delete_plan` could not cancel the plan's mandates because the call to
     /// the configured subscription contract failed (#428). Nothing is deleted.
     SubscriptionCallFailed = 133,
+    /// `set_plan_expiry` was given an expiry ledger that is not in the
+    /// future: the plan would already be expired (#479).
+    InvalidExpiryLedger = 134,
+    /// A plan setup fee is negative or overflows when added to its charge.
+    InvalidSetupFee = 135,
+    /// `accept_merchant_owner` was called for a merchant with no pending
+    /// catalogue-ownership proposal, or after the proposal was already
+    /// consumed (#219).
+    MerchantOwnerProposalNotFound = 136,
+    /// The address accepting ownership is not the one the merchant proposed
+    /// in `propose_merchant_owner` (#219).
+    NotPendingMerchantOwner = 137,
+    /// The requested plan version does not exist.
+    PlanVersionNotFound = 138,
 }
 
 impl From<Error> for ErrorCode {

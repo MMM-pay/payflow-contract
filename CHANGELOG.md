@@ -7,6 +7,21 @@ change the contract interface.
 
 ## Unreleased
 
+### Added
+
+- **#217: per-plan trial length and setup fee.** `PlanParams` gains
+  `trial_period_secs` and `setup_fee` (defaults `0`). They are stored per plan
+  under `PlanTrialPeriod(id)` and `PlanSetupFee(id)` so existing `Plan`
+  records keep decoding. New merchant
+  entry points `set_plan_trial_period`, `set_plan_setup_fee`,
+  `plan_trial_period` and `plan_setup_fee`, with events `PlanTrialPeriodSet`
+  and `PlanSetupFeeSet`; `PlanCreated` now carries both fields. A negative or
+  overflow-inducing setup fee returns `InvalidSetupFee` (134). The
+  subscription contract freezes both into each mandate at sign-up: the trial
+  delays the first charge, and the setup fee is added to that first charge
+  once. `Subscribed` carries both fields, and `mandate_trial_period` /
+  `mandate_setup_fee` read the frozen values. Regenerate bindings.
+
 ### Security
 
 - **#442: every entry point that takes an `Address` and returns a `Result`
@@ -88,6 +103,41 @@ change the contract interface.
   `set_plan_categories` and `list_plans`. Regenerate bindings.
 - **subscription: full lifecycle integration test** covering plan creation,
   deposit-and-subscribe, charge after the due date, cancel, and withdrawal.
+- **#481: vault balance snapshots.** The vault records a (user, token)
+  balance snapshot when a balance is written and at least
+  `snapshot_interval()` ledgers (default 17,280, about a day) have passed
+  since that pair's last one; the admin retunes or disables it with
+  `set_snapshot_interval(admin, interval_ledgers)` (event
+  `SnapshotIntervalSet`, `InvalidSnapshotInterval` 234 above 30 days).
+  `get_balance_at(user, token, ledger)` returns the newest snapshot at or
+  before a ledger, and `balance_snapshot_at` also reports when it was
+  taken; both return `None` when no snapshot reaches that far back.
+  Snapshots live in temporary storage: entries older than 30 days are
+  pruned, at most 64 are kept per pair, and an idle pair's history expires
+  with its temporary entry. New storage keys `SnapshotIntervalLedgers`
+  (instance) and `BalanceSnapshots` (temporary); regenerate bindings.
+- **#479: plan expiry by ledger.** `plan-registry:set_plan_expiry(merchant,
+  plan_id, Option<expiry_ledger>)` sets, moves or clears the ledger at
+  which a plan stops accepting new subscribers (event `PlanExpirySet`;
+  a past or current ledger is `InvalidExpiryLedger` 134). Read it with
+  `plan_expiry_ledger` / `plan_expired`. Subscribing at or after the expiry
+  fails with the subscription contract's new `PlanExpired` (373); mandates
+  opened before it keep charging. The first successful `get_plan` at or
+  after the expiry emits `PlanExpired` once — a rejected subscribe rolls
+  back, announcement included, so it cannot carry the event. The expiry is
+  a side key (`PlanExpiryLedger`, plus `PlanExpiryNotified`), not a `Plan`
+  field, so stored plans still decode; `delete_plan` removes both.
+  Interface change: the subscription contract's registry interface gains
+  `plan_expiry_ledger` (an older registry is read as never expiring).
+  Regenerate bindings.
+- **#474: plan metadata hashes.** `plan-registry:set_plan_metadata(merchant,
+  plan_id, PlanMetadata)` publishes SHA-256 hashes of a plan's off-chain
+  name, description and image (each optional, fixed at 32 bytes); the owner
+  may update them at any time and `plan_metadata(plan_id)` reads them back.
+  Emits `PlanMetadataUpdated` with the complete new set. Stored under the
+  side key `PlanMetadata`, not on `Plan`, so stored plans still decode;
+  `delete_plan` removes it. Regenerate bindings.
+
 - **#508: scheduled mandate activation (future start ledger).**
   `subscription:subscribe_at` takes a new `start_ledger: Option<u32>` argument
   after `start`. `None` keeps the old behaviour (active from creation);
@@ -677,6 +727,24 @@ Redeployed to testnet; the ids are in [`deployments/testnet.env`](deployments/te
 - Interface follow-up: `payflow-backend`, `payflow-frontend` and
   `payflow-docs` need to add the transfer workflow and consume
   `MandateTransferred`; track those downstream issues in the implementation PR.
+
+- **#359: plan-registry lazy-loads plan metadata.** Plan storage is split into a
+  hot `PlanCore` entry (charge fields: merchant, tokens, amount, period, active,
+  payout, fees) and a cold `PlanMeta` entry (display fields: name, description,
+  category, tags, terms URI). `plan_charge_terms` reads only `PlanCore`, so
+  settling a charge no longer loads display metadata; `get_plan` reads both and
+  merges them for a full plan view. Legacy single-entry `Plan` records written
+  before the split remain readable. New types: `PlanCore`, `PlanMeta`.
+  Regenerate bindings.
+- **#219: plan-registry merchant catalogue ownership transfer.** A merchant can
+  propose handing their entire plan catalogue to a new owner
+  (`propose_merchant_owner`), and the new owner accepts it one page at a time
+  (`accept_merchant_owner`, capped at `MAX_PAGE` plans per call). Each page
+  moves plans between the merchants' indexes and updates each plan's `merchant`
+  field; mandates keep paying the frozen payout address. The proposal is
+  consumed only after the final page is transferred. New events:
+  `MerchantOwnershipProposed`, `MerchantPlanTransferred`; new errors:
+  `MerchantOwnerProposalNotFound`, `NotPendingMerchantOwner`. Regenerate bindings.
 
 ### Security
 

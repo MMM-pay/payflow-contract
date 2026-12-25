@@ -205,6 +205,10 @@ pub enum Error {
     FeeNotEffective = 371,
     /// `charge` was attempted before the mandate's activation ledger (#508).
     NotYetActive = 372,
+    /// A new subscription was rejected because the plan's expiry ledger has
+    /// been reached (#479). Mandates opened before the expiry are unaffected
+    /// and keep charging.
+    PlanExpired = 373,
 }
 
 impl From<Error> for ErrorCode {

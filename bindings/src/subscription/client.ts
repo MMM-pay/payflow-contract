@@ -731,6 +731,11 @@ export interface Client {
    */
   unpause_protocol(args: { admin: string | Address }, options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
   /**
+   * One-time setup fee still owed by this mandate (#217); `0` means
+   * none is configured or it has already been paid.
+   */
+  mandate_setup_fee(args: { mandate_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<bigint, Error>>>;
+  /**
    * Ids of the mandates opened against `merchant`'s plans, oldest first,
    * starting at position `start`. Returns at most `min(limit, MAX_PAGE)`.
    */
@@ -937,6 +942,11 @@ export interface Client {
    * Returns [`Error::MandateNotFound`] if the mandate does not exist.
    */
   mandate_grace_period(args: { mandate_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<bigint, Error>>>;
+  /**
+   * Free trial length in seconds frozen into this mandate at sign-up
+   * (#217); `0` means no trial.
+   */
+  mandate_trial_period(args: { mandate_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<bigint, Error>>>;
   /**
    * Set or revoke a one-time authorization for an additional charge.
    *
@@ -1788,7 +1798,90 @@ export class Client extends ContractClient {
     return ContractClient.deploy(args, options);
   }
   public readonly fromJson = {
-    admin : this.txFromJson<Result<string, Error>>,  vault : this.txFromJson<Result<string, Error>>,  cancel : this.txFromJson<Result<null, Error>>,  charge : this.txFromJson<Result<ChargeResult, Error>>,  health : this.txFromJson<Result<ContractHealth, Error>>,  is_due : this.txFromJson<Result<boolean, Error>>,  refund : this.txFromJson<Result<null, Error>>,  fee_bps : this.txFromJson<Result<number, Error>>,  upgrade : this.txFromJson<Result<null, Error>>,  version : this.txFromJson<string>,  operator : this.txFromJson<string | null>,  set_seats : this.txFromJson<Result<null, Error>>,  subscribe : this.txFromJson<Result<bigint, Error>>,  set_paused : this.txFromJson<Result<null, Error>>,  cancel_page : this.txFromJson<Result<number, Error>>,  end_mandate : this.txFromJson<Result<null, Error>>,  get_mandate : this.txFromJson<Result<Mandate, Error>>,  pause_until : this.txFromJson<Result<null, Error>>,  pending_fee : this.txFromJson<PendingFee | null>,  set_fee_bps : this.txFromJson<Result<null, Error>>,  accept_admin : this.txFromJson<Result<null, Error>>,  activate_fee : this.txFromJson<Result<number, Error>>,  charge_batch : this.txFromJson<Result<Array<BatchChargeResult>, Error>>,  charge_extra : this.txFromJson<Result<ChargeResult, Error>>,  due_mandates : this.txFromJson<Array<bigint>>,  quote_charge : this.txFromJson<Result<ChargeQuote, Error>>,  report_usage : this.txFromJson<Result<null, Error>>,  set_operator : this.txFromJson<Result<null, Error>>,  subscribe_at : this.txFromJson<Result<bigint, Error>>,  upgrade_wasm : this.txFromJson<Result<null, Error>>,  estimated_end : this.txFromJson<Result<bigint | null, Error>>,  mandate_terms : this.txFromJson<Result<MandateTerms, Error>>,  mark_past_due : this.txFromJson<Result<null, Error>>,  min_fee_delay : this.txFromJson<number>,  pending_usage : this.txFromJson<bigint>,  plan_mandates : this.txFromJson<Array<bigint>>,  plan_registry : this.txFromJson<Result<string, Error>>,  propose_admin : this.txFromJson<Result<null, Error>>,  quote_upgrade : this.txFromJson<Result<ProrationQuote, Error>>,  delete_mandate : this.txFromJson<Result<null, Error>>,  pause_protocol : this.txFromJson<Result<null, Error>>,  attach_discount : this.txFromJson<Result<null, Error>>,  expire_past_due : this.txFromJson<Result<null, Error>>,  next_mandate_id : this.txFromJson<Result<bigint, Error>>,  protocol_paused : this.txFromJson<boolean>,  remove_operator : this.txFromJson<Result<null, Error>>,  set_max_charges : this.txFromJson<Result<null, Error>>,  simulate_charge : this.txFromJson<Result<ChargeSimulation, Error>>,  upgrade_history : this.txFromJson<Array<UpgradeRecord>>,  unpause_protocol : this.txFromJson<Result<null, Error>>,  merchant_mandates : this.txFromJson<Array<bigint>>,  subscribe_with_id : this.txFromJson<Result<bigint, Error>>,  cancel_with_reason : this.txFromJson<Result<null, Error>>,  charge_batch_limit : this.txFromJson<number>,  flag_failed_charge : this.txFromJson<Result<boolean, Error>>,  is_in_grace_period : this.txFromJson<Result<boolean, Error>>,  plan_mandate_count : this.txFromJson<number>,  first_failed_charge : this.txFromJson<bigint | null>,  set_protocol_paused : this.txFromJson<Result<null, Error>>,  subscriber_mandates : this.txFromJson<Array<bigint>>,  accept_mandate_owner : this.txFromJson<Result<null, Error>>,  cancel_plan_mandates : this.txFromJson<Result<number, Error>>,  committed_per_period : this.txFromJson<Result<bigint, Error>>,  estimated_end_detail : this.txFromJson<Result<EstimatedEnd | null, Error>>,  mandate_grace_period : this.txFromJson<Result<bigint, Error>>,  set_extra_charge_cap : this.txFromJson<Result<null, Error>>,  is_mandate_tombstoned : this.txFromJson<boolean>,  plan_subscriber_count : this.txFromJson<number>,  propose_mandate_owner : this.txFromJson<Result<null, Error>>,  merchant_mandate_count : this.txFromJson<number>,  notify_upcoming_charge : this.txFromJson<Result<bigint, Error>>,  plan_committed_revenue : this.txFromJson<bigint>,  set_charge_batch_limit : this.txFromJson<Result<null, Error>>,  subscribe_with_deposit : this.txFromJson<Result<bigint, Error>>,  mandate_creation_paused : this.txFromJson<boolean>,  cancel_deleted_plan_page : this.txFromJson<Result<number, Error>>,  subscriber_mandate_count : this.txFromJson<number>,  plan_committed_per_period : this.txFromJson<bigint>,  can_notify_upcoming_charge : this.txFromJson<boolean>,  mandate_minimum_commitment : this.txFromJson<Result<number, Error>>,  extend_merchant_mandates_ttl : this.txFromJson<number>,  subscriber_mandate_summaries : this.txFromJson<Array<MandateSummary>>
+    admin : this.txFromJson<Result<string, Error>>,
+    vault : this.txFromJson<Result<string, Error>>,
+    cancel : this.txFromJson<Result<null, Error>>,
+    charge : this.txFromJson<Result<ChargeResult, Error>>,
+    health : this.txFromJson<Result<ContractHealth, Error>>,
+    is_due : this.txFromJson<Result<boolean, Error>>,
+    refund : this.txFromJson<Result<null, Error>>,
+    fee_bps : this.txFromJson<Result<number, Error>>,
+    upgrade : this.txFromJson<Result<null, Error>>,
+    version : this.txFromJson<string>,
+    operator : this.txFromJson<string | null>,
+    set_seats : this.txFromJson<Result<null, Error>>,
+    subscribe : this.txFromJson<Result<bigint, Error>>,
+    set_paused : this.txFromJson<Result<null, Error>>,
+    cancel_page : this.txFromJson<Result<number, Error>>,
+    end_mandate : this.txFromJson<Result<null, Error>>,
+    get_mandate : this.txFromJson<Result<Mandate, Error>>,
+    pause_until : this.txFromJson<Result<null, Error>>,
+    pending_fee : this.txFromJson<PendingFee | null>,
+    set_fee_bps : this.txFromJson<Result<null, Error>>,
+    accept_admin : this.txFromJson<Result<null, Error>>,
+    activate_fee : this.txFromJson<Result<number, Error>>,
+    charge_batch : this.txFromJson<Result<Array<BatchChargeResult>, Error>>,
+    charge_extra : this.txFromJson<Result<ChargeResult, Error>>,
+    due_mandates : this.txFromJson<Array<bigint>>,
+    quote_charge : this.txFromJson<Result<ChargeQuote, Error>>,
+    report_usage : this.txFromJson<Result<null, Error>>,
+    set_operator : this.txFromJson<Result<null, Error>>,
+    subscribe_at : this.txFromJson<Result<bigint, Error>>,
+    upgrade_wasm : this.txFromJson<Result<null, Error>>,
+    estimated_end : this.txFromJson<Result<bigint | null, Error>>,
+    mandate_terms : this.txFromJson<Result<MandateTerms, Error>>,
+    mark_past_due : this.txFromJson<Result<null, Error>>,
+    min_fee_delay : this.txFromJson<number>,
+    pending_usage : this.txFromJson<bigint>,
+    plan_mandates : this.txFromJson<Array<bigint>>,
+    plan_registry : this.txFromJson<Result<string, Error>>,
+    propose_admin : this.txFromJson<Result<null, Error>>,
+    quote_upgrade : this.txFromJson<Result<ProrationQuote, Error>>,
+    delete_mandate : this.txFromJson<Result<null, Error>>,
+    pause_protocol : this.txFromJson<Result<null, Error>>,
+    attach_discount : this.txFromJson<Result<null, Error>>,
+    expire_past_due : this.txFromJson<Result<null, Error>>,
+    next_mandate_id : this.txFromJson<Result<bigint, Error>>,
+    protocol_paused : this.txFromJson<boolean>,
+    remove_operator : this.txFromJson<Result<null, Error>>,
+    set_max_charges : this.txFromJson<Result<null, Error>>,
+    simulate_charge : this.txFromJson<Result<ChargeSimulation, Error>>,
+    upgrade_history : this.txFromJson<Array<UpgradeRecord>>,
+    unpause_protocol : this.txFromJson<Result<null, Error>>,
+    mandate_setup_fee : this.txFromJson<Result<bigint, Error>>,
+    merchant_mandates : this.txFromJson<Array<bigint>>,
+    subscribe_with_id : this.txFromJson<Result<bigint, Error>>,
+    cancel_with_reason : this.txFromJson<Result<null, Error>>,
+    charge_batch_limit : this.txFromJson<number>,
+    flag_failed_charge : this.txFromJson<Result<boolean, Error>>,
+    is_in_grace_period : this.txFromJson<Result<boolean, Error>>,
+    plan_mandate_count : this.txFromJson<number>,
+    first_failed_charge : this.txFromJson<bigint | null>,
+    set_protocol_paused : this.txFromJson<Result<null, Error>>,
+    subscriber_mandates : this.txFromJson<Array<bigint>>,
+    accept_mandate_owner : this.txFromJson<Result<null, Error>>,
+    cancel_plan_mandates : this.txFromJson<Result<number, Error>>,
+    committed_per_period : this.txFromJson<Result<bigint, Error>>,
+    estimated_end_detail : this.txFromJson<Result<EstimatedEnd | null, Error>>,
+    mandate_grace_period : this.txFromJson<Result<bigint, Error>>,
+    mandate_trial_period : this.txFromJson<Result<bigint, Error>>,
+    set_extra_charge_cap : this.txFromJson<Result<null, Error>>,
+    is_mandate_tombstoned : this.txFromJson<boolean>,
+    plan_subscriber_count : this.txFromJson<number>,
+    propose_mandate_owner : this.txFromJson<Result<null, Error>>,
+    merchant_mandate_count : this.txFromJson<number>,
+    notify_upcoming_charge : this.txFromJson<Result<bigint, Error>>,
+    plan_committed_revenue : this.txFromJson<bigint>,
+    set_charge_batch_limit : this.txFromJson<Result<null, Error>>,
+    subscribe_with_deposit : this.txFromJson<Result<bigint, Error>>,
+    mandate_creation_paused : this.txFromJson<boolean>,
+    cancel_deleted_plan_page : this.txFromJson<Result<number, Error>>,
+    subscriber_mandate_count : this.txFromJson<number>,
+    plan_committed_per_period : this.txFromJson<bigint>,
+    can_notify_upcoming_charge : this.txFromJson<boolean>,
+    mandate_minimum_commitment : this.txFromJson<Result<number, Error>>,
+    extend_merchant_mandates_ttl : this.txFromJson<number>,
+    subscriber_mandate_summaries : this.txFromJson<Array<MandateSummary>>
   };
 
   /** @deprecated Use fromJson instead. */
