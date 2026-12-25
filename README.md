@@ -228,6 +228,14 @@ Settlement token: the native XLM Stellar Asset Contract
 (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`). The same ids, the admin and the ledger the suite was
 deployed at are in [`deployments/testnet.env`](deployments/testnet.env).
 
+## Testing networks
+
+See [TESTING_NETWORKS.md](docs/TESTING_NETWORKS.md) for guidance on testing on testnet vs Futurenet, including how to get Friendboard XLM, deploy contracts to each network, and run the full test suite.
+
+## Rustdoc
+
+[rustdoc](https://mmm-pay.github.io/payflow-contract/) is published to GitHub Pages on each tag via the `docs` workflow.
+
 ## Quick start
 
 ```bash
