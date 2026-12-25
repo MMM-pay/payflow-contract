@@ -173,7 +173,20 @@ export const Error = {
    * `set_snapshot_interval` was given an interval above
    * `MAX_SNAPSHOT_INTERVAL_LEDGERS` (#481).
    */
-  234 : { message: "InvalidSnapshotInterval" }
+  234 : { message: "InvalidSnapshotInterval" },
+  /**
+   * A debit was attempted while the vault is in emergency pause (#204).
+   * Withdrawals stay allowed while paused.
+   */
+  235 : { message: "Paused" },
+  /**
+   * `pause` was called while the vault is already paused (#204).
+   */
+  236 : { message: "AlreadyPaused" },
+  /**
+   * `unpause` was called while the vault is not paused (#204).
+   */
+  237 : { message: "NotPaused" }
 }
 
 /**
@@ -428,6 +441,20 @@ export interface OperatorSetEvent {
 }
 
 /**
+ * Emitted when the admin activates the emergency pause (#204). While paused,
+ * debits are blocked but subscriber withdrawals stay allowed.
+ */
+export interface PausedEventEvent {
+  name: "PausedEvent";
+  data: {
+    /**
+     * Admin that activated the pause.
+     */
+    admin: string;
+  };
+}
+
+/**
  * Emitted when the admin sets the per-token deposit cap of a subscriber.
  */
 export interface DepositCapSetEvent {
@@ -463,6 +490,20 @@ export interface MinBalanceSetEvent {
      * New minimum, in the token's smallest unit. 0 disables it.
      */
     min?: bigint;
+  };
+}
+
+/**
+ * Emitted when the admin deactivates the emergency pause (#204), re-enabling
+ * debits.
+ */
+export interface UnpausedEventEvent {
+  name: "UnpausedEvent";
+  data: {
+    /**
+     * Admin that deactivated the pause.
+     */
+    admin: string;
   };
 }
 
@@ -695,5 +736,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | DepositCapSetEvent | MinBalanceSetEvent | VaultTransferEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | CooldownWithdrawalEvent | SnapshotIntervalSetEvent | TokenAllowlistUpdatedEvent | WithdrawalCosignerSetEvent | LargeWithdrawalThresholdSetEvent;
+    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | PausedEventEvent | DepositCapSetEvent | MinBalanceSetEvent | UnpausedEventEvent | VaultTransferEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | CooldownWithdrawalEvent | SnapshotIntervalSetEvent | TokenAllowlistUpdatedEvent | WithdrawalCosignerSetEvent | LargeWithdrawalThresholdSetEvent;
     
