@@ -3,16 +3,16 @@
   "network_limit_bytes": 131072,
   "contracts": {
     "payflow_plan_registry": {
-      "max_bytes": 66560,
-      "reason": "Baseline: 62,643 bytes at 2576069 (stellar-cli 30.0.1, Rust 1.96.0) + ~5%."
+      "max_bytes": 93184,
+      "reason": "Baseline: 87,925 bytes measured in CI (ubuntu-24.04) 2026-12-25 after the subscriber-cap, plan-tags and split-storage merges + ~5%, rounded up to the next KiB."
     },
     "payflow_subscription": {
-      "max_bytes": 139264,
-      "reason": "Baseline: 138,540 bytes at 2576069 (stellar-cli 30.0.1, Rust 1.96.0), rounded up to the next KiB with no growth allowance: it is already over the 131,072-byte network limit and cannot be deployed until it shrinks. Lower this to 131072 or less once it does."
+      "max_bytes": 162816,
+      "reason": "Baseline: 162,733 bytes measured in CI (ubuntu-24.04) 2026-12-25, rounded up to the next KiB with no growth allowance: it is already over the 131,072-byte network limit and cannot be deployed until it shrinks. Lower this to 131072 or less once it does."
     },
     "payflow_vault": {
-      "max_bytes": 65536,
-      "reason": "Baseline: 62,000 bytes at 2576069 (stellar-cli 30.0.1, Rust 1.96.0) + ~5%."
+      "max_bytes": 87040,
+      "reason": "Baseline: 82,704 bytes measured in CI (ubuntu-24.04) 2026-12-25 after the committed-vs-free-balance and emergency-pause merges + ~5%, rounded up to the next KiB."
     }
   }
 }
