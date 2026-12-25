@@ -12,10 +12,15 @@ The contract implements the subset of SEP-41 that the vault calls:
 - `transfer(from, to, amount)`, with the standard authorization and balance
   checks.
 - `balance(id)`.
-- `decimals()` (`7`), `name()` (`Test Token`) and `symbol()` (`TEST`).
+- `decimals()` (`7` by default), `name()` (`Test Token`) and `symbol()`
+  (`TEST`).
 
 It also exposes an admin-only `mint(to, amount)` so tests can fund wallets
 without a Stellar Asset Contract issuer, and two failure-injection switches:
+
+- `set_decimals(decimals)` changes the value `decimals()` reports. The default
+  is `7`, like a Stellar Asset Contract; tests set `0` or `18` to cover
+  tokens with no fractional units and tokens with high precision.
 
 - `set_fail_transfers(fail)` makes every transfer panic with
   `TransferFailed`.

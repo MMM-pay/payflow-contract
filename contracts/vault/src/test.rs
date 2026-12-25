@@ -133,6 +133,10 @@ fn deposit_rejects_non_positive() {
         h.vault.try_deposit(&user, &h.token, &-5),
         Err(Ok(Error::InvalidAmount))
     );
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+    assert_eq!(h.token_client.balance(&user), 10_000);
+    assert_eq!(h.token_client.balance(&h.vault_id), 0);
+    assert_eq!(h.env.events().all().events().len(), 0);
 }
 
 #[test]
@@ -367,6 +371,31 @@ fn debit_pays_merchant_and_reduces_balance() {
 
     assert_eq!(h.vault.balance(&user, &h.token), 3_800);
     assert_eq!(h.token_client.balance(&merchant), 1_200);
+}
+
+#[test]
+fn debit_rejects_non_positive_amounts_without_moving_funds() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    let merchant = Address::generate(&h.env);
+    h.vault.deposit(&user, &h.token, &5_000);
+
+    for amount in [0, -1] {
+        assert_eq!(
+            h.vault.try_debit(&user, &h.token, &merchant, &amount),
+            Err(Ok(Error::InvalidAmount))
+        );
+        assert_eq!(
+            h.vault
+                .try_debit_mandate(&user, &h.token, &MANDATE_A, &merchant, &amount),
+            Err(Ok(Error::InvalidAmount))
+        );
+        assert_eq!(h.env.events().all().events().len(), 0);
+    }
+
+    assert_eq!(h.vault.balance(&user, &h.token), 5_000);
+    assert_eq!(h.token_client.balance(&merchant), 0);
+    assert_eq!(h.token_client.balance(&h.vault_id), 5_000);
 }
 
 /// Number of `Debit` events emitted during the most recent invocation.
@@ -1352,6 +1381,220 @@ fn fee_on_transfer_debit_is_rejected_and_state_unchanged() {
     assert_eq!(h.vault.balance(&user, &h.token), 3_800);
     assert_eq!(h.test_token.balance(&merchant), 1_200);
     assert_eq!(h.test_token.balance(&h.vault_id), 3_800);
+}
+
+/// Everything a `debit_split` can change, so a rejected call can be compared
+/// with the state before it as a whole (#208).
+#[derive(Debug, PartialEq)]
+struct SplitState {
+    vault_balance: i128,
+    reserved: i128,
+    reserved_total: i128,
+    debitable: i128,
+    merchant: i128,
+    fee_to: i128,
+    vault_tokens: i128,
+}
+
+struct SplitCase<'a> {
+    h: FailingTokenHarness<'a>,
+    user: Address,
+    merchant: Address,
+    fee_to: Address,
+}
+
+/// A subscriber with `5_000` in the vault, `1_000` of it reserved for `MANDATE_A`,
+/// under a `2_000` spend limit. Two `1_500` charges do not fit in that limit, so a
+/// rejected attempt that still counted against it would show.
+fn split_case() -> SplitCase<'static> {
+    let h = setup_failing_token();
+    let user = Address::generate(&h.env);
+    h.test_token.mint(&user, &5_000);
+    h.vault.deposit(&user, &h.token, &5_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &1_000);
+    h.vault
+        .set_spend_limit(&user, &h.token, &2_000, &THIRTY_DAYS);
+    SplitCase {
+        user,
+        merchant: Address::generate(&h.env),
+        fee_to: Address::generate(&h.env),
+        h,
+    }
+}
+
+impl SplitCase<'_> {
+    fn state(&self) -> SplitState {
+        let (vault, user, token) = (&self.h.vault, &self.user, &self.h.token);
+        SplitState {
+            vault_balance: vault.balance(user, token),
+            reserved: vault.reserved(user, token, &MANDATE_A),
+            reserved_total: vault.reserved_total(user, token),
+            debitable: vault.debitable(user, token, &MANDATE_A),
+            merchant: self.h.test_token.balance(&self.merchant),
+            fee_to: self.h.test_token.balance(&self.fee_to),
+            vault_tokens: self.h.test_token.balance(&self.h.vault_id),
+        }
+    }
+
+    /// Settle through `debit_split`, or `debit_split_mandate` for `MANDATE_A`.
+    /// `Err(Some(_))` is a typed vault error, `Err(None)` a host failure such
+    /// as a trapped token transfer or a missing authorization.
+    fn split(&self, for_mandate: bool, share: i128, fee: i128) -> Result<(), Option<Error>> {
+        let (vault, user, token) = (&self.h.vault, &self.user, &self.h.token);
+        let result = if for_mandate {
+            vault.try_debit_split_mandate(
+                user,
+                token,
+                &MANDATE_A,
+                &self.merchant,
+                &share,
+                &self.fee_to,
+                &fee,
+            )
+        } else {
+            vault.try_debit_split(user, token, &self.merchant, &share, &self.fee_to, &fee)
+        };
+        match result {
+            Ok(_) => Ok(()),
+            Err(Ok(error)) => Err(Some(error)),
+            Err(Err(_)) => Err(None),
+        }
+    }
+
+    /// The same charge goes through once the fault is gone, paying both legs.
+    fn assert_retry_pays_both(&self, for_mandate: bool, share: i128, fee: i128) {
+        assert_eq!(self.split(for_mandate, share, fee), Ok(()));
+        let after = self.state();
+        assert_eq!(after.vault_balance, 5_000 - share - fee);
+        assert_eq!(after.vault_tokens, 5_000 - share - fee);
+        assert_eq!(after.debitable, 2_000 - share - fee);
+        assert_eq!((after.merchant, after.fee_to), (share, fee));
+    }
+}
+
+#[test]
+fn a_failed_transfer_in_either_split_leg_rolls_back_both() {
+    for for_mandate in [false, true] {
+        for fee_leg_fails in [false, true] {
+            let c = split_case();
+            let before = c.state();
+            let refused = if fee_leg_fails {
+                &c.fee_to
+            } else {
+                &c.merchant
+            };
+            c.h.test_token.set_fail_transfers_to(refused, &true);
+
+            // When the fee leg is the one that fails, the merchant has already
+            // been paid inside the call: that payment must be undone too.
+            assert_eq!(c.split(for_mandate, 1_200, 300), Err(None));
+            assert!(c.h.env.events().all().events().is_empty());
+            assert_eq!(
+                c.state(),
+                before,
+                "for_mandate={for_mandate} fee_leg_fails={fee_leg_fails}"
+            );
+
+            c.h.test_token.set_fail_transfers_to(refused, &false);
+            c.assert_retry_pays_both(for_mandate, 1_200, 300);
+        }
+    }
+}
+
+#[test]
+fn a_short_paid_split_leg_rolls_back_both() {
+    // A 1% transfer fee rounds down to nothing below 100, so with shares of
+    // (50, 300) only the fee leg arrives short, after the merchant leg was
+    // paid exactly. With (300, 50) the merchant leg is the short one.
+    for for_mandate in [false, true] {
+        for (share, fee) in [(300, 50), (50, 300)] {
+            let c = split_case();
+            let before = c.state();
+            c.h.test_token.set_transfer_fee_bps(&100);
+
+            assert_eq!(
+                c.split(for_mandate, share, fee),
+                Err(Some(Error::UnexpectedTransferAmount))
+            );
+            assert!(c.h.env.events().all().events().is_empty());
+            assert_eq!(
+                c.state(),
+                before,
+                "for_mandate={for_mandate} share={share} fee={fee}"
+            );
+            assert_eq!(c.h.test_token.balance(&c.h.token_admin), 0);
+
+            c.h.test_token.set_transfer_fee_bps(&0);
+            c.assert_retry_pays_both(for_mandate, share, fee);
+        }
+    }
+}
+
+#[test]
+fn a_split_whose_total_is_refused_pays_neither_leg() {
+    // Each leg fits on its own; only the total is over the spend limit. The
+    // merchant must not be paid just because its share would have fitted.
+    for for_mandate in [false, true] {
+        let c = split_case();
+        let before = c.state();
+        assert_eq!(
+            c.split(for_mandate, 1_500, 501),
+            Err(Some(Error::SpendLimitExceeded))
+        );
+        assert_eq!(c.state(), before);
+        c.assert_retry_pays_both(for_mandate, 1_500, 500);
+    }
+}
+
+#[test]
+fn an_unauthorized_split_pays_neither_leg() {
+    for for_mandate in [false, true] {
+        let c = split_case();
+        let before = c.state();
+        let (user, token) = (&c.user, &c.h.token);
+
+        // Neither the subscriber, the payee nor nobody at all may settle:
+        // only the registered subscription contract.
+        for signer in [&c.user, &c.merchant] {
+            let (fn_name, args) = if for_mandate {
+                (
+                    "debit_split_mandate",
+                    (
+                        user,
+                        token,
+                        MANDATE_A,
+                        &c.merchant,
+                        1_200i128,
+                        &c.fee_to,
+                        300i128,
+                    )
+                        .into_val(&c.h.env),
+                )
+            } else {
+                (
+                    "debit_split",
+                    (user, token, &c.merchant, 1_200i128, &c.fee_to, 300i128).into_val(&c.h.env),
+                )
+            };
+            c.h.env.mock_auths(&[MockAuth {
+                address: signer,
+                invoke: &MockAuthInvoke {
+                    contract: &c.h.vault_id,
+                    fn_name,
+                    args,
+                    sub_invokes: &[],
+                },
+            }]);
+            assert_eq!(c.split(for_mandate, 1_200, 300), Err(None));
+            assert_eq!(c.state(), before);
+        }
+        c.h.env.set_auths(&[]);
+        assert_eq!(c.split(for_mandate, 1_200, 300), Err(None));
+        assert_eq!(c.state(), before);
+
+        c.h.env.mock_all_auths();
+        c.assert_retry_pays_both(for_mandate, 1_200, 300);
+    }
 }
 
 // ----- per-token deposit cap (#104) -----
@@ -2377,6 +2620,7 @@ fn upgrade_preserves_every_stored_value() {
     h.vault.set_spend_limit(&user, &h.token, &5_000, &3_600);
     h.vault.set_reserve(&user, &h.token, &1, &1_500);
     h.vault.propose_admin(&pending_admin);
+    h.vault.set_snapshot_interval(&admin, &100);
 
     let wasm_hash = h.env.deployer().upload_contract_wasm(UPGRADE_WASM);
     h.vault.upgrade_wasm(&wasm_hash);
@@ -2418,6 +2662,21 @@ fn upgrade_preserves_every_stored_value() {
                 .get::<_, Address>(&DataKey::PendingAdmin),
             Some(pending_admin.clone())
         );
+        assert_eq!(
+            h.env
+                .storage()
+                .instance()
+                .get::<_, u32>(&DataKey::SnapshotIntervalLedgers),
+            Some(100)
+        );
+        let snapshots: soroban_sdk::Vec<BalanceSnapshot> = h
+            .env
+            .storage()
+            .temporary()
+            .get(&DataKey::BalanceSnapshots(user.clone(), h.token.clone()))
+            .unwrap();
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots.get_unchecked(0).balance, 4_000);
     });
 
     // The upgraded code still moves funds against the preserved balance entry.
@@ -3074,6 +3333,100 @@ fn reserves_are_scoped_to_user_and_token() {
 }
 
 // ---------------------------------------------------------------------------
+// Committed vs free balance: total locked for active mandates versus the part
+// that is freely withdrawable (#205).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn committed_vs_free_balance_happy_path() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &300);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_B, &200);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 500);
+    assert_eq!(split.free, 500);
+    assert_eq!(
+        split.committed + split.free,
+        h.vault.balance(&user, &h.token)
+    );
+}
+
+#[test]
+fn committed_vs_free_balance_zero_balance() {
+    let h = setup();
+    let user = Address::generate(&h.env);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 0);
+    assert_eq!(split.free, 0);
+}
+
+#[test]
+fn committed_vs_free_balance_no_active_mandates() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 0);
+    assert_eq!(split.free, 1_000);
+}
+
+#[test]
+fn committed_vs_free_balance_fully_committed() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &1_000);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 1_000);
+    assert_eq!(split.free, 0);
+}
+
+#[test]
+fn committed_vs_free_balance_multiple_active_mandates() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &100);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_B, &200);
+    h.vault.set_reserve(&user, &h.token, &3u64, &300);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 600);
+    assert_eq!(split.free, 400);
+}
+
+#[test]
+fn committed_vs_free_balance_excludes_released_cancelled_mandates() {
+    let h = setup();
+    let user = depositor(&h, 1_000);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_A, &400);
+    h.vault.set_reserve(&user, &h.token, &MANDATE_B, &300);
+
+    // Mandate B is cancelled: the subscriber releases its reserve, so it no
+    // longer counts toward the committed balance.
+    h.vault.set_reserve(&user, &h.token, &MANDATE_B, &0);
+
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 400);
+    assert_eq!(split.free, 600);
+}
+
+#[test]
+fn committed_vs_free_balance_free_never_underflows() {
+    let h = setup_with_reserve_cap(0);
+    let user = depositor(&h, 1_000);
+
+    // No reserve may be held with a zero cap, so committed is 0 and free
+    // equals the whole balance. The saturating subtraction guards against any
+    // state where committed would exceed balance.
+    let split = h.vault.committed_vs_free_balance(&user, &h.token);
+    assert_eq!(split.committed, 0);
+    assert_eq!(split.free, 1_000);
+}
+
+// ---------------------------------------------------------------------------
 // Total reserve cap per subscriber (#348): many mandates can no longer
 // earmark the whole balance, so a minimum free balance stays withdrawable.
 // ---------------------------------------------------------------------------
@@ -3581,6 +3934,13 @@ fn every_vault_view_leaves_storage_events_and_auth_untouched() {
         v.top_up_target(&user, t, &7, &1_000, &3)
     });
     assert_read_only(env, "spend_limit", || v.spend_limit(&user, t));
+    assert_read_only(env, "snapshot_interval", || v.snapshot_interval());
+    assert_read_only(env, "get_balance_at", || {
+        v.get_balance_at(&user, t, &u32::MAX)
+    });
+    assert_read_only(env, "balance_snapshot_at", || {
+        v.balance_snapshot_at(&user, t, &u32::MAX)
+    });
     // can_debit evaluates the spend window; checking it must not consume it.
     assert_read_only(env, "can_debit (reserved mandate)", || {
         v.can_debit(&user, t, &7, &1_000)
@@ -4210,6 +4570,39 @@ fn balances_returns_zero_for_unknown_token() {
 
     assert_eq!(result.len(), 1);
     assert_eq!(result.get(0).unwrap(), 0i128);
+}
+
+/// #207: a subscriber can hold balances in more than one token, funding plans
+/// priced in different assets from one vault.
+#[test]
+fn subscriber_holds_balances_in_multiple_tokens() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+
+    // Deposit into the first token.
+    h.vault.deposit(&user, &h.token, &3_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 3_000);
+
+    // A second, distinct token.
+    let other_issuer = Address::generate(&h.env);
+    let other_sac = h.env.register_stellar_asset_contract_v2(other_issuer);
+    let other_token = other_sac.address();
+    let other_token_admin = StellarAssetClient::new(&h.env, &other_token);
+    other_token_admin.mint(&user, &5_000);
+    h.vault.deposit(&user, &other_token, &5_000);
+    assert_eq!(h.vault.balance(&user, &other_token), 5_000);
+
+    // Both balances are independently tracked.
+    let tokens = soroban_sdk::vec![&h.env, h.token.clone(), other_token.clone()];
+    let result = h.vault.balances(&user, &tokens);
+    assert_eq!(result.len(), 2);
+    assert_eq!(result.get(0).unwrap(), 3_000i128);
+    assert_eq!(result.get(1).unwrap(), 5_000i128);
+
+    // Withdrawing from one token does not affect the other.
+    h.vault.withdraw(&user, &h.token, &1_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 2_000);
+    assert_eq!(h.vault.balance(&user, &other_token), 5_000);
 }
 
 #[test]
@@ -4981,7 +5374,7 @@ fn cooldown_of_zero_is_off() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #3031)")]
+#[should_panic(expected = "Error(Contract, #231)")]
 fn constructor_rejects_a_cooldown_above_the_maximum() {
     let _ = setup_with(BPS_DENOMINATOR, MAX_COOLDOWN_LEDGERS + 1);
 }
@@ -5009,4 +5402,734 @@ fn debitable_follows_reserves_and_the_spend_limit() {
     h.vault
         .debit(&user, &h.token, &Address::generate(&h.env), &1_000);
     assert_eq!(h.vault.debitable(&user, &h.token, &1), 2_000);
+}
+
+// ---------------------------------------------------------------- #443
+// Same-transaction deposit -> reserve -> charge -> withdrawal cycles, and the
+// payout invariant: no user can take out more than their own balance.
+
+/// Every token the vault holds belongs to someone's recorded balance, and no
+/// recorded figure is negative.
+fn assert_solvent(h: &Harness, users: &[&Address]) {
+    let mut owed = 0i128;
+    for user in users {
+        let balance = h.vault.balance(user, &h.token);
+        let reserved = h.vault.reserved_total(user, &h.token);
+        assert!(balance >= 0, "negative balance {balance}");
+        assert!(reserved >= 0, "negative reserved_total {reserved}");
+        assert!(
+            reserved <= balance,
+            "reserved {reserved} above balance {balance}"
+        );
+        owed += balance;
+    }
+    assert_eq!(
+        h.token_client.balance(&h.vault_id),
+        owed,
+        "vault holdings differ from the balances it owes"
+    );
+}
+
+/// A reserve stored the way vault builds before #396 stored it: the
+/// per-mandate entry and the running total, but no `ReservedMandates` list
+/// entry naming it. A vault upgraded from such a build can still hold these.
+fn plant_unlisted_reserve(h: &Harness, user: &Address, mandate_id: u64, amount: i128) {
+    h.env.as_contract(&h.vault_id, || {
+        let p = h.env.storage().persistent();
+        p.set(
+            &DataKey::Reserved(user.clone(), h.token.clone(), mandate_id),
+            &amount,
+        );
+        let total: i128 = p
+            .get(&DataKey::ReservedTotal(user.clone(), h.token.clone()))
+            .unwrap_or(0);
+        p.set(
+            &DataKey::ReservedTotal(user.clone(), h.token.clone()),
+            &(total + amount),
+        );
+    });
+}
+
+#[test]
+fn deposit_reserve_charge_and_full_exit_in_one_ledger_keep_the_vault_solvent() {
+    let h = setup_with(9_000, 100);
+    let bystander = funded_user(&h, 50_000);
+    h.vault.deposit(&bystander, &h.token, &50_000);
+    let user = funded_user(&h, 1_000_000);
+    let merchant = Address::generate(&h.env);
+
+    // All in one ledger: a large deposit, a reserve sized against the inflated
+    // balance, a charge that draws it down, then the cooldown's full exit.
+    h.vault.deposit(&user, &h.token, &1_000_000);
+    h.vault.set_reserve(&user, &h.token, &7, &900_000);
+    h.vault
+        .debit_mandate(&user, &h.token, &7, &merchant, &100_000);
+    assert_eq!(h.vault.reserved(&user, &h.token, &7), 800_000);
+    h.vault.withdraw(&user, &h.token, &900_000);
+
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+    assert_eq!(h.vault.reserved(&user, &h.token, &7), 0);
+    assert_eq!(h.vault.reserved_total(&user, &h.token), 0);
+    // The cycle paid the merchant exactly once and returned the rest.
+    assert_eq!(h.token_client.balance(&merchant), 100_000);
+    assert_eq!(h.token_client.balance(&user), 900_000);
+    assert_solvent(&h, &[&bystander, &user]);
+    assert_eq!(h.vault.balance(&bystander, &h.token), 50_000);
+}
+
+#[test]
+fn an_unlisted_reserve_left_by_a_cooldown_exit_cannot_withdraw_other_users_funds() {
+    let h = setup_with(BPS_DENOMINATOR, 100);
+    let bystander = funded_user(&h, 50_000);
+    h.vault.deposit(&bystander, &h.token, &50_000);
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &10_000);
+    plant_unlisted_reserve(&h, &user, 7, 4_000);
+
+    // The cooldown exit clears the reserves it can find through the list and
+    // zeroes the total; the unlisted entry survives it.
+    h.vault.withdraw(&user, &h.token, &10_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+
+    // Releasing the stale reserve must not drive the total negative...
+    h.vault.set_reserve(&user, &h.token, &7, &0);
+    assert!(h.vault.reserved_total(&user, &h.token) >= 0);
+    assert!(h.vault.unreserved_balance(&user, &h.token) <= 0);
+    // ...so nothing is withdrawable from an empty balance.
+    assert_eq!(
+        h.vault.try_withdraw(&user, &h.token, &4_000),
+        Err(Ok(Error::InsufficientBalance))
+    );
+    assert_solvent(&h, &[&bystander, &user]);
+    assert_eq!(h.token_client.balance(&h.vault_id), 50_000);
+}
+
+#[test]
+fn an_unlisted_reserve_cannot_let_a_mandate_debit_beyond_the_balance() {
+    let h = setup_with(BPS_DENOMINATOR, 100);
+    let bystander = funded_user(&h, 50_000);
+    h.vault.deposit(&bystander, &h.token, &50_000);
+    let user = funded_user(&h, 20_000);
+    h.vault.deposit(&user, &h.token, &10_000);
+    plant_unlisted_reserve(&h, &user, 7, 4_000);
+    h.vault.withdraw(&user, &h.token, &10_000);
+
+    // A fresh deposit; the stale reserve must add nothing to what mandate 7
+    // may spend.
+    h.vault.deposit(&user, &h.token, &1_000);
+    let merchant = Address::generate(&h.env);
+    assert_eq!(
+        h.vault
+            .try_debit_mandate(&user, &h.token, &7, &merchant, &1_001),
+        Err(Ok(Error::InsufficientBalance))
+    );
+    h.vault
+        .debit_mandate(&user, &h.token, &7, &merchant, &1_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+    assert_solvent(&h, &[&bystander, &user]);
+}
+
+// ── #481: balance snapshots for auditing ───────────────────────────────────
+
+#[test]
+fn snapshot_interval_defaults_to_a_day() {
+    let h = setup();
+    assert_eq!(
+        h.vault.snapshot_interval(),
+        DEFAULT_SNAPSHOT_INTERVAL_LEDGERS
+    );
+    assert_eq!(DEFAULT_SNAPSHOT_INTERVAL_LEDGERS, 17_280);
+}
+
+#[test]
+fn the_first_balance_change_is_snapshotted_at_once() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.env.ledger().set_sequence_number(1_000);
+
+    // Nothing to audit before the first change.
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_000), None);
+    assert_eq!(h.vault.balance_snapshot_at(&user, &h.token, &1_000), None);
+
+    h.vault.deposit(&user, &h.token, &4_000);
+
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &999), None);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_000), Some(4_000));
+    // The newest snapshot at or before a later ledger answers for it.
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &5_000), Some(4_000));
+    assert_eq!(
+        h.vault.balance_snapshot_at(&user, &h.token, &5_000),
+        Some(BalanceSnapshot {
+            ledger: 1_000,
+            balance: 4_000,
+        })
+    );
+    // Another pair has no history of its own.
+    let other = Address::generate(&h.env);
+    assert_eq!(h.vault.get_balance_at(&other, &h.token, &5_000), None);
+}
+
+#[test]
+fn changes_inside_the_interval_are_not_snapshotted() {
+    let h = setup();
+    let user = funded_user(&h, 100_000);
+    h.env.ledger().set_sequence_number(1_000);
+    h.vault.deposit(&user, &h.token, &4_000);
+
+    // Same ledger, then part-way through the default daily interval: the
+    // balance moves but the snapshot does not.
+    h.vault.deposit(&user, &h.token, &1_000);
+    h.env
+        .ledger()
+        .set_sequence_number(1_000 + DEFAULT_SNAPSHOT_INTERVAL_LEDGERS - 1);
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 6_000);
+    assert_eq!(
+        h.vault.balance_snapshot_at(&user, &h.token, &u32::MAX),
+        Some(BalanceSnapshot {
+            ledger: 1_000,
+            balance: 4_000,
+        })
+    );
+
+    // Once the interval has passed, the next change is recorded, and the
+    // older snapshot still answers for ledgers before it.
+    let due = 1_000 + DEFAULT_SNAPSHOT_INTERVAL_LEDGERS;
+    h.env.ledger().set_sequence_number(due);
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert_eq!(
+        h.vault.get_balance_at(&user, &h.token, &(due - 1)),
+        Some(4_000)
+    );
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &due), Some(7_000));
+}
+
+#[test]
+fn withdrawals_and_debits_are_snapshotted_too() {
+    let h = setup();
+    let admin = h.vault.admin();
+    h.vault.set_snapshot_interval(&admin, &10);
+    let user = funded_user(&h, 10_000);
+    let merchant = Address::generate(&h.env);
+    h.env.ledger().set_sequence_number(1_000);
+    h.vault.deposit(&user, &h.token, &4_000);
+
+    h.env.ledger().set_sequence_number(1_010);
+    h.vault.withdraw(&user, &h.token, &1_500);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_010), Some(2_500));
+
+    h.env.ledger().set_sequence_number(1_020);
+    h.vault.debit(&user, &h.token, &merchant, &500);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_020), Some(2_000));
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_015), Some(2_500));
+}
+
+#[test]
+fn set_snapshot_interval_stores_the_interval_and_emits_an_event() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    h.vault.set_snapshot_interval(&admin, &10);
+    assert_eq!(
+        h.env.events().all().filter_by_contract(&h.vault_id),
+        std::vec![SnapshotIntervalSet {
+            admin: admin.clone(),
+            interval_ledgers: 10,
+        }
+        .to_xdr(&h.env, &h.vault_id)]
+    );
+    assert_eq!(h.vault.snapshot_interval(), 10);
+
+    // The shorter interval gates snapshots from then on.
+    let user = funded_user(&h, 10_000);
+    h.env.ledger().set_sequence_number(1_000);
+    h.vault.deposit(&user, &h.token, &4_000);
+    h.env.ledger().set_sequence_number(1_009);
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_009), Some(4_000));
+    h.env.ledger().set_sequence_number(1_010);
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_010), Some(6_000));
+}
+
+#[test]
+fn an_interval_of_zero_disables_snapshots() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let user = funded_user(&h, 10_000);
+    h.env.ledger().set_sequence_number(1_000);
+    h.vault.deposit(&user, &h.token, &4_000);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_000), Some(4_000));
+
+    h.vault.set_snapshot_interval(&admin, &0);
+    assert_eq!(h.vault.snapshot_interval(), 0);
+
+    // No new snapshots, however much time passes; the old one stays
+    // readable until it expires.
+    h.env
+        .ledger()
+        .set_sequence_number(1_000 + DEFAULT_SNAPSHOT_INTERVAL_LEDGERS);
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert_eq!(
+        h.vault.balance_snapshot_at(&user, &h.token, &u32::MAX),
+        Some(BalanceSnapshot {
+            ledger: 1_000,
+            balance: 4_000,
+        })
+    );
+
+    // A pair with no history stays without one while disabled.
+    let other = funded_user(&h, 10_000);
+    h.vault.deposit(&other, &h.token, &1_000);
+    assert_eq!(h.vault.get_balance_at(&other, &h.token, &u32::MAX), None);
+}
+
+#[test]
+fn set_snapshot_interval_rejects_a_non_admin_and_too_long_an_interval() {
+    let h = setup();
+    let intruder = Address::generate(&h.env);
+
+    assert_eq!(
+        h.vault.try_set_snapshot_interval(&intruder, &10),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        h.vault
+            .try_set_snapshot_interval(&h.vault.admin(), &(MAX_SNAPSHOT_INTERVAL_LEDGERS + 1)),
+        Err(Ok(Error::InvalidSnapshotInterval))
+    );
+    assert_eq!(
+        h.vault.snapshot_interval(),
+        DEFAULT_SNAPSHOT_INTERVAL_LEDGERS
+    );
+
+    // The longest allowed interval is accepted.
+    h.vault
+        .set_snapshot_interval(&h.vault.admin(), &MAX_SNAPSHOT_INTERVAL_LEDGERS);
+    assert_eq!(h.vault.snapshot_interval(), MAX_SNAPSHOT_INTERVAL_LEDGERS);
+}
+
+#[test]
+fn set_snapshot_interval_requires_admin_auth() {
+    let h = setup();
+    let admin = h.vault.admin();
+    // Drop the blanket mock: naming the admin is not enough without its
+    // signature.
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_set_snapshot_interval(&admin, &10).is_err());
+    assert_eq!(
+        h.vault.snapshot_interval(),
+        DEFAULT_SNAPSHOT_INTERVAL_LEDGERS
+    );
+}
+
+#[test]
+fn snapshots_older_than_the_retention_window_are_pruned() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.env.ledger().set_sequence_number(1_000);
+    h.vault.deposit(&user, &h.token, &4_000);
+
+    // The next snapshot lands past the retention window, so the first one
+    // is dropped instead of being kept forever.
+    let later = 1_000 + SNAPSHOT_RETENTION_LEDGERS + 1;
+    h.env.ledger().set_sequence_number(later);
+    h.vault.deposit(&user, &h.token, &1_000);
+
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_000), None);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &(later - 1)), None);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &later), Some(5_000));
+}
+
+#[test]
+fn an_idle_pairs_snapshot_history_expires_with_its_temporary_entry() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.env.ledger().set_sequence_number(1_000);
+    h.vault.deposit(&user, &h.token, &4_000);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_000), Some(4_000));
+
+    // No balance change refreshes the entry, so past the retention window
+    // the temporary entry — and the history in it — is gone, while the
+    // balance itself is untouched.
+    h.env
+        .ledger()
+        .set_sequence_number(1_000 + SNAPSHOT_RETENTION_LEDGERS + 1);
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &1_000), None);
+    assert_eq!(h.vault.balance(&user, &h.token), 4_000);
+}
+
+#[test]
+fn snapshot_history_is_capped_at_the_maximum() {
+    let h = setup();
+    let admin = h.vault.admin();
+    h.vault.set_snapshot_interval(&admin, &1);
+    let user = funded_user(&h, 100_000);
+    let start = 1_000u32;
+    let deposits = MAX_BALANCE_SNAPSHOTS + 6;
+
+    // One deposit per ledger, rolling the operation window over with the
+    // timestamp so the rate limit never binds.
+    for i in 0..deposits {
+        h.env.ledger().set_sequence_number(start + i);
+        h.env
+            .ledger()
+            .set_timestamp(u64::from(i) * VAULT_OPERATION_WINDOW_SECS);
+        h.vault.deposit(&user, &h.token, &100);
+    }
+
+    // Only the newest MAX_BALANCE_SNAPSHOTS survive: the first six
+    // snapshots were dropped from the front as later ones arrived.
+    assert_eq!(h.vault.get_balance_at(&user, &h.token, &(start + 5)), None);
+    assert_eq!(
+        h.vault.get_balance_at(&user, &h.token, &(start + 6)),
+        Some(700)
+    );
+    assert_eq!(
+        h.vault
+            .get_balance_at(&user, &h.token, &(start + deposits - 1)),
+        Some(i128::from(deposits) * 100)
+    );
+    h.env.as_contract(&h.vault_id, || {
+        let snapshots: soroban_sdk::Vec<BalanceSnapshot> = h
+            .env
+            .storage()
+            .temporary()
+            .get(&DataKey::BalanceSnapshots(user.clone(), h.token.clone()))
+            .unwrap();
+        assert_eq!(snapshots.len(), MAX_BALANCE_SNAPSHOTS);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// #421: configurable token allowlist via set_allowed_tokens
+// ---------------------------------------------------------------------------
+
+/// Whether the most recent invocation emitted an event with this name.
+fn emitted_event(h: &Harness, expected: &str) -> bool {
+    for event in h.env.events().all().events() {
+        let ContractEventBody::V0(body) = &event.body;
+        if let Some(ScVal::Symbol(ScSymbol(name))) = body.topics.first() {
+            if name.to_utf8_string_lossy() == expected {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[test]
+fn set_allowed_tokens_restricts_deposits_and_empty_list_reopens_them() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let user = funded_user(&h, 10_000);
+    let other_token = h
+        .env
+        .register_stellar_asset_contract_v2(Address::generate(&h.env))
+        .address();
+    let other_client = StellarAssetClient::new(&h.env, &other_token);
+    other_client.mint(&user, &5_000);
+
+    let allowed = soroban_sdk::vec![&h.env, h.token.clone()];
+    h.vault.set_allowed_tokens(&admin, &allowed);
+
+    assert_eq!(h.vault.allowed_tokens(), allowed);
+    assert!(h.vault.allowlist_enabled());
+    assert!(h.vault.token_allowed(&h.token));
+    assert!(!h.vault.token_allowed(&other_token));
+    assert_eq!(
+        h.vault.try_deposit(&user, &other_token, &1_000),
+        Err(Ok(Error::TokenNotAllowed))
+    );
+    h.vault.deposit(&user, &h.token, &1_000);
+    assert!(emitted_event(&h, "deposit"));
+    assert_eq!(h.vault.balance(&user, &h.token), 1_000);
+
+    // The list change itself emits TokenAllowlistUpdated.
+    h.vault.set_allowed_tokens(&admin, &allowed);
+    assert!(emitted_event(&h, "token_allowlist_updated"));
+
+    // Empty list means every token is allowed again (the default).
+    let empty: soroban_sdk::Vec<Address> = soroban_sdk::vec![&h.env];
+    h.vault.set_allowed_tokens(&admin, &empty);
+    assert!(h.vault.allowed_tokens().is_empty());
+    assert!(!h.vault.allowlist_enabled());
+    h.vault.deposit(&user, &other_token, &1_000);
+    assert_eq!(h.vault.balance(&user, &other_token), 1_000);
+}
+
+#[test]
+fn set_allowed_tokens_requires_the_configured_admin() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let stranger = Address::generate(&h.env);
+    let allowed = soroban_sdk::vec![&h.env, h.token.clone()];
+
+    assert_eq!(
+        h.vault.try_set_allowed_tokens(&stranger, &allowed),
+        Err(Ok(Error::NotAdmin))
+    );
+
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_set_allowed_tokens(&admin, &allowed).is_err());
+    assert!(h.vault.allowed_tokens().is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// #485: cross-vault transfer for the same owner
+// ---------------------------------------------------------------------------
+
+fn setup_peer_vault(h: &Harness, admin: &Address) -> (Address, VaultClient<'static>) {
+    let id = h
+        .env
+        .register(Vault, (admin.clone(), BPS_DENOMINATOR, 0u32));
+    let client = VaultClient::new(&h.env, &id);
+    (id, client)
+}
+
+#[test]
+fn transfer_between_vaults_moves_funds_atomically_for_the_same_owner() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let (peer_id, peer) = setup_peer_vault(&h, &admin);
+    let user = funded_user(&h, 10_000);
+    h.vault.set_trusted_vault(&peer_id, &true);
+    peer.set_trusted_vault(&h.vault_id, &true);
+    h.vault.deposit(&user, &h.token, &5_000);
+
+    h.vault
+        .transfer_between_vaults(&user, &h.token, &peer_id, &2_000);
+    assert!(emitted_event(&h, "vault_transfer"));
+
+    assert_eq!(h.vault.balance(&user, &h.token), 3_000);
+    assert_eq!(peer.balance(&user, &h.token), 2_000);
+    assert_eq!(h.token_client.balance(&h.vault_id), 3_000);
+    assert_eq!(h.token_client.balance(&peer_id), 2_000);
+}
+
+#[test]
+fn transfer_between_vaults_rejects_a_different_owner() {
+    let h = setup();
+    let other_admin = Address::generate(&h.env);
+    let (peer_id, _peer) = setup_peer_vault(&h, &other_admin);
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &5_000);
+
+    assert_eq!(
+        h.vault
+            .try_transfer_between_vaults(&user, &h.token, &peer_id, &2_000),
+        Err(Ok(Error::VaultOwnerMismatch))
+    );
+    assert_eq!(h.vault.balance(&user, &h.token), 5_000);
+    assert_eq!(h.token_client.balance(&peer_id), 0);
+}
+
+#[test]
+fn transfer_between_vaults_reverts_when_the_destination_does_not_credit() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let (peer_id, peer) = setup_peer_vault(&h, &admin);
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &5_000);
+
+    // Same owner, but the destination has not trusted the source vault.
+    assert!(h
+        .vault
+        .try_transfer_between_vaults(&user, &h.token, &peer_id, &2_000)
+        .is_err());
+    assert_eq!(h.vault.balance(&user, &h.token), 5_000);
+    assert_eq!(peer.balance(&user, &h.token), 0);
+    assert_eq!(h.token_client.balance(&h.vault_id), 5_000);
+
+    // A destination deposit cap that rejects the credit also rolls everything back.
+    peer.set_trusted_vault(&h.vault_id, &true);
+    peer.set_deposit_cap(&user, &h.token, &1_000);
+    assert!(h
+        .vault
+        .try_transfer_between_vaults(&user, &h.token, &peer_id, &2_000)
+        .is_err());
+    assert_eq!(h.vault.balance(&user, &h.token), 5_000);
+    assert_eq!(peer.balance(&user, &h.token), 0);
+    assert_eq!(h.token_client.balance(&h.vault_id), 5_000);
+}
+
+#[test]
+fn transfer_between_vaults_validates_inputs_and_auth() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let (peer_id, peer) = setup_peer_vault(&h, &admin);
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &5_000);
+
+    assert_eq!(
+        h.vault
+            .try_transfer_between_vaults(&user, &h.token, &h.vault_id, &100),
+        Err(Ok(Error::InvalidAddress))
+    );
+    assert_eq!(
+        h.vault
+            .try_transfer_between_vaults(&user, &h.token, &peer_id, &0),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert_eq!(
+        h.vault
+            .try_transfer_between_vaults(&user, &h.token, &peer_id, &5_001),
+        Err(Ok(Error::InsufficientBalance))
+    );
+
+    h.env.set_auths(&[]);
+    assert!(h
+        .vault
+        .try_transfer_between_vaults(&user, &h.token, &peer_id, &100)
+        .is_err());
+    assert_eq!(h.vault.balance(&user, &h.token), 5_000);
+    assert_eq!(peer.balance(&user, &h.token), 0);
+
+    // A caller without the vault's admin authorization cannot trust a peer.
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_set_trusted_vault(&peer_id, &true).is_err());
+    assert!(!h.vault.trusted_vault(&peer_id));
+}
+
+// ---------------------------------------------------------------------------
+// Emergency pause (#204): admin-gated circuit breaker that blocks debits while
+// keeping subscriber withdrawals allowed.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn pause_blocks_debits_but_allows_withdrawals() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let user = depositor(&h, 5_000);
+    let merchant = Address::generate(&h.env);
+    let other = Address::generate(&h.env);
+
+    // Unpaused: debits succeed.
+    h.vault.debit(&user, &h.token, &merchant, &1_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 4_000);
+
+    // Admin activates the pause.
+    h.vault.pause(&admin);
+    assert!(h.vault.paused());
+
+    // Debits are blocked while paused.
+    assert_eq!(
+        h.vault.try_debit(&user, &h.token, &merchant, &1_000),
+        Err(Ok(Error::Paused))
+    );
+    assert_eq!(
+        h.vault
+            .try_debit_split(&user, &h.token, &merchant, &500, &other, &500),
+        Err(Ok(Error::Paused))
+    );
+
+    // Subscriber withdrawals still succeed while paused.
+    h.vault.withdraw(&user, &h.token, &2_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 2_000);
+
+    // Admin deactivates the pause: debits work again.
+    h.vault.unpause(&admin);
+    assert!(!h.vault.paused());
+    h.vault.debit(&user, &h.token, &merchant, &1_000);
+    assert_eq!(h.vault.balance(&user, &h.token), 1_000);
+}
+
+#[test]
+fn pause_emits_paused_event() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    h.vault.pause(&admin);
+    assert_event_emitted(&h, "paused_event");
+    assert!(h.vault.paused());
+}
+
+#[test]
+fn unpause_emits_unpaused_event() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    h.vault.pause(&admin);
+    h.vault.unpause(&admin);
+    assert_event_emitted(&h, "unpaused_event");
+    assert!(!h.vault.paused());
+}
+
+#[test]
+fn pause_rejects_non_admin() {
+    let h = setup();
+    let intruder = Address::generate(&h.env);
+
+    // mock_all_auths from setup authorizes the intruder, so the admin check
+    // (not the auth check) is what rejects the call.
+    assert_eq!(h.vault.try_pause(&intruder), Err(Ok(Error::NotAdmin)));
+    assert!(!h.vault.paused());
+}
+
+#[test]
+fn unpause_rejects_non_admin() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let intruder = Address::generate(&h.env);
+
+    h.vault.pause(&admin);
+    assert_eq!(h.vault.try_unpause(&intruder), Err(Ok(Error::NotAdmin)));
+    assert!(h.vault.paused());
+}
+
+#[test]
+fn duplicate_pause_is_rejected() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    h.vault.pause(&admin);
+    assert_eq!(h.vault.try_pause(&admin), Err(Ok(Error::AlreadyPaused)));
+    assert!(h.vault.paused());
+}
+
+#[test]
+fn duplicate_unpause_is_rejected() {
+    let h = setup();
+    let admin = h.vault.admin();
+
+    assert_eq!(h.vault.try_unpause(&admin), Err(Ok(Error::NotPaused)));
+    assert!(!h.vault.paused());
+}
+
+#[test]
+fn withdrawal_while_paused() {
+    let h = setup();
+    let admin = h.vault.admin();
+    let user = depositor(&h, 1_000);
+    let destination = Address::generate(&h.env);
+
+    h.vault.pause(&admin);
+    assert!(h.vault.paused());
+
+    // Partial withdrawal while paused.
+    h.vault.withdraw_to(&user, &h.token, &destination, &400);
+    assert_eq!(h.vault.balance(&user, &h.token), 600);
+    assert_eq!(h.token_client.balance(&destination), 400);
+
+    // Full exit (withdraw_all) while paused.
+    h.vault.withdraw_all(&user, &h.token);
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+    assert_eq!(h.token_client.balance(&user), 600);
+    assert_eq!(h.token_client.balance(&destination), 400);
+
+    // Unpause restores debits.
+    h.vault.unpause(&admin);
+    assert!(!h.vault.paused());
+}
+
+/// Scans the events from the last invocation for one whose name matches.
+fn assert_event_emitted(h: &Harness, name: &str) {
+    let found = h.env.events().all().events().iter().any(|event| {
+        let ContractEventBody::V0(body) = &event.body;
+        body.topics.first().is_some_and(|topic| match topic {
+            ScVal::Symbol(ScSymbol(event_name)) => event_name.to_utf8_string_lossy() == name,
+            _ => false,
+        })
+    });
+    assert!(found, "event {name} was not emitted");
 }

@@ -44,6 +44,25 @@ pub struct PlanCreated {
     /// Ledgers after a charge falls due during which a failure may be retried
     /// before it is flagged (#343). `None` means the plan has no retry window.
     pub retry_window_ledgers: Option<u32>,
+    /// Free trial length in seconds (#217). `0` means no trial.
+    pub trial_period_secs: u64,
+    /// One-time setup fee added to the first charge (#217). `0` means none.
+    pub setup_fee: i128,
+}
+
+/// Emitted when a new version of an existing plan is created.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanVersionCreated {
+    #[topic]
+    pub merchant: Address,
+    #[topic]
+    pub plan_id: u64,
+    #[topic]
+    pub version: u32,
+    pub amount: i128,
+    pub period: u64,
+    pub name: String,
 }
 
 /// Emitted once after a successful `create_plans` batch. Individual
@@ -80,6 +99,35 @@ pub struct PlanTransferred {
     pub merchant: Address,
     #[topic]
     pub plan_id: u64,
+    pub new_owner: Address,
+}
+
+/// Emitted when a merchant proposes transferring their entire catalogue to a
+/// new owner (#219). The transfer takes effect only once the new owner
+/// accepts with `accept_merchant_owner`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MerchantOwnershipProposed {
+    /// Merchant proposing the transfer.
+    #[topic]
+    pub merchant: Address,
+    /// Proposed new owner of all of `merchant`'s plans.
+    #[topic]
+    pub new_owner: Address,
+}
+
+/// Emitted when a plan is transferred as part of a catalogue ownership
+/// handover (#219).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MerchantPlanTransferred {
+    /// Merchant whose plan is being transferred.
+    #[topic]
+    pub merchant: Address,
+    /// Plan being transferred.
+    #[topic]
+    pub plan_id: u64,
+    /// New owner of the plan.
     pub new_owner: Address,
 }
 
@@ -183,6 +231,22 @@ pub struct PlanCategoriesSet {
     pub categories: Vec<String>,
 }
 
+/// Emitted when a merchant sets or replaces a plan's discovery tags through
+/// `set_plan_tags`. The tags are the same list stored as `categories`, so
+/// `list_plans` can filter on them.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTagsSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose tags changed.
+    #[topic]
+    pub plan_id: u64,
+    /// The plan's complete new tag list.
+    pub tags: Vec<String>,
+}
+
 /// Emitted when a merchant changes how many ledgers before a charge falls due
 /// subscribers on the plan may be notified (#437). 0 turns notices off.
 #[contractevent]
@@ -247,4 +311,105 @@ pub struct PlanDeleted {
     /// Mandate index positions not yet scanned for cancellation; 0 means every
     /// mandate on the plan is cancelled.
     pub remaining: u32,
+}
+
+/// Emitted when a merchant sets, moves or clears a plan's expiry ledger
+/// (#479). `None` means the plan no longer expires.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanExpirySet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose expiry changed.
+    #[topic]
+    pub plan_id: u64,
+    /// Ledger sequence at which the plan stops accepting new subscribers,
+    /// or `None` when the expiry was cleared.
+    pub expiry_ledger: Option<u32>,
+}
+
+/// Emitted once, on the first successful `get_plan` at or after a plan's
+/// expiry ledger (#479), so indexers learn the plan has expired even though
+/// no transaction marks the moment itself. A subscribe attempt against the
+/// expired plan is rejected and rolled back, so it cannot carry this event;
+/// the next successful read emits it. Mandates opened before the expiry are
+/// unaffected and keep charging.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanExpired {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan that has expired.
+    #[topic]
+    pub plan_id: u64,
+    /// Ledger sequence at which the plan stopped accepting new subscribers.
+    pub expiry_ledger: u32,
+}
+
+/// Emitted when a merchant publishes or replaces a plan's metadata hashes
+/// (#474), carrying the complete new set so an indexer needs no follow-up
+/// read. A `None` hash means that piece of metadata is not published.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanMetadataUpdated {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose metadata changed.
+    #[topic]
+    pub plan_id: u64,
+    /// SHA-256 of the plan's display name, if published.
+    pub name_hash: Option<BytesN<32>>,
+    /// SHA-256 of the plan's description, if published.
+    pub description_hash: Option<BytesN<32>>,
+    /// SHA-256 of the plan's image, if published.
+    pub image_hash: Option<BytesN<32>>,
+}
+
+/// Emitted when a merchant changes a plan's free trial length (#217). Only
+/// mandates opened after the change get the new trial.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTrialPeriodSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose trial length changed.
+    #[topic]
+    pub plan_id: u64,
+    /// New free trial length in seconds. `0` disables the trial.
+    pub trial_period_secs: u64,
+}
+
+/// Emitted when a merchant changes a plan's one-time setup fee (#217). Only
+/// mandates opened after the change get the new fee.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanSetupFeeSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose setup fee changed.
+    #[topic]
+    pub plan_id: u64,
+    /// New one-time setup fee in the token's smallest unit. `0` disables it.
+    pub setup_fee: i128,
+}
+
+/// Emitted when a merchant sets, changes or removes a plan's seat cap (#214).
+/// Only sign-ups after the change are checked against the new cap; mandates
+/// that are already open are never closed by it.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanMaxSubscribersSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose seat cap changed.
+    #[topic]
+    pub plan_id: u64,
+    /// Most mandates that may be open at once. `0` means unlimited.
+    pub max_subscribers: u32,
 }

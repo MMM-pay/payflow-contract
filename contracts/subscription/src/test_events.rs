@@ -95,6 +95,26 @@ fn subscribed_layout() {
             referrer: None,
             referral_bps: 0,
             minimum_commitment: 3,
+            start_ledger: Some(1_000),
+            trial_period_secs: 0,
+            setup_fee: 0,
+        },
+    );
+}
+
+#[test]
+fn mandate_activated_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "mandate_activated",
+        super::MandateActivated::spec_xdr(),
+        &super::MandateActivated {
+            mandate_id: 11,
+            subscriber: a,
+            start_ledger: 1_000,
+            ledger: 1_005,
         },
     );
 }
@@ -146,6 +166,7 @@ fn mandate_updated_layout() {
                     amount: 4_500,
                     period: 86_400,
                 },
+                start_ledger: None,
             },
         },
     );
@@ -175,6 +196,29 @@ fn charged_layout() {
         },
     );
 }
+#[test]
+fn charge_receipt_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "charge_receipt",
+        super::ChargeReceipt::spec_xdr(),
+        &super::ChargeReceipt {
+            mandate_id: 11,
+            subscriber: a.clone(),
+            merchant: a.clone(),
+            token: a.clone(),
+            gross_amount: 4_300,
+            protocol_fee: 250,
+            keeper_tip: 50,
+            referral: 0,
+            merchant_net: 4_000,
+            vault_balance_remaining: 95_700,
+        },
+    );
+}
+
 #[test]
 fn cancelled_layout() {
     let env = Env::default();

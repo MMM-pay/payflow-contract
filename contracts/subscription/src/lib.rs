@@ -40,26 +40,31 @@
 //!
 //! | Entry point | Instance reads | Instance writes | Persistent reads | Persistent writes | Notes |
 //! |---|---|---|---|---|---|
+//! | `__constructor` | 0 | 6 (config keys) | 0 | 0 | Extends instance TTL |
+//! | `subscribe` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 5–8 (Mandate, 3 index slots, 1 count, merchant position (#444), optional grace, optional retry window) | Plus registry grace read; extends TTLs |
+//! | `subscribe_with_id` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 5–8 (Mandate, 3 index slots, 1 count, merchant position (#444), optional grace, optional retry window) | Explicit ID checked against tombstones; extends TTLs |
+//! | `subscribe_at` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 5–8 (Mandate, 3 index slots, 1 count, merchant position (#444), optional grace, optional retry window) | Plus registry grace read; extends TTLs |
+//! | `subscribe_with_deposit` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 5–8 (Mandate, 3 index slots, 1 count, merchant position (#444), optional grace, optional retry window) | Plus registry grace read and vault deposit; extends TTLs |
 //! | `__constructor` | 0 | 7 (config keys) | 0 | 0 | Extends instance TTL |
 //! | `subscribe` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–7 (Mandate, 3 index slots, 1 count, optional grace, optional retry window) | Plus registry grace read; extends TTLs |
 //! | `subscribe_with_id` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–7 (Mandate, 3 index slots, 1 count, optional grace, optional retry window) | Explicit ID checked against tombstones; extends TTLs |
 //! | `subscribe_at` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–7 (Mandate, 3 index slots, 1 count, optional grace, optional retry window) | Plus registry grace read; extends TTLs |
 //! | `subscribe_with_deposit` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–7 (Mandate, 3 index slots, 1 count, optional grace, optional retry window) | Plus registry grace read and vault deposit; extends TTLs |
 //! | `delete_mandate` | 0 | 0 | 1 (Mandate) | 1 (MandateTombstone, removes Mandate + side keys) | Terminal mandates only; extends tombstone TTL |
-//! | `subscribe` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–7 (Mandate, 3 index slots, 1 count, optional grace; commitment is in Mandate) | Plus registry grace and commitment reads; extends TTLs |
-//! | `subscribe_at` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–7 (Mandate, 3 index slots, 1 count, optional grace; commitment is in Mandate) | Plus registry grace and commitment reads; extends TTLs |
-//! | `subscribe_with_deposit` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–7 (Mandate, 3 index slots, 1 count, optional grace; commitment is in Mandate) | Plus registry grace and commitment reads and vault deposit; extends TTLs |
+//! | `subscribe` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 5–8 (Mandate, 3 index slots, 1 count, merchant position (#444), optional grace; commitment is in Mandate) | Plus registry grace and commitment reads; extends TTLs |
+//! | `subscribe_at` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 5–8 (Mandate, 3 index slots, 1 count, merchant position (#444), optional grace; commitment is in Mandate) | Plus registry grace and commitment reads; extends TTLs |
+//! | `subscribe_with_deposit` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 5–8 (Mandate, 3 index slots, 1 count, merchant position (#444), optional grace; commitment is in Mandate) | Plus registry grace and commitment reads and vault deposit; extends TTLs |
 //! | `charge` | 4 (config) | 0 | 2–4 (Mandate, Plan, Vault balance) | 2–3 (Mandate, Vault balance) | Vault debit; extends persistent TTLs |
-//! | `subscribe` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–6 (Mandate, 3 index slots, 1 count, optional grace) | Plus registry grace read; extends TTLs |
-//! | `subscribe_at` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–6 (Mandate, 3 index slots, 1 count, optional grace) | Plus registry grace read; extends TTLs |
-//! | `subscribe_with_deposit` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–6 (Mandate, 3 index slots, 1 count, optional grace) | Plus registry grace read and vault deposit; extends TTLs |
+//! | `subscribe` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 5–7 (Mandate, 3 index slots, 1 count, merchant position (#444), optional grace) | Plus registry grace read; extends TTLs |
+//! | `subscribe_at` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 5–7 (Mandate, 3 index slots, 1 count, merchant position (#444), optional grace) | Plus registry grace read; extends TTLs |
+//! | `subscribe_with_deposit` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 5–7 (Mandate, 3 index slots, 1 count, merchant position (#444), optional grace) | Plus registry grace read and vault deposit; extends TTLs |
 //! | `charge` | 4 (config) | 0 | 2–4 (Mandate, mutable plan pause, Vault balance) | 2–3 (Mandate, Vault balance) | Plan snapshot avoids a full plan read on non-completing charges |
 //! | `upgrade` | 4 (config) | 0 | 2–4 (Mandate, Plan, pause view) | 2–3 (Mandate, index slots) | Extends persistent TTLs; vault debit if prorated |
-//! | `cancel` / `cancel_with_reason` | 0 | 0 | 1 (Mandate) | 1–2 (Mandate, index) | Extends persistent TTL |
+//! | `cancel` / `cancel_with_reason` | 0 | 0 | 1–3 (Mandate, merchant position, index slot) | 1–4 (Mandate, index, merchant position removed, closed-slot bitmask word) | Closing the merchant slot (#444) applies to mandates opened after it |
 //! | `cancel_page` | 0 | 0 | ≤100 (index + Mandates) | ≤50 (Mandates) | Page ≤50, extends persistent TTLs |
-//! | `propose_mandate_owner` | 0 | 0 | 1 (Mandate) | 2 (PendingOwner, Position) | Extends persistent TTLs |
-//! | `accept_mandate_owner` | 0 | 0 | 3 (PendingOwner, Position, Mandate) | 3 (Mandate, index slots) | Extends persistent TTLs |
-//! | `end_mandate` | 0 | 0 | 1 (Mandate) | 1–2 (Mandate, index) | Extends persistent TTL |
+//! | `propose_mandate_owner` | 0 | 0 | 1 (Mandate) | 1 (PendingMandateTransfer) | One packed entry (#445); extends persistent TTLs |
+//! | `accept_mandate_owner` | 0 | 0 | 2–3 (PendingMandateTransfer, Mandate; a pre-#445 proposal also reads Position) | 3 (Mandate, index slots) | Extends persistent TTLs |
+//! | `end_mandate` | 0 | 0 | 1–3 (Mandate, merchant position, index slot) | 1–4 (Mandate, index, merchant position removed, closed-slot bitmask word) | Closes the merchant slot like `cancel` (#444) |
 //! | `set_paused` | 0 | 0 | 1 (Mandate) | 1 (Mandate) | Extends persistent TTL |
 //! | `pause_until` | 0 | 0 | 1 (Mandate) | 1 (Mandate) | Extends persistent TTL |
 //! | `refund` | 0 | 0 | 1 (Mandate) | 1 (Mandate) | Token transfer merchant→subscriber |
@@ -73,7 +78,7 @@
 //! | `pause_protocol` / `unpause_protocol` | 2 (Admin, MandateCreationPaused) | 0–1 (MandateCreationPaused) | 0 | 0 | Admin only (#425); extends instance TTL |
 //! | `set_protocol_paused` | 2 (Admin, ProtocolPaused) | 0–1 (ProtocolPaused) | 0 | 0 | Admin only, extends instance TTL |
 //! | `protocol_paused` | 1 (ProtocolPaused) | 0 | 0 | 0 | |
-//! | `extend_merchant_mandates_ttl` | 0 | 0 | ≤101 (count, index slots, Mandates) | 0 | TTL bumps only; page ≤50 |
+//! | `extend_merchant_mandates_ttl` | 0 | 0 | ≤103 (count, ≤2 closed-slot words, index slots and Mandates of positions not closed) | 0 | TTL bumps only; page ≤50; skips closed positions unread (#444) |
 //! | `get_mandate` | 0 | 0 | 1 (Mandate) | 0 | |
 //! | `estimated_end` | 0 | 0 | 1 (Mandate) | 0 | |
 //! | `is_due` | 0 | 0 | 1–2 (Mandate, Plan) | 0 | |
@@ -86,7 +91,7 @@
 //! | `can_notify_upcoming_charge` | 1 (PlanRegistry) | 0 | 2 (Mandate, ChargeNoticeSent) + registry notice and pause reads | 0 | |
 //! | `mandate_grace_period` | 0 | 0 | 2 (Mandate, MandateGracePeriod) | 0 | |
 //! | `mandate_minimum_commitment` | 0 | 0 | 1 (Mandate) | 0 | |
-//! | `due_mandates` | 0 | 0 | ≤100 (index + Mandates) | 0 | Page ≤50 |
+//! | `due_mandates` | 0 | 0 | ≤102 (≤2 closed-slot words, index + Mandates of positions not closed) | 0 | Page ≤50; cancelled mandates are skipped unread (#444) |
 //! | `committed_per_period` | 0 | 0 | ≤50 (index + Mandates) | 0 | Page ≤50 |
 //! | `plan_committed_per_period` | 0 | 0 | 1 (PlanCommittedRevenue) | 0 | |
 //! | `subscriber_mandate_count` | 0 | 0 | 1 (count) | 0 | |
@@ -135,22 +140,24 @@ mod test;
 mod test_errors;
 #[cfg(test)]
 mod test_events;
+#[cfg(test)]
+mod test_zero_address;
 
 pub use error::Error;
 pub use events::{
-    Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeUpcoming, Charged,
+    Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeReceipt, ChargeUpcoming, Charged,
     CommittedRevenueChanged, ContractUpgraded, DiscountAttached, ExtraChargeCapChanged,
-    ExtraCharged, FeeActivated, FeePending, MandateCancelled, MandateCompleted, MandateDeleted,
-    MandateEnded, MandateTransferred, MandateUpdated, MarkedPastDue, MaxChargesChanged,
-    OperatorChanged, PartialCharge, PastDueExpired, PauseChanged, ProtocolPauseChanged,
-    ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged, Subscribed, Upgraded,
-    UsageReported,
+    ExtraCharged, FeeActivated, FeePending, MandateActivated, MandateCancelled, MandateCompleted,
+    MandateDeleted, MandateEnded, MandateTransferred, MandateUpdated, MandateUpgraded,
+    MarkedPastDue, MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
+    ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged,
+    Subscribed, Upgraded, UsageReported,
 };
 pub use interfaces::{PlanRegistryClient, VaultClient};
 pub use types::{
     BatchChargeResult, ChargeQuote, ChargeResult, ChargeSimulation, ContractHealth, DataKey,
     EstimatedEnd, LegacyMandate, Mandate, MandateStatus, MandateSummary, MandateTerms, PendingFee,
-    Plan, PlanChargeTerms, PlanSnapshot, ProrationQuote, UpgradeRecord,
+    PendingMandateTransfer, Plan, PlanChargeTerms, PlanSnapshot, ProrationQuote, UpgradeRecord,
 };
 
 use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
@@ -243,21 +250,21 @@ pub const SECONDS_PER_LEDGER: u64 = 5;
 mod contract {
     use super::{
         contract, contractimpl, token, Address, BatchChargeResult, BytesN, Cancelled,
-        ChargeBatchLimitChanged, ChargeFailed, ChargeQuote, ChargeResult, ChargeSimulation,
-        ChargeUpcoming, Charged, CommittedRevenueChanged, ContractExecutable, ContractHealth,
-        ContractUpgraded, DataKey, DiscountAttached, Env, Error, EstimatedEnd,
+        ChargeBatchLimitChanged, ChargeFailed, ChargeQuote, ChargeReceipt, ChargeResult,
+        ChargeSimulation, ChargeUpcoming, Charged, CommittedRevenueChanged, ContractExecutable,
+        ContractHealth, ContractUpgraded, DataKey, DiscountAttached, Env, Error, EstimatedEnd,
         ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending, LegacyMandate, Mandate,
-        MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded, MandateStatus,
-        MandateSummary, MandateTerms, MandateTransferred, MandateUpdated, MarkedPastDue,
-        MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
-        PendingFee, Plan, PlanChargeTerms, PlanRegistryClient, PlanSnapshot, ProrationQuote,
-        ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded,
-        SeatsChanged, String, Subscribed, Symbol, TryFromVal, UpgradeRecord, Upgraded,
-        UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR, CANCELLED_PLAN_DELETED,
-        CANCEL_REASON_NONE, DEFAULT_CHARGE_BATCH, DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP,
-        INSTANCE_THRESHOLD, MAX_CANCEL_REASON, MAX_CHARGE_BATCH, MAX_FEE_BPS, MAX_KEEPER_BPS,
-        MAX_PAGE, MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET, PERSIST_BUMP,
-        PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
+        MandateActivated, MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded,
+        MandateStatus, MandateSummary, MandateTerms, MandateTransferred, MandateUpdated,
+        MandateUpgraded, MarkedPastDue, MaxChargesChanged, OperatorChanged, PartialCharge,
+        PastDueExpired, PauseChanged, PendingFee, PendingMandateTransfer, Plan, PlanChargeTerms,
+        PlanRegistryClient, PlanSnapshot, ProrationQuote, ProtocolPauseChanged, ProtocolPaused,
+        ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged, String, Subscribed, Symbol,
+        TryFromVal, UpgradeRecord, Upgraded, UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR,
+        CANCELLED_PLAN_DELETED, CANCEL_REASON_NONE, CLOSED_SLOT_WORD_BITS, DEFAULT_CHARGE_BATCH,
+        DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_CANCEL_REASON,
+        MAX_CHARGE_BATCH, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE, MAX_PLAN_CANCEL_PAGE,
+        MAX_REFERRAL_BPS, MAX_START_OFFSET, PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
     };
     use payflow_common::{
         estimated_last_due, load_instance_or_err, load_or_err, next_due_at, prorated_upgrade,
@@ -326,6 +333,11 @@ mod contract {
             fee_to: Address,
             min_fee_delay: u32,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&admin, &plan_registry, &vault, &fee_to],
+                Error::InvalidAddress,
+            )?;
             if fee_bps > MAX_FEE_BPS {
                 return Err(Error::FeeTooHigh);
             }
@@ -365,8 +377,10 @@ mod contract {
         /// would let this mandate end before its plan's commitment,
         /// Returns [`Error::TokenNotAccepted`] if `token` is not accepted by the
         /// plan, [`Error::InvalidMaxTotal`] if `max_total < 0`,
-        /// [`Error::PlanInactive`] if the target plan is inactive, or
-        /// [`Error::NotInitialized`] if configuration keys are missing.
+        /// [`Error::PlanInactive`] if the target plan is inactive,
+        /// [`Error::PlanExpired`] if its expiry ledger has been reached
+        /// (#479), or [`Error::NotInitialized`] if configuration keys are
+        /// missing.
         pub fn subscribe(
             env: Env,
             subscriber: Address,
@@ -376,6 +390,16 @@ mod contract {
             max_total: i128,
             referrer: Option<Address>,
         ) -> Result<u64, Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&subscriber, &token],
+                Error::InvalidAddress,
+            )?;
+            payflow_common::validate_optional_address(
+                &env,
+                referrer.as_ref(),
+                Error::InvalidAddress,
+            )?;
             let now = env.ledger().timestamp();
             Self::subscribe_at(
                 env,
@@ -385,6 +409,7 @@ mod contract {
                 max_charges,
                 max_total,
                 now,
+                None,
                 referrer,
             )
         }
@@ -424,6 +449,16 @@ mod contract {
             max_total: i128,
             referrer: Option<Address>,
         ) -> Result<u64, Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&subscriber, &token],
+                Error::InvalidAddress,
+            )?;
+            payflow_common::validate_optional_address(
+                &env,
+                referrer.as_ref(),
+                Error::InvalidAddress,
+            )?;
             subscriber.require_auth();
             Self::require_creation_open(&env)?;
             let now = env.ledger().timestamp();
@@ -435,6 +470,7 @@ mod contract {
                 max_charges,
                 max_total,
                 now,
+                None,
                 referrer,
                 Some(mandate_id),
             )
@@ -473,6 +509,16 @@ mod contract {
             deposit: i128,
             referrer: Option<Address>,
         ) -> Result<u64, Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&subscriber, &token],
+                Error::InvalidAddress,
+            )?;
+            payflow_common::validate_optional_address(
+                &env,
+                referrer.as_ref(),
+                Error::InvalidAddress,
+            )?;
             subscriber.require_auth();
             Self::require_creation_open(&env)?;
 
@@ -499,6 +545,7 @@ mod contract {
                 max_charges,
                 max_total,
                 now,
+                None,
                 referrer,
                 None,
             )
@@ -515,6 +562,13 @@ mod contract {
         /// `Subscribed` carries `start` as `next_charge`, so indexers learn when
         /// billing begins from the event alone.
         ///
+        /// `start_ledger` optionally schedules mandate activation at a ledger
+        /// sequence (#508): before that ledger, `charge`, `charge_batch` and
+        /// `charge_extra` fail with [`Error::NotYetActive`] even when the
+        /// mandate is otherwise due. `None` leaves the mandate active from
+        /// creation. The mandate emits [`MandateActivated`] on its first
+        /// settled charge when a `start_ledger` was set.
+        ///
         /// # Auth
         /// Requires authorization from `subscriber`.
         ///
@@ -523,7 +577,8 @@ mod contract {
         ///
         /// # Errors
         /// Returns [`Error::InvalidStart`] if `start` is before the current
-        /// ledger timestamp or more than `MAX_START_OFFSET` after it,
+        /// ledger timestamp or more than `MAX_START_OFFSET` after it, or if
+        /// `start_ledger` is before the current ledger sequence,
         /// [`Error::InvalidMaxTotal`] if `max_total < 0`,
         /// [`Error::MinimumCommitmentNotMet`] if `max_charges` or `max_total`
         /// would let this mandate end before its plan's commitment, [`Error::PlanInactive`]
@@ -540,8 +595,19 @@ mod contract {
             max_charges: u32,
             max_total: i128,
             start: u64,
+            start_ledger: Option<u32>,
             referrer: Option<Address>,
         ) -> Result<u64, Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&subscriber, &token],
+                Error::InvalidAddress,
+            )?;
+            payflow_common::validate_optional_address(
+                &env,
+                referrer.as_ref(),
+                Error::InvalidAddress,
+            )?;
             subscriber.require_auth();
             Self::require_creation_open(&env)?;
             Self::do_subscribe_at(
@@ -552,6 +618,7 @@ mod contract {
                 max_charges,
                 max_total,
                 start,
+                start_ledger,
                 referrer,
                 None,
             )
@@ -572,6 +639,7 @@ mod contract {
             max_charges: u32,
             max_total: i128,
             start: u64,
+            start_ledger: Option<u32>,
             referrer: Option<Address>,
             requested_id: Option<u64>,
         ) -> Result<u64, Error> {
@@ -583,6 +651,11 @@ mod contract {
             let now = env.ledger().timestamp();
             if start < now || start - now > MAX_START_OFFSET {
                 return Err(Error::InvalidStart);
+            }
+            if let Some(ledger) = start_ledger {
+                if ledger < env.ledger().sequence() {
+                    return Err(Error::InvalidStart);
+                }
             }
 
             if let Some(req_id) = requested_id {
@@ -599,6 +672,8 @@ mod contract {
 
             let registry: Address = Self::cfg_address(&env, DataKey::PlanRegistry)?;
             let plan = Self::read_plan(&env, &registry, plan_id)?;
+            let trial_period_secs = Self::read_plan_trial_period(&env, &registry, plan_id);
+            let setup_fee = Self::read_plan_setup_fee(&env, &registry, plan_id);
             if !Self::plan_accepts_token(&plan, &token) {
                 return Err(Error::TokenNotAccepted);
             }
@@ -608,6 +683,18 @@ mod contract {
             // re-read the plan, so both checks only ever stop new sign-ups.
             if !plan.active || (plan.available_until != 0 && now >= plan.available_until) {
                 return Err(Error::PlanInactive);
+            }
+
+            // The same for a plan whose expiry ledger has been reached
+            // (#479). Rejecting here rolls the whole transaction back,
+            // including the registry's one-time `PlanExpired` announcement
+            // from the `get_plan` above, so that event fires on the first
+            // later access that succeeds. Mandates opened before the expiry
+            // never re-read it and keep charging.
+            if let Some(expiry) = Self::read_plan_expiry_ledger(&env, &registry, plan_id) {
+                if env.ledger().sequence() >= expiry {
+                    return Err(Error::PlanExpired);
+                }
             }
 
             // Seat cap (from #158): a plan with a non-zero `max_subscribers`
@@ -640,9 +727,20 @@ mod contract {
             let Ok(Ok(unreserved)) = vault.try_unreserved_balance(&subscriber, &token) else {
                 return Err(Error::VaultCallFailed);
             };
-            if unreserved < plan.amount {
+            // The first debit is the plan price plus any one-time setup fee.
+            let first_debit = plan
+                .amount
+                .checked_add(setup_fee)
+                .ok_or(Error::AmountOverflow)?;
+            if unreserved < first_debit {
                 return Err(Error::InsufficientBalance);
             }
+
+            // A trial pushes the first charge out by its length. A schedule
+            // past u64::MAX is a schedule overflow, not an amount overflow.
+            let first_charge = start
+                .checked_add(trial_period_secs)
+                .ok_or(Error::ScheduleOverflow)?;
 
             // Freeze the plan's current grace window into this mandate. The
             // registry is the source of truth, and existing mandates never
@@ -685,7 +783,7 @@ mod contract {
                 amount: plan.amount,
                 period: plan.period,
                 created_at: now,
-                next_charge: start,
+                next_charge: first_charge,
                 last_charge: 0,
                 charges_made: 0,
                 max_charges,
@@ -714,11 +812,21 @@ mod contract {
                     amount: plan.amount,
                     period: plan.period,
                 },
+                start_ledger,
             };
 
             Self::write_mandate(&env, &mandate);
             if grace_period_secs != 0 {
                 Self::write_grace_period(&env, id, grace_period_secs);
+            }
+            // Freeze the plan's trial length and setup fee the same way
+            // (#217): both are read once at sign-up, so a later plan edit
+            // cannot change an open mandate's first charge.
+            if trial_period_secs != 0 {
+                Self::write_trial_period(&env, id, trial_period_secs);
+            }
+            if setup_fee != 0 {
+                Self::write_setup_fee(&env, id, setup_fee);
             }
             // Freeze the plan's retry window the same way (#343): the registry
             // is the source of truth at sign-up, and a later plan edit cannot
@@ -734,12 +842,20 @@ mod contract {
                 |i| DataKey::SubscriberMandate(subscriber.clone(), i),
                 id,
             );
-            Self::index_push(
+            let merchant_position = Self::index_push(
                 &env,
                 DataKey::MerchantMandateCount(plan.merchant.clone()),
                 |i| DataKey::MerchantMandate(plan.merchant.clone(), i),
                 id,
             );
+            // Remembered so a cancellation can close this slot (#444).
+            let position_key = DataKey::MandateMerchantSlot(id);
+            env.storage()
+                .persistent()
+                .set(&position_key, &merchant_position);
+            env.storage()
+                .persistent()
+                .extend_ttl(&position_key, PERSIST_THRESHOLD, PERSIST_BUMP);
             // Per-plan index (from #134): hooked into subscribe_at — the single
             // mandate-creation path — so every sign-up route keeps it in sync.
             Self::index_push(
@@ -773,13 +889,16 @@ mod contract {
                 max_total,
                 amount: plan.amount,
                 period: plan.period,
-                next_charge: start,
+                next_charge: first_charge,
                 max_charges,
                 fee_bps,
                 keeper_bps,
                 referrer,
                 referral_bps,
                 minimum_commitment,
+                start_ledger,
+                trial_period_secs,
+                setup_fee,
             }
             .publish(&env);
 
@@ -814,20 +933,23 @@ mod contract {
         /// Requires authorization from `keeper`.
         ///
         /// # Events
-        /// Emits [`MandateUpdated`] and [`Charged`], then [`PartialCharge`] if
-        /// the vault could not cover the full price and the plan allows
-        /// partial charges (#429). If this charge completes the mandate, also
-        /// emits [`MandateCompleted`].
+        /// Emits [`MandateUpdated`], [`Charged`] and [`ChargeReceipt`], then
+        /// [`PartialCharge`] if the vault could not cover the full price and
+        /// the plan allows partial charges (#429). If this charge completes
+        /// the mandate, also emits [`MandateCompleted`].
         ///
         /// # Errors
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
         /// [`Error::MandateNotActive`] if the mandate is cancelled, completed,
         /// or otherwise not active,
+        /// [`Error::NotYetActive`] if the ledger sequence is before the
+        /// mandate's `start_ledger` (#508),
         /// [`Error::NotDue`] if the ledger timestamp is before `next_charge`,
         /// [`Error::MaxChargesReached`] if the mandate reached its cap,
         /// [`Error::PlanChargesPaused`] if the plan's merchant paused charging,
         /// or [`Error::AmountOverflow`] if math overflows.
         pub fn charge(env: Env, keeper: Address, mandate_id: u64) -> Result<ChargeResult, Error> {
+            payflow_common::validate_address(&env, &keeper, Error::InvalidAddress)?;
             keeper.require_auth();
             Self::require_not_protocol_paused(&env)?;
             Self::do_charge(&env, keeper, mandate_id)
@@ -897,6 +1019,9 @@ mod contract {
             if !super::lifecycle::active_at(&mandate, now) {
                 return Err(Error::MandateNotActive);
             }
+            if !super::lifecycle::ledger_active(&mandate, env.ledger().sequence()) {
+                return Err(Error::NotYetActive);
+            }
 
             if now < mandate.next_charge {
                 return Err(Error::NotDue);
@@ -904,10 +1029,21 @@ mod contract {
             if mandate.max_charges != 0 && mandate.charges_made >= mandate.max_charges {
                 return Err(Error::MaxChargesReached);
             }
+            // A scheduled mandate emits MandateActivated once, with its first
+            // settled charge (#508). Capture it before charges_made moves.
+            let activating_start_ledger = if mandate.charges_made == 0 {
+                mandate.start_ledger
+            } else {
+                None
+            };
 
             // Determine the effective charge amount, applying metering (#35)
-            // and discount (#37) before the total-spend cap check.
-            let amount_due = Self::effective_charge_amount(env, &mandate);
+            // and discount (#37), then add any still-unpaid one-time setup fee
+            // (#217) before the total-spend cap check.
+            let pending_setup_fee = Self::read_setup_fee(env, mandate_id);
+            let amount_due = Self::effective_charge_amount(env, &mandate)
+                .checked_add(pending_setup_fee)
+                .ok_or(Error::AmountOverflow)?;
 
             // A charge that would cross the total-spend cap is not settled at
             // all: a partial debit would bill the subscriber for something the
@@ -1035,6 +1171,13 @@ mod contract {
             mandate.total_spent = next_total;
             mandate.last_charge = now;
             mandate.next_charge = next_charge;
+            // The setup fee is settled with this first charge; remove the
+            // entry so later cycles bill the normal price only (#217).
+            if pending_setup_fee != 0 {
+                env.storage()
+                    .persistent()
+                    .remove(&DataKey::MandateSetupFee(mandate_id));
+            }
 
             if completed {
                 mandate.status = MandateStatus::Completed;
@@ -1053,6 +1196,16 @@ mod contract {
             }
             .publish(env);
 
+            if let Some(start_ledger) = activating_start_ledger {
+                MandateActivated {
+                    mandate_id,
+                    subscriber: mandate.subscriber.clone(),
+                    start_ledger,
+                    ledger: env.ledger().sequence(),
+                }
+                .publish(env);
+            }
+
             Charged {
                 mandate_id,
                 subscriber: mandate.subscriber.clone(),
@@ -1066,6 +1219,21 @@ mod contract {
                 next_charge: mandate.next_charge,
                 referral,
                 referrer: mandate.referrer.clone(),
+            }
+            .publish(env);
+
+            let vault_balance_remaining = vault.balance(&mandate.subscriber, &mandate.token);
+            ChargeReceipt {
+                mandate_id,
+                subscriber: mandate.subscriber.clone(),
+                merchant: mandate.merchant.clone(),
+                token: mandate.token.clone(),
+                gross_amount: charge_amount,
+                protocol_fee: fee,
+                keeper_tip: tip,
+                referral,
+                merchant_net: merchant_amount,
+                vault_balance_remaining,
             }
             .publish(env);
 
@@ -1148,6 +1316,7 @@ mod contract {
             mandate_id: u64,
             cap: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscriber, Error::InvalidAddress)?;
             subscriber.require_auth();
             if cap < 0 {
                 return Err(Error::InvalidAmount);
@@ -1197,11 +1366,14 @@ mod contract {
         ///
         /// # Events
         /// Emits [`MandateUpdated`] and [`ExtraCharged`]. If this charge reaches
-        /// a mandate cap, also emits [`MandateCompleted`].
+        /// a mandate cap, also emits [`MandateCompleted`]. When it is the first
+        /// settled charge of a mandate with a `start_ledger`, also emits
+        /// [`MandateActivated`].
         ///
         /// # Errors
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
         /// [`Error::MandateNotActive`] if it is not chargeable,
+        /// [`Error::NotYetActive`] before the mandate's `start_ledger` (#508),
         /// [`Error::ExtraChargeNotAuthorized`] if no authorization is pending,
         /// [`Error::ExtraChargeExceedsCap`] if the amount exceeds its cap,
         /// [`Error::MaxChargesReached`] if a mandate cap would be exceeded,
@@ -1219,6 +1391,7 @@ mod contract {
             mandate_id: u64,
             amount: i128,
         ) -> Result<ChargeResult, Error> {
+            payflow_common::validate_address(&env, &keeper, Error::InvalidAddress)?;
             keeper.require_auth();
             Self::require_not_protocol_paused(&env)?;
 
@@ -1227,6 +1400,14 @@ mod contract {
             if !super::lifecycle::active_at(&mandate, now) {
                 return Err(Error::MandateNotActive);
             }
+            if !super::lifecycle::ledger_active(&mandate, env.ledger().sequence()) {
+                return Err(Error::NotYetActive);
+            }
+            let activating_start_ledger = if mandate.charges_made == 0 {
+                mandate.start_ledger
+            } else {
+                None
+            };
             if mandate.extra_charge_used {
                 return Err(Error::ExtraChargeAlreadyUsed);
             }
@@ -1305,6 +1486,15 @@ mod contract {
                 mandate: mandate.clone(),
             }
             .publish(&env);
+            if let Some(start_ledger) = activating_start_ledger {
+                MandateActivated {
+                    mandate_id,
+                    subscriber: mandate.subscriber.clone(),
+                    start_ledger,
+                    ledger: env.ledger().sequence(),
+                }
+                .publish(&env);
+            }
             ExtraCharged {
                 mandate_id,
                 subscriber: mandate.subscriber.clone(),
@@ -1429,6 +1619,7 @@ mod contract {
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
         /// [`Error::MandateNotActive`] if it is cancelled, completed, or not
         /// active,
+        /// [`Error::NotYetActive`] before the mandate's `start_ledger` (#508),
         /// [`Error::NotDue`] if the ledger timestamp is before `next_charge`,
         /// [`Error::MaxChargesReached`] if it reached a cap,
         /// [`Error::PlanChargesPaused`] if the plan's merchant paused charging,
@@ -1453,6 +1644,9 @@ mod contract {
             let now = env.ledger().timestamp();
             if !super::lifecycle::active_at(&mandate, now) {
                 return Err(Error::MandateNotActive);
+            }
+            if !super::lifecycle::ledger_active(&mandate, env.ledger().sequence()) {
+                return Err(Error::NotYetActive);
             }
             if now < mandate.next_charge {
                 return Err(Error::NotDue);
@@ -1549,6 +1743,20 @@ mod contract {
             Ok(Self::read_mandate(&env, mandate_id)?.minimum_commitment)
         }
 
+        /// Free trial length in seconds frozen into this mandate at sign-up
+        /// (#217); `0` means no trial.
+        pub fn mandate_trial_period(env: Env, mandate_id: u64) -> Result<u64, Error> {
+            let _ = Self::read_mandate(&env, mandate_id)?;
+            Ok(Self::read_trial_period(&env, mandate_id))
+        }
+
+        /// One-time setup fee still owed by this mandate (#217); `0` means
+        /// none is configured or it has already been paid.
+        pub fn mandate_setup_fee(env: Env, mandate_id: u64) -> Result<i128, Error> {
+            let _ = Self::read_mandate(&env, mandate_id)?;
+            Ok(Self::read_setup_fee(&env, mandate_id))
+        }
+
         /// Whether `mandate_id` is inside the grace window it was opened with
         /// (#312), so a wallet can warn the subscriber before the mandate
         /// lapses.
@@ -1574,6 +1782,7 @@ mod contract {
                 &mandate,
                 grace_period_secs,
                 now,
+                env.ledger().sequence(),
             ))
         }
 
@@ -1606,7 +1815,7 @@ mod contract {
         /// Requires authorization from `subscriber`.
         ///
         /// # Events
-        /// Emits [`MandateUpdated`] and [`Upgraded`].
+        /// Emits [`MandateUpdated`], [`Upgraded`] and [`MandateUpgraded`].
         ///
         /// # Errors
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
@@ -1623,15 +1832,48 @@ mod contract {
             mandate_id: u64,
             new_plan_id: u64,
         ) -> Result<(), Error> {
-            subscriber.require_auth();
-            Self::require_not_protocol_paused(&env)?;
+            Self::do_upgrade(&env, &subscriber, mandate_id, new_plan_id)?;
+            Ok(())
+        }
 
-            let mut mandate = Self::read_mandate(&env, mandate_id)?;
-            if mandate.subscriber != subscriber {
+        /// Move a mandate onto another plan and return the prorated credit.
+        ///
+        /// Same behaviour, authorization, events and errors as
+        /// [`upgrade`](Self::upgrade). The return value is the prorated credit
+        /// collected for the unused part of the current billing period and
+        /// applied to the new plan (zero for a downgrade or when the share
+        /// truncates to zero).
+        ///
+        /// # Auth
+        /// Requires authorization from `subscriber`.
+        ///
+        /// # Events
+        /// Emits [`MandateUpdated`], [`Upgraded`] and [`MandateUpgraded`].
+        pub fn upgrade_mandate(
+            env: Env,
+            subscriber: Address,
+            mandate_id: u64,
+            new_plan_id: u64,
+        ) -> Result<i128, Error> {
+            Self::do_upgrade(&env, &subscriber, mandate_id, new_plan_id)
+        }
+
+        fn do_upgrade(
+            env: &Env,
+            subscriber: &Address,
+            mandate_id: u64,
+            new_plan_id: u64,
+        ) -> Result<i128, Error> {
+            payflow_common::validate_address(env, subscriber, Error::InvalidAddress)?;
+            subscriber.require_auth();
+            Self::require_not_protocol_paused(env)?;
+
+            let mut mandate = Self::read_mandate(env, mandate_id)?;
+            if mandate.subscriber != *subscriber {
                 return Err(Error::NotSubscriber);
             }
 
-            let (plan, charged) = Self::plan_upgrade(&env, &mandate, new_plan_id)?;
+            let (plan, charged) = Self::plan_upgrade(env, &mandate, new_plan_id)?;
             let old_plan_id = mandate.plan_id;
             let old_amount = mandate.amount;
 
@@ -1645,15 +1887,15 @@ mod contract {
                     / BPS_DENOMINATOR;
                 let merchant_gross = charged - fee;
 
-                let vault_addr: Address = Self::cfg_address(&env, DataKey::Vault)?;
-                let fee_to: Address = Self::cfg_address(&env, DataKey::FeeTo)?;
-                let vault = VaultClient::new(&env, &vault_addr);
+                let vault_addr: Address = Self::cfg_address(env, DataKey::Vault)?;
+                let fee_to: Address = Self::cfg_address(env, DataKey::FeeTo)?;
+                let vault = VaultClient::new(env, &vault_addr);
                 // The prorated difference is settled the same way a charge is:
                 // merchant share and protocol fee from one debit, drawing on
                 // this mandate's reserve (#295) first.
                 if vault
                     .try_debit_split_mandate(
-                        &subscriber,
+                        subscriber,
                         &mandate.token,
                         &mandate_id,
                         &mandate.merchant,
@@ -1675,12 +1917,12 @@ mod contract {
             // and take one on the new plan. Guarded above so the counts stay
             // right and a full target plan was already rejected.
             if new_plan_id != old_plan_id {
-                Self::plan_open_dec(&env, old_plan_id);
-                Self::plan_open_inc(&env, new_plan_id);
+                Self::plan_open_dec(env, old_plan_id);
+                Self::plan_open_inc(env, new_plan_id);
                 // `plan_mandates` lists sign-ups only; deleting the new plan
                 // must find the mandates that moved onto it as well (#428).
                 Self::index_push(
-                    &env,
+                    env,
                     DataKey::PlanMovedCount(new_plan_id),
                     |i| DataKey::PlanMoved(new_plan_id, i),
                     mandate_id,
@@ -1696,18 +1938,18 @@ mod contract {
                 amount: plan.amount,
                 period: plan.period,
             };
-            Self::write_mandate(&env, &mandate);
+            Self::write_mandate(env, &mandate);
 
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
             }
-            .publish(&env);
+            .publish(env);
 
             Upgraded {
                 mandate_id,
-                subscriber,
-                merchant: mandate.merchant,
+                subscriber: subscriber.clone(),
+                merchant: mandate.merchant.clone(),
                 old_plan_id,
                 new_plan_id,
                 old_amount,
@@ -1716,14 +1958,29 @@ mod contract {
                 period: plan.period,
                 next_charge: mandate.next_charge,
             }
-            .publish(&env);
+            .publish(env);
 
-            Self::recompute_committed_revenue(&env, old_plan_id);
+            MandateUpgraded {
+                mandate_id,
+                subscriber: subscriber.clone(),
+                merchant: mandate.merchant.clone(),
+                old_plan_id,
+                new_plan_id,
+                old_amount,
+                new_amount: plan.amount,
+                credit: charged,
+                credit_amount: charged,
+                period: plan.period,
+                next_charge: mandate.next_charge,
+            }
+            .publish(env);
+
+            Self::recompute_committed_revenue(env, old_plan_id);
             if new_plan_id != old_plan_id {
-                Self::recompute_committed_revenue(&env, new_plan_id);
+                Self::recompute_committed_revenue(env, new_plan_id);
             }
 
-            Ok(())
+            Ok(charged)
         }
 
         /// Terminate a mandate permanently. Only the subscriber may do this, and
@@ -1745,6 +2002,7 @@ mod contract {
         /// [`Error::MandateNotActive`] if the mandate is already cancelled or completed,
         /// or [`Error::MinimumCommitmentNotMet`] if its committed periods have not elapsed.
         pub fn cancel(env: Env, subscriber: Address, mandate_id: u64) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscriber, Error::InvalidAddress)?;
             Self::cancel_with_reason(env, subscriber, mandate_id, CANCEL_REASON_NONE)
         }
 
@@ -1787,6 +2045,7 @@ mod contract {
             mandate_id: u64,
             reason: u32,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscriber, Error::InvalidAddress)?;
             subscriber.require_auth();
 
             // Validate before touching storage: a rejected call must not change
@@ -1809,6 +2068,7 @@ mod contract {
             }
 
             mandate.status = MandateStatus::Cancelled;
+            Self::close_merchant_slot(&env, &mandate);
             // Cancelling releases the mandate's seat on the plan (#158); the
             // guard above means an already-closed mandate never dec's twice.
             Self::plan_open_dec(&env, mandate.plan_id);
@@ -1843,6 +2103,11 @@ mod contract {
             new_subscriber: Address,
             subscriber_position: u32,
         ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&subscriber, &new_subscriber],
+                Error::InvalidAddress,
+            )?;
             subscriber.require_auth();
 
             let mandate = Self::read_mandate(&env, mandate_id)?;
@@ -1857,8 +2122,7 @@ mod contract {
             }
             Self::validate_subscriber_index(&env, &subscriber, subscriber_position, mandate_id)?;
 
-            Self::write_pending_owner(&env, mandate_id, &new_subscriber);
-            Self::write_pending_position(&env, mandate_id, subscriber_position);
+            Self::write_pending_transfer(&env, mandate_id, &new_subscriber, subscriber_position);
             Ok(())
         }
 
@@ -1870,6 +2134,7 @@ mod contract {
             new_subscriber: Address,
             mandate_id: u64,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &new_subscriber, Error::InvalidAddress)?;
             new_subscriber.require_auth();
 
             let mut mandate = Self::read_mandate(&env, mandate_id)?;
@@ -1877,19 +2142,14 @@ mod contract {
                 return Err(Error::MandateNotActive);
             }
 
-            let pending_owner: Address = load_or_err(
-                &env,
-                &DataKey::PendingMandateOwner(mandate_id),
-                Error::NoPendingTransfer,
-            )?;
-            if pending_owner != new_subscriber {
+            let pending =
+                Self::read_pending_transfer(&env, mandate_id).ok_or(Error::NoPendingTransfer)?;
+            if pending.new_subscriber != new_subscriber {
                 return Err(Error::NotProposedOwner);
             }
-            let subscriber_position: u32 = load_or_err(
-                &env,
-                &DataKey::PendingSubscriberPosition(mandate_id),
-                Error::NoPendingTransfer,
-            )?;
+            let subscriber_position = pending
+                .subscriber_position
+                .ok_or(Error::NoPendingTransfer)?;
 
             let old_subscriber = mandate.subscriber.clone();
             Self::index_len(
@@ -1909,7 +2169,7 @@ mod contract {
 
             mandate.subscriber = new_subscriber.clone();
             Self::write_mandate(&env, &mandate);
-            Self::remove_pending_owner(&env, mandate_id);
+            Self::remove_pending_transfer(&env, mandate_id, pending.packed);
 
             MandateTransferred {
                 mandate_id,
@@ -1937,6 +2197,7 @@ mod contract {
         /// [`Error::NotMerchant`] if the caller is not the merchant, or
         /// [`Error::MandateNotActive`] if the mandate is already cancelled or completed.
         pub fn end_mandate(env: Env, merchant: Address, mandate_id: u64) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             let mut mandate = Self::read_mandate(&env, mandate_id)?;
@@ -1950,6 +2211,7 @@ mod contract {
             }
 
             mandate.status = MandateStatus::Cancelled;
+            Self::close_merchant_slot(&env, &mandate);
             // Ending a mandate releases its seat on the plan (#158); the guard
             // above means an already-closed mandate never dec's twice.
             Self::plan_open_dec(&env, mandate.plan_id);
@@ -1992,6 +2254,7 @@ mod contract {
         /// [`Error::NotSubscriber`] if the caller is not the subscriber, or
         /// [`Error::MandateStillActive`] if the mandate is still active or paused.
         pub fn delete_mandate(env: Env, subscriber: Address, mandate_id: u64) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscriber, Error::InvalidAddress)?;
             subscriber.require_auth();
 
             let mandate = Self::read_mandate(&env, mandate_id)?;
@@ -2007,10 +2270,16 @@ mod contract {
             let p = env.storage().persistent();
             p.remove(&DataKey::Mandate(mandate_id));
             p.remove(&DataKey::MandateGracePeriod(mandate_id));
+            p.remove(&DataKey::MandateTrialPeriod(mandate_id));
+            p.remove(&DataKey::MandateSetupFee(mandate_id));
             p.remove(&DataKey::FirstFailedCharge(mandate_id));
             p.remove(&DataKey::ChargeNoticeSent(mandate_id));
             p.remove(&DataKey::PartialShortfall(mandate_id));
-            Self::remove_pending_owner(&env, mandate_id);
+            // A completed mandate never passed through a cancellation, so its
+            // merchant position may still be recorded (#444).
+            p.remove(&DataKey::MandateMerchantSlot(mandate_id));
+            // Either stored form of a proposal may be present (#445).
+            Self::remove_pending_transfer(&env, mandate_id, false);
             Self::write_tombstone(&env, mandate_id);
 
             MandateDeleted {
@@ -2044,6 +2313,7 @@ mod contract {
             mandate_id: u64,
             paused: bool,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscriber, Error::InvalidAddress)?;
             subscriber.require_auth();
 
             let mut mandate = Self::read_mandate(&env, mandate_id)?;
@@ -2109,6 +2379,7 @@ mod contract {
             mandate_id: u64,
             until: u64,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscriber, Error::InvalidAddress)?;
             subscriber.require_auth();
 
             let mut mandate = Self::read_mandate(&env, mandate_id)?;
@@ -2183,6 +2454,7 @@ mod contract {
             mandate_id: u64,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             let mut mandate = Self::read_mandate(&env, mandate_id)?;
@@ -2256,6 +2528,7 @@ mod contract {
             mandate_id: u64,
             seats: u32,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscriber, Error::InvalidAddress)?;
             subscriber.require_auth();
 
             if seats == 0 {
@@ -2619,7 +2892,13 @@ mod contract {
             p.extend_ttl(&count_key, PERSIST_THRESHOLD, PERSIST_BUMP);
 
             let mut extended = 0u32;
+            let mut closed = None;
             for i in start..end {
+                // Cancelled mandates are never extended; the closed bitmask says
+                // so without reading the slot or the mandate (#444).
+                if Self::slot_is_closed(&env, &merchant, i, &mut closed) {
+                    continue;
+                }
                 let slot_key = DataKey::MerchantMandate(merchant.clone(), i);
                 let Some(id) = p.get::<_, u64>(&slot_key) else {
                     continue;
@@ -2739,11 +3018,13 @@ mod contract {
             }))
         }
 
-        /// True when `charge` would succeed on timing and status grounds. Does not
-        /// check vault balance; a funded-ness check is the caller's job.
+        /// True when `charge` would succeed on timing, status and activation
+        /// ledger grounds. Does not check vault balance; a funded-ness check
+        /// is the caller's job.
         pub fn is_due(env: Env, mandate_id: u64) -> Result<bool, Error> {
             let m = Self::read_mandate(&env, mandate_id)?;
-            if !super::views::mandate_is_due(&m, env.ledger().timestamp()) {
+            if !super::views::mandate_is_due(&m, env.ledger().timestamp(), env.ledger().sequence())
+            {
                 return Ok(false);
             }
             Ok(!Self::plan_charges_paused(&env, m.plan_id)?)
@@ -2768,17 +3049,24 @@ mod contract {
         /// charge cannot be marked failed and may still be retried.
         pub fn quote_charge(env: Env, mandate_id: u64) -> Result<ChargeQuote, Error> {
             let m = Self::read_mandate(&env, mandate_id)?;
-            let (fee, _tip, _referral, merchant_amount) = super::charge::split(&m)?;
+            let pending_setup_fee = Self::read_setup_fee(&env, mandate_id);
+            let quoted_amount = m
+                .amount
+                .checked_add(pending_setup_fee)
+                .ok_or(Error::AmountOverflow)?;
+            let (fee, _tip, _referral, merchant_amount) =
+                super::charge::split_amount(&m, quoted_amount)?;
             let now = env.ledger().timestamp();
             let chargeable = super::lifecycle::active_at(&m, now)
+                && super::lifecycle::ledger_active(&m, env.ledger().sequence())
                 && (m.max_charges == 0 || m.charges_made < m.max_charges)
-                && (m.max_total == 0 || m.total_spent.saturating_add(m.amount) <= m.max_total)
+                && (m.max_total == 0 || m.total_spent.saturating_add(quoted_amount) <= m.max_total)
                 && now >= m.next_charge
                 && !Self::plan_charges_paused(&env, m.plan_id)?;
             let retry_window_ledgers = Self::read_retry_window(&env, mandate_id);
 
             Ok(ChargeQuote {
-                amount: m.amount,
+                amount: quoted_amount,
                 fee,
                 merchant_amount,
                 due_at: m.next_charge,
@@ -2790,6 +3078,29 @@ mod contract {
                 },
                 retry_at: Self::retry_ends_at(m.next_charge, retry_window_ledgers),
             })
+        }
+
+        /// Pure view function for the prorated upgrade credit.
+        ///
+        /// Returns the amount collected for the unused part of the current
+        /// billing period when moving from `old_amount` to `new_amount`:
+        /// `(new_amount - old_amount) * remaining / old_period`, truncated
+        /// towards zero. It reads no storage, emits no events and requires no
+        /// authorization, so a client can compute a quote offline.
+        ///
+        /// # Errors
+        /// Returns [`Error::AmountOverflow`] if the multiplication overflows.
+        pub fn calculate_proration(
+            env: Env,
+            old_amount: i128,
+            new_amount: i128,
+            old_period: u64,
+            next_charge: u64,
+            now: u64,
+        ) -> Result<i128, Error> {
+            let _ = env;
+            prorated_upgrade(old_amount, new_amount, old_period, next_charge, now)
+                .ok_or(Error::AmountOverflow)
         }
 
         /// Read-only preview of what `upgrade` to `new_plan_id` would charge
@@ -2849,6 +3160,8 @@ mod contract {
             tokens: Vec<Address>,
             period: u64,
         ) -> Result<u32, Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
+            payflow_common::validate_address_list(&env, &tokens, Error::InvalidAddress)?;
             let registry: Address = Self::cfg_address(&env, DataKey::PlanRegistry)?;
             registry.require_auth();
 
@@ -2902,16 +3215,24 @@ mod contract {
             keeper: Address,
             mandate_id: u64,
         ) -> Result<ChargeSimulation, Error> {
+            payflow_common::validate_address(&env, &keeper, Error::InvalidAddress)?;
             let mandate = Self::read_mandate(&env, mandate_id)?;
-            let (fee, tip, referral, merchant_amount) = super::charge::split(&mandate)?;
-            let fee_to = Self::cfg_address(&env, DataKey::FeeTo)?;
+            let pending_setup_fee = Self::read_setup_fee(&env, mandate_id);
+            let simulated_amount = mandate
+                .amount
+                .checked_add(pending_setup_fee)
+                .ok_or(Error::AmountOverflow)?;
+            let (fee, tip, referral, merchant_amount) =
+                super::charge::split_amount(&mandate, simulated_amount)?;
+            let fee_to: Address = Self::cfg_address(&env, DataKey::FeeTo)?;
             let now = env.ledger().timestamp();
             let next_total = mandate
                 .total_spent
-                .checked_add(mandate.amount)
+                .checked_add(simulated_amount)
                 .ok_or(Error::AmountOverflow)?;
             let within_cap = mandate.max_total == 0 || next_total <= mandate.max_total;
             let locally_chargeable = super::lifecycle::active_at(&mandate, now)
+                && super::lifecycle::ledger_active(&mandate, env.ledger().sequence())
                 && (mandate.max_charges == 0 || mandate.charges_made < mandate.max_charges)
                 && within_cap
                 && now >= mandate.next_charge;
@@ -2924,7 +3245,7 @@ mod contract {
             Ok(ChargeSimulation {
                 subscriber: mandate.subscriber,
                 token: mandate.token,
-                amount: mandate.amount,
+                amount: simulated_amount,
                 payout: mandate.payout,
                 merchant_amount,
                 fee_to,
@@ -2960,6 +3281,7 @@ mod contract {
             start: u32,
             limit: u32,
         ) -> Result<u32, Error> {
+            payflow_common::validate_address(&env, &subscriber, Error::InvalidAddress)?;
             subscriber.require_auth();
 
             let end = start.saturating_add(limit.min(MAX_PAGE));
@@ -2987,6 +3309,10 @@ mod contract {
 
                 let plan_id = mandate.plan_id;
                 mandate.status = MandateStatus::Cancelled;
+                // No `close_merchant_slot` here (#444): closing costs up to three
+                // more footprint entries per mandate, and a full page of 50 would
+                // exceed the 400-entry transaction limit. Mandates cancelled in
+                // bulk are still read by `due_mandates`, and never reported due.
                 // Each cancelled mandate releases its seat (#158); the guard
                 // above skips already-closed ones so no seat dec's twice.
                 Self::plan_open_dec(&env, plan_id);
@@ -3027,20 +3353,29 @@ mod contract {
         /// order. A keeper settling one merchant otherwise has to read every
         /// mandate the merchant has ever had and test each one itself.
         ///
-        /// Reads at most one page of index slots and their mandate entries.
-        /// It cannot afford a plan-registry read per candidate within the
-        /// ledger's 100-entry budget, so it reports the mandates whose own
-        /// schedule is due; `is_due` and `charge` add the plan-pause check and
-        /// are the final authority before settlement (#315).
+        /// Reads at most one page of index slots and their mandate entries,
+        /// plus at most two words of the merchant's closed-position bitmask:
+        /// a cancelled mandate opened after #444 is skipped without reading
+        /// its slot or its record. It cannot afford a plan-registry read per
+        /// candidate, so it reports the mandates whose own schedule is due;
+        /// `is_due` and `charge` add the plan-pause check and are the final
+        /// authority before settlement (#315).
         pub fn due_mandates(env: Env, merchant: Address, start: u32, limit: u32) -> Vec<u64> {
             let end = start.saturating_add(limit.min(MAX_PAGE));
             let now = env.ledger().timestamp();
             let mut due = Vec::new(&env);
-            let storage = env.storage().persistent();
 
-            // Avoid a separate count read: a full page reads at most 50 index
-            // slots and 50 mandates, staying within the 100-entry footprint.
+            // Avoid a separate count read: a full page reads at most two
+            // bitmask words, 50 index slots and 50 mandates.
+            let storage = env.storage().persistent();
+            let mut closed = None;
             for position in start..end {
+                // A cancelled mandate can never be due: the merchant's closed
+                // bitmask says so, and neither its slot nor the mandate is read
+                // (#444). At most two bitmask words cover a page.
+                if Self::slot_is_closed(&env, &merchant, position, &mut closed) {
+                    continue;
+                }
                 let Some(id) =
                     storage.get::<_, u64>(&DataKey::MerchantMandate(merchant.clone(), position))
                 else {
@@ -3049,7 +3384,7 @@ mod contract {
                 let Some(mandate) = Self::read_mandate_opt(&env, id) else {
                     continue;
                 };
-                if super::views::mandate_is_due(&mandate, now) {
+                if super::views::mandate_is_due(&mandate, now, env.ledger().sequence()) {
                     due.push_back(id);
                 }
             }
@@ -3072,6 +3407,11 @@ mod contract {
             token: Address,
             period_secs: u64,
         ) -> Result<i128, Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&subscriber, &token],
+                Error::InvalidAddress,
+            )?;
             let now = env.ledger().timestamp();
             let len = Self::index_len(&env, DataKey::SubscriberMandateCount(subscriber.clone()));
             let ids = Self::index_page(&env, len, 0, MAX_PAGE, |i| {
@@ -3083,7 +3423,11 @@ mod contract {
                 let Some(m) = Self::read_mandate_opt(&env, id) else {
                     continue;
                 };
-                if m.token != token || !super::lifecycle::active_at(&m, now) || m.period == 0 {
+                if m.token != token
+                    || !super::lifecycle::active_at(&m, now)
+                    || !super::lifecycle::ledger_active(&m, env.ledger().sequence())
+                    || m.period == 0
+                {
                     continue;
                 }
                 // Integer math only, truncated downwards: a subscriber who plans
@@ -3216,6 +3560,7 @@ mod contract {
             mandate_id: u64,
             max_charges: u32,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &subscriber, Error::InvalidAddress)?;
             subscriber.require_auth();
 
             let mut mandate = Self::read_mandate(&env, mandate_id)?;
@@ -3376,6 +3721,7 @@ mod contract {
         /// # Role
         /// **admin** (#424).
         pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &new_admin, Error::InvalidAddress)?;
             let current: Address = Self::admin(env.clone())?;
             current.require_auth();
 
@@ -3402,6 +3748,7 @@ mod contract {
         /// or [`Error::NotPendingAdmin`] if `new_admin` is not the proposed
         /// successor.
         pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &new_admin, Error::InvalidAddress)?;
             new_admin.require_auth();
 
             let pending: Address = env
@@ -3458,6 +3805,7 @@ mod contract {
             discount_bps: u32,
             discount_charges: u32,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             if i128::from(discount_bps) >= BPS_DENOMINATOR {
@@ -3505,6 +3853,8 @@ mod contract {
         /// and the vault must be unable to cover the charge (balance < amount).
         /// On success the mandate transitions to `PastDue` and the timestamp is
         /// recorded. A subsequent successful `charge` restores `Active`.
+        /// Returns [`Error::NotYetActive`] before the mandate's `start_ledger`
+        /// (#508).
         pub fn mark_past_due(env: Env, mandate_id: u64) -> Result<(), Error> {
             let mut mandate = Self::read_mandate(&env, mandate_id)?;
 
@@ -3519,14 +3869,21 @@ mod contract {
             if !super::lifecycle::active_at(&mandate, now) {
                 return Err(Error::NotPastDue);
             }
+            if !super::lifecycle::ledger_active(&mandate, env.ledger().sequence()) {
+                return Err(Error::NotYetActive);
+            }
             if now < mandate.next_charge {
                 return Err(Error::NotPastDue);
             }
 
-            // Verify the vault cannot currently cover the charge.
+            // Verify the vault cannot currently cover the charge, including
+            // any still-unpaid one-time setup fee (#217).
             let vault_addr: Address = Self::cfg_address(&env, DataKey::Vault)?;
             let vault = VaultClient::new(&env, &vault_addr);
-            let charge_amount = Self::effective_charge_amount(&env, &mandate);
+            let pending_setup_fee = Self::read_setup_fee(&env, mandate_id);
+            let charge_amount = Self::effective_charge_amount(&env, &mandate)
+                .checked_add(pending_setup_fee)
+                .ok_or(Error::AmountOverflow)?;
             if vault.can_debit(
                 &mandate.subscriber,
                 &mandate.token,
@@ -3596,6 +3953,7 @@ mod contract {
             }
 
             mandate.status = MandateStatus::Cancelled;
+            Self::close_merchant_slot(&env, &mandate);
             Self::write_mandate(&env, &mandate);
             Self::plan_open_dec(&env, mandate.plan_id);
 
@@ -3644,6 +4002,7 @@ mod contract {
             mandate_id: u64,
             amount: i128,
         ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
             merchant.require_auth();
 
             let mandate = Self::read_mandate(&env, mandate_id)?;
@@ -3827,6 +4186,7 @@ mod contract {
                     p.remove(&DataKey::PastDueSince(mandate_id));
                 }
                 mandate.status = MandateStatus::Cancelled;
+                Self::close_merchant_slot(env, &mandate);
                 Self::plan_open_dec(env, plan_id);
                 Self::write_mandate(env, &mandate);
 
@@ -3905,6 +4265,35 @@ mod contract {
         fn read_plan_minimum_commitment(env: &Env, registry: &Address, plan_id: u64) -> u32 {
             match PlanRegistryClient::new(env, registry).try_plan_minimum_commitment(&plan_id) {
                 Ok(Ok(periods)) => periods,
+                _ => 0,
+            }
+        }
+
+        /// The plan's expiry ledger (#479), or `None` when it never expires.
+        /// Callers read the plan first, so the plan is known to exist: a
+        /// failure here means the registry predates `plan_expiry_ledger`,
+        /// which is read as no expiry so the two contracts can be upgraded
+        /// in either order.
+        fn read_plan_expiry_ledger(env: &Env, registry: &Address, plan_id: u64) -> Option<u32> {
+            match PlanRegistryClient::new(env, registry).try_plan_expiry_ledger(&plan_id) {
+                Ok(Ok(expiry)) => expiry,
+                _ => None,
+            }
+        }
+
+        /// Read plan terms that were added after older registries were
+        /// deployed. A registry without these getters has no stored value, so
+        /// treat the setting as disabled until that registry is upgraded.
+        fn read_plan_trial_period(env: &Env, registry: &Address, plan_id: u64) -> u64 {
+            match PlanRegistryClient::new(env, registry).try_plan_trial_period(&plan_id) {
+                Ok(Ok(trial_period_secs)) => trial_period_secs,
+                _ => 0,
+            }
+        }
+
+        fn read_plan_setup_fee(env: &Env, registry: &Address, plan_id: u64) -> i128 {
+            match PlanRegistryClient::new(env, registry).try_plan_setup_fee(&plan_id) {
+                Ok(Ok(setup_fee)) => setup_fee,
                 _ => 0,
             }
         }
@@ -4084,6 +4473,7 @@ mod contract {
                     amount: legacy.amount,
                     period: legacy.period,
                 },
+                start_ledger: None,
             }
         }
 
@@ -4115,6 +4505,40 @@ mod contract {
         fn write_retry_window(env: &Env, id: u64, ledgers: u32) {
             let key = DataKey::MandateRetryWindow(id);
             env.storage().persistent().set(&key, &ledgers);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+        }
+
+        /// Free trial length in seconds frozen into a mandate (#217). Missing
+        /// means zero: no trial.
+        fn read_trial_period(env: &Env, id: u64) -> u64 {
+            env.storage()
+                .persistent()
+                .get(&DataKey::MandateTrialPeriod(id))
+                .unwrap_or(0)
+        }
+
+        fn write_trial_period(env: &Env, id: u64, trial_period_secs: u64) {
+            let key = DataKey::MandateTrialPeriod(id);
+            env.storage().persistent().set(&key, &trial_period_secs);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+        }
+
+        /// One-time setup fee still owed by a mandate (#217). Missing means
+        /// zero: none was configured or it has already been paid.
+        fn read_setup_fee(env: &Env, id: u64) -> i128 {
+            env.storage()
+                .persistent()
+                .get(&DataKey::MandateSetupFee(id))
+                .unwrap_or(0)
+        }
+
+        fn write_setup_fee(env: &Env, id: u64, setup_fee: i128) {
+            let key = DataKey::MandateSetupFee(id);
+            env.storage().persistent().set(&key, &setup_fee);
             env.storage()
                 .persistent()
                 .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
@@ -4265,11 +4689,19 @@ mod contract {
                 let moved_key = DataKey::SubscriberMandate(subscriber.clone(), position);
                 storage.set(&moved_key, &moved_id);
                 storage.extend_ttl(&moved_key, PERSIST_THRESHOLD, PERSIST_BUMP);
-                if storage
-                    .get::<_, Address>(&DataKey::PendingMandateOwner(moved_id))
-                    .is_some()
-                {
-                    Self::write_pending_position(env, moved_id, position);
+                // A proposal for the mandate that moved must follow it to its
+                // new position, in whichever form it was stored (#445).
+                if let Some(pending) = Self::read_pending_transfer(env, moved_id) {
+                    if pending.packed {
+                        Self::write_pending_transfer(
+                            env,
+                            moved_id,
+                            &pending.new_subscriber,
+                            position,
+                        );
+                    } else {
+                        Self::write_pending_position(env, moved_id, position);
+                    }
                 }
             }
 
@@ -4288,12 +4720,47 @@ mod contract {
                 .remove(&DataKey::FirstFailedCharge(mandate_id));
         }
 
-        fn write_pending_owner(env: &Env, mandate_id: u64, owner: &Address) {
+        /// Store a pending ownership transfer as one entry (#445).
+        fn write_pending_transfer(
+            env: &Env,
+            mandate_id: u64,
+            new_subscriber: &Address,
+            subscriber_position: u32,
+        ) {
             let key = DataKey::PendingMandateOwner(mandate_id);
-            env.storage().persistent().set(&key, owner);
+            env.storage().persistent().set(
+                &key,
+                &PendingMandateTransfer {
+                    new_subscriber: new_subscriber.clone(),
+                    subscriber_position,
+                },
+            );
             env.storage()
                 .persistent()
                 .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+        }
+
+        /// The pending ownership transfer for `mandate_id`, in either stored
+        /// form (#445): one `PendingMandateTransfer` entry, or the two-entry
+        /// form written before it (the address under `PendingMandateOwner`,
+        /// the position under `PendingSubscriberPosition`). A packed proposal
+        /// costs one read; only a pre-#445 one reads the second entry.
+        fn read_pending_transfer(env: &Env, mandate_id: u64) -> Option<super::PendingTransfer> {
+            let p = env.storage().persistent();
+            let raw: Val = p.get(&DataKey::PendingMandateOwner(mandate_id))?;
+            if let Ok(packed) = PendingMandateTransfer::try_from_val(env, &raw) {
+                return Some(super::PendingTransfer {
+                    new_subscriber: packed.new_subscriber,
+                    subscriber_position: Some(packed.subscriber_position),
+                    packed: true,
+                });
+            }
+            let new_subscriber = Address::try_from_val(env, &raw).ok()?;
+            Some(super::PendingTransfer {
+                new_subscriber,
+                subscriber_position: p.get(&DataKey::PendingSubscriberPosition(mandate_id)),
+                packed: false,
+            })
         }
 
         fn write_pending_position(env: &Env, mandate_id: u64, position: u32) {
@@ -4304,13 +4771,18 @@ mod contract {
                 .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
         }
 
-        fn remove_pending_owner(env: &Env, mandate_id: u64) {
+        /// Remove a pending transfer. A packed one is a single entry; a pre-#445
+        /// one also has its position entry. Pass `packed = false` when the form
+        /// is unknown, to remove both.
+        fn remove_pending_transfer(env: &Env, mandate_id: u64, packed: bool) {
             env.storage()
                 .persistent()
                 .remove(&DataKey::PendingMandateOwner(mandate_id));
-            env.storage()
-                .persistent()
-                .remove(&DataKey::PendingSubscriberPosition(mandate_id));
+            if !packed {
+                env.storage()
+                    .persistent()
+                    .remove(&DataKey::PendingSubscriberPosition(mandate_id));
+            }
         }
 
         /// Count of currently-open mandates against a plan, checked each sign-up
@@ -4423,6 +4895,7 @@ mod contract {
                 };
                 if mandate.token != *token
                     || !super::lifecycle::active_at(&mandate, now)
+                    || !super::lifecycle::ledger_active(&mandate, env.ledger().sequence())
                     || mandate.period == 0
                 {
                     continue;
@@ -4457,7 +4930,12 @@ mod contract {
         /// mandates against a merchant's plan until the list outgrew Soroban's
         /// entry size limit, after which every new subscription to that merchant
         /// would fail.
-        fn index_push(env: &Env, count_key: DataKey, slot: impl Fn(u32) -> DataKey, id: u64) {
+        fn index_push(
+            env: &Env,
+            count_key: DataKey,
+            slot: impl Fn(u32) -> DataKey,
+            id: u64,
+        ) -> u32 {
             let len = Self::index_len(env, count_key.clone());
             let slot_key = slot(len);
             let p = env.storage().persistent();
@@ -4465,6 +4943,68 @@ mod contract {
             p.extend_ttl(&slot_key, PERSIST_THRESHOLD, PERSIST_BUMP);
             p.set(&count_key, &len.saturating_add(1));
             p.extend_ttl(&count_key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            len
+        }
+
+        /// The word of `merchant`'s closed-position bitmask (#444) that covers
+        /// `position`, and the bit for it within that word.
+        fn closed_slot_bit(merchant: &Address, position: u32) -> (DataKey, u64) {
+            (
+                DataKey::MerchantClosedSlots(merchant.clone(), position / CLOSED_SLOT_WORD_BITS),
+                1u64 << (position % CLOSED_SLOT_WORD_BITS),
+            )
+        }
+
+        /// Mark a cancelled mandate's position in its merchant's index closed
+        /// (#444), so `due_mandates` and `extend_merchant_mandates_ttl` skip it
+        /// without reading its slot or the mandate. The slot itself is left as
+        /// written: it still holds the bare id, so `merchant_mandates` and any
+        /// older code read it unchanged.
+        ///
+        /// A mandate opened before #444 has no recorded position and is left
+        /// alone: it is still read, and still never reported due. The slot is
+        /// checked to list this mandate before its bit is set, so a wrong
+        /// position can never hide a live mandate.
+        fn close_merchant_slot(env: &Env, mandate: &Mandate) {
+            let p = env.storage().persistent();
+            let position_key = DataKey::MandateMerchantSlot(mandate.id);
+            let Some(position) = p.get::<_, u32>(&position_key) else {
+                return;
+            };
+            p.remove(&position_key);
+            let listed = p.get::<_, u64>(&DataKey::MerchantMandate(
+                mandate.merchant.clone(),
+                position,
+            ));
+            if listed != Some(mandate.id) {
+                return;
+            }
+            let (word_key, bit) = Self::closed_slot_bit(&mandate.merchant, position);
+            let word: u64 = p.get(&word_key).unwrap_or(0);
+            p.set(&word_key, &(word | bit));
+            p.extend_ttl(&word_key, PERSIST_THRESHOLD, PERSIST_BUMP);
+        }
+
+        /// Whether `position` in `merchant`'s index is marked closed, reading
+        /// each bitmask word at most once per scan: `cache` holds the word
+        /// index and value last read.
+        fn slot_is_closed(
+            env: &Env,
+            merchant: &Address,
+            position: u32,
+            cache: &mut Option<(u32, u64)>,
+        ) -> bool {
+            let word = position / CLOSED_SLOT_WORD_BITS;
+            let mask = match *cache {
+                Some((cached, mask)) if cached == word => mask,
+                _ => {
+                    let (word_key, _) = Self::closed_slot_bit(merchant, position);
+                    let mask = env.storage().persistent().get(&word_key).unwrap_or(0);
+                    *cache = Some((word, mask));
+                    mask
+                }
+            };
+            mask & (1u64 << (position % CLOSED_SLOT_WORD_BITS)) != 0
         }
 
         fn index_page(
@@ -4484,6 +5024,19 @@ mod contract {
             out
         }
     }
+}
+
+/// Positions covered by one `MerchantClosedSlots` bitmask word (#444).
+const CLOSED_SLOT_WORD_BITS: u32 = 64;
+
+/// A pending ownership transfer as read from storage, in either form (#445).
+/// Internal only: never stored, never returned.
+struct PendingTransfer {
+    new_subscriber: Address,
+    /// `None` only for a pre-#445 proposal whose position entry is missing.
+    subscriber_position: Option<u32>,
+    /// Whether it was stored as one `PendingMandateTransfer` entry.
+    packed: bool,
 }
 
 pub use contract::{Subscription, SubscriptionClient};

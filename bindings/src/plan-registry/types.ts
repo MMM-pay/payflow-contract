@@ -7,147 +7,169 @@ export const Error = {
   /**
    * The contract has already been initialized.
    */
-  1001 : { message: "AlreadyInitialized" },
+  101 : { message: "AlreadyInitialized" },
   /**
    * The contract or its subscription address has not been initialized.
    */
-  1002 : { message: "NotInitialized" },
+  102 : { message: "NotInitialized" },
   /**
    * The requested plan ID does not exist in storage.
    */
-  1003 : { message: "PlanNotFound" },
+  103 : { message: "PlanNotFound" },
   /**
    * The caller is not the merchant that owns the plan.
    */
-  1004 : { message: "NotPlanOwner" },
+  104 : { message: "NotPlanOwner" },
   /**
    * The plan amount must be positive.
    */
-  1005 : { message: "InvalidAmount" },
+  105 : { message: "InvalidAmount" },
   /**
    * The billing period must be at least `MIN_PERIOD`.
    */
-  1006 : { message: "InvalidPeriod" },
+  106 : { message: "InvalidPeriod" },
   /**
    * The plan name exceeds `MAX_NAME_LEN` bytes.
    */
-  1007 : { message: "NameTooLong" },
+  107 : { message: "NameTooLong" },
   /**
    * A getter found no profile for the merchant.
    */
-  1008 : { message: "ProfileNotFound" },
+  108 : { message: "ProfileNotFound" },
   /**
    * `set_profile` was given a name longer than `MAX_NAME_LEN` bytes.
    */
-  1009 : { message: "ProfileNameTooLong" },
+  109 : { message: "ProfileNameTooLong" },
   /**
    * `set_profile` was given a URL longer than `MAX_URL_LEN` bytes.
    */
-  1010 : { message: "ProfileUrlTooLong" },
+  110 : { message: "ProfileUrlTooLong" },
   /**
    * `create_plan` was given a keeper tip above `MAX_KEEPER_BPS`.
    */
-  1011 : { message: "KeeperBpsTooHigh" },
+  111 : { message: "KeeperBpsTooHigh" },
   /**
    * `set_successor` was given a plan that does not exist.
    */
-  1012 : { message: "SuccessorNotFound" },
+  112 : { message: "SuccessorNotFound" },
   /**
    * A plan cannot be its own successor.
    */
-  1013 : { message: "SelfSuccessor" },
+  113 : { message: "SelfSuccessor" },
   /**
    * The replacement plan has no accepted token in common with the plan it
    * replaces, so a subscriber cannot carry its mandate token to it.
    */
-  1014 : { message: "SuccessorTokenMismatch" },
+  114 : { message: "SuccessorTokenMismatch" },
   /**
    * `create_plan` was given a description longer than
    * `MAX_DESCRIPTION_LEN` bytes.
    */
-  1015 : { message: "DescriptionTooLong" },
+  115 : { message: "DescriptionTooLong" },
   /**
    * `set_plan_name` was given a name longer than `MAX_NAME_LEN` bytes.
    */
-  1016 : { message: "PlanNameTooLong" },
+  116 : { message: "PlanNameTooLong" },
   /**
    * `create_plan` was given a terms URI longer than `MAX_TERMS_LEN` bytes.
    */
-  1017 : { message: "UriTooLong" },
+  117 : { message: "UriTooLong" },
   /**
    * `create_plan` was given a referral rate above `MAX_REFERRAL_BPS`.
    */
-  1018 : { message: "ReferralBpsTooHigh" },
+  118 : { message: "ReferralBpsTooHigh" },
   /**
    * `create_plan` was given an amount below `MIN_CHARGE_AMOUNT`.
    */
-  1019 : { message: "AmountTooLow" },
+  119 : { message: "AmountTooLow" },
   /**
    * `accept_plan_owner` was called for a plan with no pending ownership
    * proposal, or after the proposal was already accepted.
    */
-  1020 : { message: "PendingOwnershipNotFound" },
+  120 : { message: "PendingOwnershipNotFound" },
   /**
    * The address accepting ownership is not the one the current owner
    * proposed in `propose_plan_owner`.
    */
-  1021 : { message: "NotPendingOwner" },
+  121 : { message: "NotPendingOwner" },
   /**
    * `create_plans` was given no plans.
    */
-  1022 : { message: "EmptyBatch" },
+  122 : { message: "EmptyBatch" },
   /**
    * `create_plans` was given more plans than `MAX_BATCH_PLANS`.
    */
-  1023 : { message: "BatchTooLarge" },
+  123 : { message: "BatchTooLarge" },
   /**
    * The next plan ID cannot be represented: the counter is at `u64::MAX`,
    * or a batch would carry it past `u64::MAX`. No plan is written.
    */
-  1024 : { message: "PlanIdOverflow" },
+  124 : { message: "PlanIdOverflow" },
   /**
    * `accept_admin` was called with no pending admin handover, or after the
    * proposal was already accepted (#238).
    */
-  1025 : { message: "PendingAdminNotFound" },
+  125 : { message: "PendingAdminNotFound" },
   /**
    * The address accepting the admin role is not the one the current admin
    * proposed in `propose_admin` (#238).
    */
-  1026 : { message: "NotPendingAdmin" },
+  126 : { message: "NotPendingAdmin" },
   /**
    * A configured token address is zero/burn or otherwise invalid (#235).
+   *
+   * Every entry point that takes an `Address` and returns a `Result`
+   * refuses the zero account and contract addresses with this, as does a
+   * plan payout (#442).
    */
-  1027 : { message: "InvalidAddress" },
+  127 : { message: "InvalidAddress" },
   /**
    * The plan token address is a reserved Payflow contract address.
    */
-  1028 : { message: "InvalidToken" },
+  128 : { message: "InvalidToken" },
   /**
    * `create_plan` was given no accepted tokens or listed a token more than
    * once.
    */
-  1029 : { message: "InvalidAcceptedTokens" },
+  129 : { message: "InvalidAcceptedTokens" },
   /**
    * A plan was given more than `MAX_CATEGORIES` category tags (#434).
    */
-  1030 : { message: "TooManyCategories" },
+  130 : { message: "TooManyCategories" },
   /**
    * A category tag is empty, longer than `MAX_CATEGORY_LEN` bytes,
    * contains a character other than an ASCII letter, digit or hyphen, or
    * appears twice on the same plan (#434).
    */
-  1031 : { message: "InvalidCategory" },
+  131 : { message: "InvalidCategory" },
   /**
    * `set_plan_pre_charge_notice` was given more than
    * `MAX_PRE_CHARGE_NOTICE_LEDGERS` (#437).
    */
-  1032 : { message: "PreChargeNoticeTooLong" },
+  132 : { message: "PreChargeNoticeTooLong" },
   /**
    * `delete_plan` could not cancel the plan's mandates because the call to
    * the configured subscription contract failed (#428). Nothing is deleted.
    */
-  1033 : { message: "SubscriptionCallFailed" }
+  133 : { message: "SubscriptionCallFailed" },
+  /**
+   * `set_plan_expiry` was given an expiry ledger that is not in the future
+   * (#479).
+   */
+  134 : { message: "InvalidExpiryLedger" },
+  /**
+   * A plan setup fee is negative or overflows when added to its charge (#217).
+   */
+  135 : { message: "InvalidSetupFee" },
+  /**
+   * `accept_merchant_owner` was called without a pending catalogue-ownership
+   * proposal (#219).
+   */
+  136 : { message: "MerchantOwnerProposalNotFound" },
+  /**
+   * The accepting address is not the proposed merchant owner (#219).
+   */
+  137 : { message: "NotPendingMerchantOwner" }
 }
 
 /**
@@ -242,9 +264,17 @@ export interface PlanParams {
    */
   retry_window_ledgers: number | null;
   /**
+   * One-time setup fee added to the first charge (#217). `0` means none.
+   */
+  setup_fee: bigint;
+  /**
    * Link to the plan's terms, at most `MAX_TERMS_LEN` bytes.
    */
   terms_uri: string;
+  /**
+   * Free trial length in seconds (#217). `0` means no trial.
+   */
+  trial_period_secs: bigint;
 }
 
 /**
@@ -285,6 +315,30 @@ export interface PlanListing {
    * Billing period in seconds.
    */
   period: bigint;
+}
+
+/**
+ * Hashes of a plan's off-chain presentation metadata (#474): the display
+ * name, description and image a frontend shows for the plan, pinned by
+ * their SHA-256 digests so a subscriber can check that what they are shown
+ * is what the merchant published. Each hash is optional and fixed at 32
+ * bytes, so the stored entry is bounded however large the off-chain
+ * content is. The contract stores and announces the hashes only; it does
+ * not fetch or verify the content behind them.
+ */
+export interface PlanMetadata {
+  /**
+   * SHA-256 of the plan's description, if the merchant published one.
+   */
+  description_hash: Uint8Array | null;
+  /**
+   * SHA-256 of the plan's image, if the merchant published one.
+   */
+  image_hash: Uint8Array | null;
+  /**
+   * SHA-256 of the plan's display name, if the merchant published one.
+   */
+  name_hash: Uint8Array | null;
 }
 
 /**
@@ -377,6 +431,14 @@ export interface PlanCreatedEvent {
      * before it is flagged (#343). `None` means the plan has no retry window.
      */
     retry_window_ledgers?: number | null;
+    /**
+     * Free trial length in seconds (#217). `0` means no trial.
+     */
+    trial_period_secs?: bigint;
+    /**
+     * One-time setup fee added to the first charge (#217). `0` means none.
+     */
+    setup_fee?: bigint;
   };
 }
 
@@ -400,6 +462,32 @@ export interface PlanDeletedEvent {
      * mandate on the plan is cancelled.
      */
     remaining?: number;
+  };
+}
+
+/**
+ * Emitted once, on the first successful `get_plan` at or after a plan's
+ * expiry ledger (#479), so indexers learn the plan has expired even though
+ * no transaction marks the moment itself. A subscribe attempt against the
+ * expired plan is rejected and rolled back, so it cannot carry this event;
+ * the next successful read emits it. Mandates opened before the expiry are
+ * unaffected and keep charging.
+ */
+export interface PlanExpiredEvent {
+  name: "PlanExpired";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan that has expired.
+     */
+    plan_id: bigint;
+    /**
+     * Ledger sequence at which the plan stopped accepting new subscribers.
+     */
+    expiry_ledger?: number;
   };
 }
 
@@ -435,6 +523,29 @@ export interface PlansCreatedEvent {
 }
 
 /**
+ * Emitted when a merchant sets, moves or clears a plan's expiry ledger
+ * (#479). `None` means the plan no longer expires.
+ */
+export interface PlanExpirySetEvent {
+  name: "PlanExpirySet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose expiry changed.
+     */
+    plan_id: bigint;
+    /**
+     * Ledger sequence at which the plan stops accepting new subscribers,
+     * or `None` when the expiry was cleared.
+     */
+    expiry_ledger?: number | null;
+  };
+}
+
+/**
  * Emitted when a merchant sets or updates its self-declared profile. The
  * profile is not verified by the contract.
  */
@@ -453,6 +564,28 @@ export interface ProfileUpdatedEvent {
      * Website or terms URL of the merchant.
      */
     url?: string;
+  };
+}
+
+/**
+ * Emitted when a merchant changes a plan's one-time setup fee (#217). Only
+ * mandates opened after the change get the new fee.
+ */
+export interface PlanSetupFeeSetEvent {
+  name: "PlanSetupFeeSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose setup fee changed.
+     */
+    plan_id: bigint;
+    /**
+     * New one-time setup fee in the token's smallest unit. `0` disables it.
+     */
+    setup_fee?: bigint;
   };
 }
 
@@ -569,6 +702,59 @@ export interface PlanGracePeriodSetEvent {
 }
 
 /**
+ * Emitted when a merchant changes a plan's free trial length (#217). Only
+ * mandates opened after the change get the new trial.
+ */
+export interface PlanTrialPeriodSetEvent {
+  name: "PlanTrialPeriodSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose trial length changed.
+     */
+    plan_id: bigint;
+    /**
+     * New free trial length in seconds. `0` disables the trial.
+     */
+    trial_period_secs?: bigint;
+  };
+}
+
+/**
+ * Emitted when a merchant publishes or replaces a plan's metadata hashes
+ * (#474), carrying the complete new set so an indexer needs no follow-up
+ * read. A `None` hash means that piece of metadata is not published.
+ */
+export interface PlanMetadataUpdatedEvent {
+  name: "PlanMetadataUpdated";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose metadata changed.
+     */
+    plan_id: bigint;
+    /**
+     * SHA-256 of the plan's display name, if published.
+     */
+    name_hash?: Uint8Array | null;
+    /**
+     * SHA-256 of the plan's description, if published.
+     */
+    description_hash?: Uint8Array | null;
+    /**
+     * SHA-256 of the plan's image, if published.
+     */
+    image_hash?: Uint8Array | null;
+  };
+}
+
+/**
  * Emitted when a merchant allows or forbids partial charges on a plan (#429).
  */
 export interface PlanPartialChargeSetEvent {
@@ -586,6 +772,29 @@ export interface PlanPartialChargeSetEvent {
      * Whether a charge may settle for less than the full price.
      */
     allow_partial_charge?: boolean;
+  };
+}
+
+/**
+ * Emitted when a merchant sets, changes or removes a plan's seat cap (#214).
+ * Only sign-ups after the change are checked against the new cap; mandates
+ * that are already open are never closed by it.
+ */
+export interface PlanMaxSubscribersSetEvent {
+  name: "PlanMaxSubscribersSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose seat cap changed.
+     */
+    plan_id: bigint;
+    /**
+     * Most mandates that may be open at once. `0` means unlimited.
+     */
+    max_subscribers?: number;
   };
 }
 
@@ -836,5 +1045,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanRenamedEvent | PlansCreatedEvent | ProfileUpdatedEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanPartialChargeSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
+    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
     

@@ -93,6 +93,17 @@ pub enum DataKey {
     /// The n-th mandate upgraded onto a plan (0-based). May list a mandate
     /// that has since moved on, or list one twice.
     PlanMoved(u64, u32),
+    /// Position of a mandate in its merchant's `MerchantMandate` index,
+    /// recorded at sign-up (#444) so cancelling can mark that position closed.
+    /// Removed once it is. Absent for mandates opened before #444.
+    MandateMerchantSlot(u64),
+    /// Bitmask of cancelled positions in a merchant's `MerchantMandate` index
+    /// (#444): bit `p % 64` of word `p / 64` is set once the mandate at
+    /// position `p` is cancelled, so `due_mandates` skips it without reading
+    /// its slot or the mandate. A separate entry rather than a rewritten slot,
+    /// so every slot keeps the bare `u64` id older code reads. Missing means
+    /// no position in that word is marked.
+    MerchantClosedSlots(Address, u32),
     /// Address holding the operator role (#424). Missing means none.
     Operator,
     /// Most mandates one `charge_batch` may take, set by the operator (#424).
@@ -105,4 +116,11 @@ pub enum DataKey {
     /// Fewest ledgers between scheduling a fee change and it taking effect,
     /// set at deploy time (#426). Missing means `DEFAULT_MIN_FEE_DELAY`.
     MinFeeDelay,
+    /// Free trial length in seconds frozen into a mandate at sign-up (#217).
+    /// Missing means zero. Appended last so earlier variants keep their
+    /// serialized indices.
+    MandateTrialPeriod(u64),
+    /// One-time setup fee frozen into a mandate at sign-up (#217), in the
+    /// token's smallest unit. Missing means zero or already paid.
+    MandateSetupFee(u64),
 }

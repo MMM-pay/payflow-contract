@@ -7,154 +7,186 @@ export const Error = {
   /**
    * The contract has already been initialized.
    */
-  3001 : { message: "AlreadyInitialized" },
+  201 : { message: "AlreadyInitialized" },
   /**
    * The contract has not been initialized with an admin.
    */
-  3002 : { message: "NotInitialized" },
+  202 : { message: "NotInitialized" },
   /**
    * An amount was zero or negative, or an invalid parameter was given.
    */
-  3003 : { message: "InvalidAmount" },
+  203 : { message: "InvalidAmount" },
   /**
    * The user's spendable vault balance is insufficient for the requested amount.
    */
-  3004 : { message: "InsufficientBalance" },
+  204 : { message: "InsufficientBalance" },
   /**
    * No subscription contract address has been configured.
    */
-  3005 : { message: "SubscriptionNotSet" },
+  205 : { message: "SubscriptionNotSet" },
   /**
    * The allowlist is enabled and this token is not on it. Deposits of
    * unlisted tokens are rejected; withdrawals never are.
    */
-  3006 : { message: "TokenNotAllowed" },
+  206 : { message: "TokenNotAllowed" },
   /**
    * The deposit would take the subscriber's balance for this token above
    * the cap the admin set. A cap of 0 means unlimited, so this error only
    * fires while a cap is in force. Withdrawals are never blocked.
    */
-  3007 : { message: "DepositCapExceeded" },
+  207 : { message: "DepositCapExceeded" },
   /**
    * The subscriber has not opted in to allowance top-up for this mandate.
    * Allowance fallback is disabled by default and must be enabled per subscriber.
    */
-  3008 : { message: "AllowanceNotEnabled" },
+  208 : { message: "AllowanceNotEnabled" },
   /**
    * The shortfall could not be covered by the SEP-41 allowance granted to the vault,
    * either because the allowance is too small or the subscriber never granted one.
    */
-  3009 : { message: "AllowanceInsufficient" },
+  209 : { message: "AllowanceInsufficient" },
   /**
    * The SEP-41 allowance granted to the vault has expired (its expiration ledger has passed).
    */
-  3010 : { message: "AllowanceExpired" },
+  210 : { message: "AllowanceExpired" },
   /**
    * An amount calculation would overflow `i128`. `debit_split` rejects a
    * wrapped total rather than under-charging; `top_up_target` rejects a
    * wrapped funding target rather than reporting an incorrect shortfall.
    */
-  3011 : { message: "AmountOverflow" },
+  211 : { message: "AmountOverflow" },
   /**
    * The debit would take the user over their per-window spend limit.
    * New variants go at the end so existing codes keep their numbers.
    */
-  3012 : { message: "SpendLimitExceeded" },
+  212 : { message: "SpendLimitExceeded" },
   /**
    * `set_spend_limit` was given a positive amount with a zero window.
    */
-  3013 : { message: "InvalidWindow" },
+  213 : { message: "InvalidWindow" },
   /**
    * `set_reserve` would earmark more than the subscriber's balance for
    * this token across all of their mandates (#295).
    */
-  3014 : { message: "ReserveExceedsBalance" },
+  214 : { message: "ReserveExceedsBalance" },
   /**
    * The (user, token) pair has reached the per-window limit on
    * deposit/withdraw operations (#314). The limit bounds rapid cycling that
    * repeatedly rewrites balances and emits events; it resets when the
    * window rolls over.
    */
-  3015 : { message: "RateLimitExceeded" },
+  215 : { message: "RateLimitExceeded" },
   /**
    * A token transfer did not move exactly the requested amount, so the
    * token is not safe for the vault's exact-amount accounting (for example
    * a fee-on-transfer token). The whole operation is rolled back.
    */
-  3016 : { message: "UnexpectedTransferAmount" },
+  216 : { message: "UnexpectedTransferAmount" },
   /**
    * A transfer destination is the zero/unset address: the all-zero contract
    * or account strkey. Sending funds there would burn them (#236).
+   *
+   * Every entry point that takes an `Address` and returns a `Result`
+   * refuses the zero addresses with this (#442), except
+   * `set_token_allowed`, which keeps its `InvalidAddress`.
    */
-  3017 : { message: "ZeroAddress" },
+  217 : { message: "ZeroAddress" },
   /**
    * The reserve would take the subscriber's total reserve above the cap the
    * vault was deployed with (#348). A minimum free balance therefore stays
    * withdrawable no matter how many mandates the subscriber reserves for.
    */
-  3018 : { message: "ReserveCapExceeded" },
+  218 : { message: "ReserveCapExceeded" },
   /**
    * `__constructor` was given a reserve cap above 10,000 basis points
    * (100% of the balance), which is not a meaningful cap (#348).
    */
-  3019 : { message: "InvalidReserveCap" },
+  219 : { message: "InvalidReserveCap" },
   /**
    * `accept_admin` was called with no pending admin handover, or after the
    * proposal was already accepted (#238).
    */
-  3020 : { message: "PendingAdminNotFound" },
+  220 : { message: "PendingAdminNotFound" },
   /**
    * The address accepting the admin role is not the one the current admin
    * proposed in `propose_admin` (#238).
    */
-  3021 : { message: "NotPendingAdmin" },
+  221 : { message: "NotPendingAdmin" },
   /**
    * A configured address is the contract itself or otherwise invalid for
    * this role (#282).
    */
-  3022 : { message: "InvalidAddress" },
+  222 : { message: "InvalidAddress" },
   /**
    * `balances` was given more than 20 tokens in a single call (#38).
    */
-  3023 : { message: "TooManyTokens" },
+  223 : { message: "TooManyTokens" },
   /**
    * A bulk reserve update contains no entries.
    */
-  3024 : { message: "EmptyReserveBatch" },
+  224 : { message: "EmptyReserveBatch" },
   /**
    * A bulk reserve update exceeds `MAX_RESERVE_UPDATES`.
    */
-  3025 : { message: "ReserveBatchTooLarge" },
+  225 : { message: "ReserveBatchTooLarge" },
   /**
    * A bulk reserve update contains the same mandate more than once.
    */
-  3026 : { message: "DuplicateReserve" },
+  226 : { message: "DuplicateReserve" },
   /**
    * A `withdraw` or `withdraw_to` would leave the subscriber's balance for
    * the token below the admin-configured minimum (#432). `withdraw_all`,
    * the deliberate full exit, is not subject to the minimum.
    */
-  3027 : { message: "BelowMinBalance" },
+  227 : { message: "BelowMinBalance" },
   /**
    * `deposit_for` was called by an account that is not the subscriber's
    * designated operator (#431).
    */
-  3028 : { message: "NotOperator" },
+  228 : { message: "NotOperator" },
   /**
    * The `admin` passed to an admin entry point is not the configured
    * admin (#432).
    */
-  3029 : { message: "NotAdmin" },
+  229 : { message: "NotAdmin" },
   /**
    * `remove_withdrawal_cosigner` was called for a subscriber who has no
    * co-signer (#433).
    */
-  3030 : { message: "CosignerNotSet" },
+  230 : { message: "CosignerNotSet" },
   /**
    * `__constructor` was given a cooldown above `MAX_COOLDOWN_LEDGERS`
    * (#430).
    */
-  3031 : { message: "InvalidCooldown" }
+  231 : { message: "InvalidCooldown" },
+  /**
+   * A cross-vault transfer was attempted between vaults that do not share
+   * the same admin/owner (#485).
+   */
+  232 : { message: "VaultOwnerMismatch" },
+  /**
+   * The source vault of a `credit_from_vault` call is not registered as a
+   * trusted peer vault by the destination vault's admin (#485).
+   */
+  233 : { message: "VaultNotTrusted" },
+  /**
+   * `set_snapshot_interval` was given an interval above
+   * `MAX_SNAPSHOT_INTERVAL_LEDGERS` (#481).
+   */
+  234 : { message: "InvalidSnapshotInterval" },
+  /**
+   * A debit was attempted while the vault is in emergency pause (#204).
+   * Withdrawals stay allowed while paused.
+   */
+  235 : { message: "Paused" },
+  /**
+   * `pause` was called while the vault is already paused (#204).
+   */
+  236 : { message: "AlreadyPaused" },
+  /**
+   * `unpause` was called while the vault is not paused (#204).
+   */
+  237 : { message: "NotPaused" }
 }
 
 /**
@@ -204,6 +236,45 @@ export interface UpgradeRecord {
    * Hash of the new wasm code.
    */
   wasm_hash: Uint8Array;
+}
+
+/**
+ * One recorded balance for a (user, token) pair (#481): the spendable
+ * balance right after the write that took the snapshot, and the ledger
+ * sequence at which it was taken. Snapshots are an audit trail, not
+ * accounting: nothing in the vault reads them back to move funds.
+ */
+export interface BalanceSnapshot {
+  /**
+   * Spendable balance after the write that took the snapshot.
+   */
+  balance: bigint;
+  /**
+   * Ledger sequence at which the snapshot was taken.
+   */
+  ledger: number;
+}
+
+/**
+ * A subscriber's split of their vault balance into committed and free parts.
+ *
+ * `committed` is the total reserved for active mandates — the sum of every
+ * per-mandate reserve for `(user, token)`. A mandate that was cancelled and
+ * had its reserve released with `set_reserve(..., 0)` contributes `0`, so it
+ * is excluded here. `free` is the part left to withdraw, computed with
+ * saturating subtraction so it can never underflow even if `committed` ever
+ * exceeds `balance` (defensive; `set_reserve` keeps `reserved_total <=
+ * balance`).
+ */
+export interface CommittedVsFreeBalance {
+  /**
+   * Balance locked for active mandates: `reserved_total(user, token)`.
+   */
+  committed: bigint;
+  /**
+   * Freely withdrawable balance: `balance.saturating_sub(committed)`.
+   */
+  free: bigint;
 }
 
 /**
@@ -370,6 +441,20 @@ export interface OperatorSetEvent {
 }
 
 /**
+ * Emitted when the admin activates the emergency pause (#204). While paused,
+ * debits are blocked but subscriber withdrawals stay allowed.
+ */
+export interface PausedEventEvent {
+  name: "PausedEvent";
+  data: {
+    /**
+     * Admin that activated the pause.
+     */
+    admin: string;
+  };
+}
+
+/**
  * Emitted when the admin sets the per-token deposit cap of a subscriber.
  */
 export interface DepositCapSetEvent {
@@ -405,6 +490,59 @@ export interface MinBalanceSetEvent {
      * New minimum, in the token's smallest unit. 0 disables it.
      */
     min?: bigint;
+  };
+}
+
+/**
+ * Emitted when the admin deactivates the emergency pause (#204), re-enabling
+ * debits.
+ */
+export interface UnpausedEventEvent {
+  name: "UnpausedEvent";
+  data: {
+    /**
+     * Admin that deactivated the pause.
+     */
+    admin: string;
+  };
+}
+
+/**
+ * Emitted when an owner moves funds between two vault contracts that share
+ * the same admin/owner (#485). The move is one atomic operation authorized
+ * once by `user`.
+ */
+export interface VaultTransferEvent {
+  name: "VaultTransfer";
+  data: {
+    /**
+     * Owner whose balance moved; also the account that authorized the call.
+     */
+    user: string;
+    /**
+     * Token contract address of the transferred asset.
+     */
+    token: string;
+    /**
+     * Vault contract the funds came from.
+     */
+    from_vault: string;
+    /**
+     * Vault contract that received and credited the funds.
+     */
+    to_vault: string;
+    /**
+     * Amount of tokens moved.
+     */
+    amount?: bigint;
+    /**
+     * Remaining balance of `user` in the source vault.
+     */
+    from_balance?: bigint;
+    /**
+     * Updated balance of `user` in the destination vault.
+     */
+    to_balance?: bigint;
   };
 }
 
@@ -501,6 +639,43 @@ export interface CooldownWithdrawalEvent {
 }
 
 /**
+ * Emitted when the admin changes how often balance snapshots are taken
+ * (#481). 0 disables snapshots; snapshots already taken stay readable
+ * until they expire.
+ */
+export interface SnapshotIntervalSetEvent {
+  name: "SnapshotIntervalSet";
+  data: {
+    /**
+     * Admin that changed the setting.
+     */
+    admin: string;
+    /**
+     * New minimum ledgers between snapshots of one (user, token) balance.
+     */
+    interval_ledgers?: number;
+  };
+}
+
+/**
+ * Emitted when the admin replaces the vault's token allowlist (#421). An
+ * empty `tokens` list means every token is allowed.
+ */
+export interface TokenAllowlistUpdatedEvent {
+  name: "TokenAllowlistUpdated";
+  data: {
+    /**
+     * Admin that updated the allowlist.
+     */
+    admin: string;
+    /**
+     * Complete list of approved token addresses. Empty allows every token.
+     */
+    tokens?: Array<string>;
+  };
+}
+
+/**
  * Emitted when a subscriber designates, replaces or removes the co-signer
  * whose signature their large withdrawals need (#433).
  */
@@ -561,5 +736,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | DepositCapSetEvent | MinBalanceSetEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | CooldownWithdrawalEvent | WithdrawalCosignerSetEvent | LargeWithdrawalThresholdSetEvent;
+    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | PausedEventEvent | DepositCapSetEvent | MinBalanceSetEvent | UnpausedEventEvent | VaultTransferEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | CooldownWithdrawalEvent | SnapshotIntervalSetEvent | TokenAllowlistUpdatedEvent | WithdrawalCosignerSetEvent | LargeWithdrawalThresholdSetEvent;
     

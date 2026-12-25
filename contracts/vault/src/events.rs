@@ -1,6 +1,6 @@
 //! Events emitted by the vault contract.
 
-use soroban_sdk::{contractevent, Address, BytesN};
+use soroban_sdk::{contractevent, Address, BytesN, Vec};
 
 /// Emitted when a subscriber funds their vault balance.
 #[contractevent]
@@ -16,6 +16,18 @@ pub struct Deposit {
     pub amount: i128,
     /// Updated spendable balance of the subscriber for this token.
     pub balance: i128,
+}
+
+/// Emitted when the admin replaces the vault's token allowlist (#421). An
+/// empty `tokens` list means every token is allowed.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TokenAllowlistUpdated {
+    /// Admin that updated the allowlist.
+    #[topic]
+    pub admin: Address,
+    /// Complete list of approved token addresses. Empty allows every token.
+    pub tokens: Vec<Address>,
 }
 
 /// Emitted when a subscriber's designated operator (for example a custody
@@ -205,6 +217,32 @@ pub struct LargeWithdrawalThresholdSet {
     pub threshold: i128,
 }
 
+/// Emitted when an owner moves funds between two vault contracts that share
+/// the same admin/owner (#485). The move is one atomic operation authorized
+/// once by `user`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VaultTransfer {
+    /// Owner whose balance moved; also the account that authorized the call.
+    #[topic]
+    pub user: Address,
+    /// Token contract address of the transferred asset.
+    #[topic]
+    pub token: Address,
+    /// Vault contract the funds came from.
+    #[topic]
+    pub from_vault: Address,
+    /// Vault contract that received and credited the funds.
+    #[topic]
+    pub to_vault: Address,
+    /// Amount of tokens moved.
+    pub amount: i128,
+    /// Remaining balance of `user` in the source vault.
+    pub from_balance: i128,
+    /// Updated balance of `user` in the destination vault.
+    pub to_balance: i128,
+}
+
 /// Emitted alongside `Withdraw` when a subscriber takes their full balance
 /// back within the cooldown that follows a deposit (#430).
 #[contractevent]
@@ -222,4 +260,37 @@ pub struct CooldownWithdrawal {
     pub released_reserves: i128,
     /// Ledger sequence at which the cooldown would have ended.
     pub cooldown_ends_at: u32,
+}
+
+/// Emitted when the admin changes how often balance snapshots are taken
+/// (#481). 0 disables snapshots; snapshots already taken stay readable
+/// until they expire.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SnapshotIntervalSet {
+    /// Admin that changed the setting.
+    #[topic]
+    pub admin: Address,
+    /// New minimum ledgers between snapshots of one (user, token) balance.
+    pub interval_ledgers: u32,
+}
+
+/// Emitted when the admin activates the emergency pause (#204). While paused,
+/// debits are blocked but subscriber withdrawals stay allowed.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PausedEvent {
+    /// Admin that activated the pause.
+    #[topic]
+    pub admin: Address,
+}
+
+/// Emitted when the admin deactivates the emergency pause (#204), re-enabling
+/// debits.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnpausedEvent {
+    /// Admin that deactivated the pause.
+    #[topic]
+    pub admin: Address,
 }

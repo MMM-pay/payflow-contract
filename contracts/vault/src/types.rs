@@ -49,6 +49,37 @@ pub struct ReserveUpdate {
     pub amount: i128,
 }
 
+/// A subscriber's split of their vault balance into committed and free parts.
+///
+/// `committed` is the total reserved for active mandates — the sum of every
+/// per-mandate reserve for `(user, token)`. A mandate that was cancelled and
+/// had its reserve released with `set_reserve(..., 0)` contributes `0`, so it
+/// is excluded here. `free` is the part left to withdraw, computed with
+/// saturating subtraction so it can never underflow even if `committed` ever
+/// exceeds `balance` (defensive; `set_reserve` keeps `reserved_total <=
+/// balance`).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommittedVsFreeBalance {
+    /// Balance locked for active mandates: `reserved_total(user, token)`.
+    pub committed: i128,
+    /// Freely withdrawable balance: `balance.saturating_sub(committed)`.
+    pub free: i128,
+}
+
+/// One recorded balance for a (user, token) pair (#481): the spendable
+/// balance right after the write that took the snapshot, and the ledger
+/// sequence at which it was taken. Snapshots are an audit trail, not
+/// accounting: nothing in the vault reads them back to move funds.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BalanceSnapshot {
+    /// Ledger sequence at which the snapshot was taken.
+    pub ledger: u32,
+    /// Spendable balance after the write that took the snapshot.
+    pub balance: i128,
+}
+
 /// A single contract upgrade record.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]

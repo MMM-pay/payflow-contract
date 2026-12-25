@@ -7,7 +7,63 @@ change the contract interface.
 
 ## Unreleased
 
+### Added
+
+- **#214: a merchant can change a plan's subscriber cap after publishing it.**
+  `create_plan` already took `max_subscribers`, but nothing could change it
+  later. New merchant entry point `set_plan_max_subscribers` (`0` = unlimited)
+  with event `PlanMaxSubscribersSet`. The subscription contract keeps enforcing
+  the cap with `PlanFull` (334) on every sign-up route and on `upgrade`.
+  Lowering the cap below the open count closes no mandate; it only stops new
+  ones until enough have closed. `Plan` keeps its layout. Regenerate bindings.
+- **#217: per-plan trial length and setup fee.** `PlanParams` gains
+  `trial_period_secs` and `setup_fee` (defaults `0`). They are stored per plan
+  under `PlanTrialPeriod(id)` and `PlanSetupFee(id)` so existing `Plan`
+  records keep decoding. New merchant
+  entry points `set_plan_trial_period`, `set_plan_setup_fee`,
+  `plan_trial_period` and `plan_setup_fee`, with events `PlanTrialPeriodSet`
+  and `PlanSetupFeeSet`; `PlanCreated` now carries both fields. A negative or
+  overflow-inducing setup fee returns `InvalidSetupFee` (135). The
+  subscription contract freezes both into each mandate at sign-up: the trial
+  delays the first charge, and the setup fee is added to that first charge
+  once. `Subscribed` carries both fields, and `mandate_trial_period` /
+  `mandate_setup_fee` read the frozen values. Regenerate bindings.
+
+### Security
+
+- **#442: every entry point that takes an `Address` and returns a `Result`
+  refuses the zero account (`GAAAA…WHF`) and zero contract (`CAAAA…BSC4`)
+  addresses**, before any other check: `InvalidAddress` in the plan registry
+  and subscription contracts, `ZeroAddress` in the vault (`set_token_allowed`
+  keeps `InvalidAddress`). Optional addresses (`referrer`, plan `payout`,
+  vault `operator`) and address lists are checked too. A plan whose payout is
+  zero is now refused at creation instead of failing at its first charge. The
+  shared check is `payflow_common::validate_address`.
+  `plan-registry:__constructor` now returns `Result` so it can refuse a zero
+  admin. Bare-value views (`balance`, `token_plans`, …) are unchanged: they
+  write nothing and a zero address reads as empty.
+- **#443: the vault never pays a user more than their own balance**, whatever
+  the reserve bookkeeping says. A reserve stored before the `ReservedMandates`
+  list existed (#295 → #396) survived a cooldown full exit; releasing it drove
+  `reserved_total` negative and let the user withdraw, or be debited, other
+  users' deposits. A mandate's reserve now never counts for more than the
+  recorded total, the total is never stored negative, and debits and
+  withdrawals refuse to leave a negative balance. Threat model:
+  `docs/VAULT_SECURITY.md`.
+
 ### Changed
+
+- **#444: `due_mandates` skips cancelled mandates without reading them.** A
+  mandate's merchant-index position is recorded at sign-up
+  (`DataKey::MandateMerchantSlot`), and cancelling it rewrites that slot as a
+  `ClosedMerchantSlot`. `merchant_mandates` still lists it. Mandates opened
+  before this change, and those cancelled by `cancel_page`, are read as
+  before. **Forward-only:** once a slot is closed, older wasm cannot decode it,
+  so do not roll the subscription contract back past this version.
+- **#445: a pending mandate ownership transfer is one storage entry**
+  (`PendingMandateTransfer` under `DataKey::PendingMandateOwner`) instead of
+  two; proposals stored in the two-entry form are still accepted. Storage
+  audit of `Mandate` and `Plan`: `docs/storage-layout.md`.
 
 - **#426: fee changes are timelocked.** `subscription:set_fee_bps` is now
   `(admin, new_bps, effective_at)`, where `effective_at` is a ledger sequence at
@@ -55,6 +111,84 @@ change the contract interface.
   of the full subscribe, charge and settle flow.
 - **#454: `docs/INTEGRATION_FEE_COLLECTOR.md`.** How an external protocol
   receives a share of fees, with Rust and TypeScript examples.
+- **subscription: `upgrade_mandate(subscriber, mandate_id, new_plan_id)`**
+  returns the prorated credit and emits `MandateUpgraded` with `credit` and
+  `credit_amount`. Adds the pure view `calculate_proration(old_amount,
+  new_amount, old_period, next_charge, now)`. Regenerate bindings.
+- **plan-registry: explicit plan tag aliases.** `set_plan_tags` emits
+  `PlanTagsSet`, `plan_tags` reads a plan's tags, and `list_plans_by_tag`
+  filters the catalogue. They use the same stored `categories` list as
+  `set_plan_categories` and `list_plans`. Regenerate bindings.
+- **subscription: full lifecycle integration test** covering plan creation,
+  deposit-and-subscribe, charge after the due date, cancel, and withdrawal.
+- **#481: vault balance snapshots.** The vault records a (user, token)
+  balance snapshot when a balance is written and at least
+  `snapshot_interval()` ledgers (default 17,280, about a day) have passed
+  since that pair's last one; the admin retunes or disables it with
+  `set_snapshot_interval(admin, interval_ledgers)` (event
+  `SnapshotIntervalSet`, `InvalidSnapshotInterval` 234 above 30 days).
+  `get_balance_at(user, token, ledger)` returns the newest snapshot at or
+  before a ledger, and `balance_snapshot_at` also reports when it was
+  taken; both return `None` when no snapshot reaches that far back.
+  Snapshots live in temporary storage: entries older than 30 days are
+  pruned, at most 64 are kept per pair, and an idle pair's history expires
+  with its temporary entry. New storage keys `SnapshotIntervalLedgers`
+  (instance) and `BalanceSnapshots` (temporary); regenerate bindings.
+- **#479: plan expiry by ledger.** `plan-registry:set_plan_expiry(merchant,
+  plan_id, Option<expiry_ledger>)` sets, moves or clears the ledger at
+  which a plan stops accepting new subscribers (event `PlanExpirySet`;
+  a past or current ledger is `InvalidExpiryLedger` 134). Read it with
+  `plan_expiry_ledger` / `plan_expired`. Subscribing at or after the expiry
+  fails with the subscription contract's new `PlanExpired` (373); mandates
+  opened before it keep charging. The first successful `get_plan` at or
+  after the expiry emits `PlanExpired` once — a rejected subscribe rolls
+  back, announcement included, so it cannot carry the event. The expiry is
+  a side key (`PlanExpiryLedger`, plus `PlanExpiryNotified`), not a `Plan`
+  field, so stored plans still decode; `delete_plan` removes both.
+  Interface change: the subscription contract's registry interface gains
+  `plan_expiry_ledger` (an older registry is read as never expiring).
+  Regenerate bindings.
+- **#474: plan metadata hashes.** `plan-registry:set_plan_metadata(merchant,
+  plan_id, PlanMetadata)` publishes SHA-256 hashes of a plan's off-chain
+  name, description and image (each optional, fixed at 32 bytes); the owner
+  may update them at any time and `plan_metadata(plan_id)` reads them back.
+  Emits `PlanMetadataUpdated` with the complete new set. Stored under the
+  side key `PlanMetadata`, not on `Plan`, so stored plans still decode;
+  `delete_plan` removes it. Regenerate bindings.
+
+- **#508: scheduled mandate activation (future start ledger).**
+  `subscription:subscribe_at` takes a new `start_ledger: Option<u32>` argument
+  after `start`. `None` keeps the old behaviour (active from creation);
+  `Some(ledger)` stores the mandate's first chargeable ledger in
+  `Mandate.start_ledger` and rejects a ledger earlier than the current ledger
+  with `InvalidStart`. Before that ledger, `charge`, `charge_batch`,
+  `charge_extra`, `flag_failed_charge` and `mark_past_due` fail with the new
+  error `NotYetActive` (372), and `is_due`, `quote_charge`,
+  `simulate_charge`, `due_mandates` and the commitment views treat the mandate
+  as not active. On its first settled charge at or after `start_ledger`,
+  `charge` and `charge_extra` emit the new `MandateActivated` event with the
+  `mandate_id`, `subscriber`, `start_ledger` and settling `ledger`. The event
+  fires once per mandate; mandates created without a `start_ledger` never
+  emit it. `Mandate` and `Subscribed` gain `start_ledger`, and `subscribe_at`
+  signatures and event decoders must be regenerated.
+- **subscription: `ChargeReceipt` event.** Emitted on every successful `charge`
+  and for each mandate settled by `charge_batch`, alongside `Charged`. Carries
+  the gross amount debited, protocol fee, keeper tip, referral, merchant net
+  and the subscriber's remaining vault balance, so `gross_amount ==
+  protocol_fee + keeper_tip + referral + merchant_net`. Adds a `balance`
+  read to the subscription-to-vault interface. Regenerate bindings.
+- **#424: operator role on the subscription contract.** The admin appoints one
+  with `set_operator(admin, operator)` and removes it with
+  `remove_operator(admin)`; `operator()` reads it. The operator can call the new
+  `charge_batch(operator, mandate_ids)` and `set_charge_batch_limit(operator,
+  limit)`, and no admin entry point. A batch takes 3 mandates by default and at
+  most 4, the most that fit in a transaction's event-size limit. `charge` stays
+  permissionless.
+- **#425: `subscription:pause_protocol(admin)` / `unpause_protocol(admin)`**
+  stop new mandates only, with `ProtocolPaused` / `ProtocolUnpaused` events and
+  the view `mandate_creation_paused()`. Existing mandates can still be charged
+  and cancelled. `set_protocol_paused`, which also halts charges, is unchanged
+  and independent.
 - **#427: `subscription:quote_upgrade(mandate_id, new_plan_id)`** previews an
   upgrade as a `ProrationQuote`, using the same checks and math as `upgrade`.
 - **#428: `plan-registry:delete_plan(merchant, plan_id)`** removes a plan and
@@ -611,6 +745,24 @@ Redeployed to testnet; the ids are in [`deployments/testnet.env`](deployments/te
 - Interface follow-up: `payflow-backend`, `payflow-frontend` and
   `payflow-docs` need to add the transfer workflow and consume
   `MandateTransferred`; track those downstream issues in the implementation PR.
+
+- **#359: plan-registry lazy-loads plan metadata.** Plan storage is split into a
+  hot `PlanCore` entry (charge fields: merchant, tokens, amount, period, active,
+  payout, fees) and a cold `PlanMeta` entry (display fields: name, description,
+  category, tags, terms URI). `plan_charge_terms` reads only `PlanCore`, so
+  settling a charge no longer loads display metadata; `get_plan` reads both and
+  merges them for a full plan view. Legacy single-entry `Plan` records written
+  before the split remain readable. New types: `PlanCore`, `PlanMeta`.
+  Regenerate bindings.
+- **#219: plan-registry merchant catalogue ownership transfer.** A merchant can
+  propose handing their entire plan catalogue to a new owner
+  (`propose_merchant_owner`), and the new owner accepts it one page at a time
+  (`accept_merchant_owner`, capped at `MAX_PAGE` plans per call). Each page
+  moves plans between the merchants' indexes and updates each plan's `merchant`
+  field; mandates keep paying the frozen payout address. The proposal is
+  consumed only after the final page is transferred. New events:
+  `MerchantOwnershipProposed`, `MerchantPlanTransferred`; new errors:
+  `MerchantOwnerProposalNotFound`, `NotPendingMerchantOwner`. Regenerate bindings.
 
 ### Security
 
