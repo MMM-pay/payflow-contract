@@ -93,6 +93,23 @@ These are understood tradeoffs, not undiscovered bugs:
 
 ## Externally visible behaviour changes
 
+### A plan accepts at most `MAX_ACCEPTED_TOKENS` tokens (#234)
+
+`plan-registry:create_plan` and `create_plans` now reject a plan whose
+`accepted_tokens` list holds more than `MAX_ACCEPTED_TOKENS` (10) entries,
+with the new error `TooManyAcceptedTokens` (139), before anything is written.
+Every loop over a plan's token list therefore has a fixed upper bound: the
+duplicate check and the per-token index writes at creation, and the later
+`delete_plan` mandate scan and committed-revenue recomputation that read the
+list again. Without the cap, one plan with a very long list could make those
+calls, and the transactions that run them, exhaust their resources.
+
+Plans published with more tokens before this change keep working: the cap
+applies to new plans only, and the views keep returning the stored list.
+
+Regression tests: `create_plans_rejects_more_accepted_tokens_than_the_cap`,
+`create_plans_accepts_the_maximum_accepted_tokens`.
+
 ### Cancelled mandates are explicitly rejected by charge (#270)
 
 `charge` and `flag_failed_charge` already rejected cancelled or completed

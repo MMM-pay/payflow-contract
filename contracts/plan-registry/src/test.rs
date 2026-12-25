@@ -4210,6 +4210,50 @@ fn create_plans_rejects_an_empty_batch() {
     assert_eq!(client.merchant_plan_count(&merchant), 0);
 }
 
+/// A plan's accepted-token list is capped at `MAX_ACCEPTED_TOKENS` (#234), so
+/// the duplicate check at creation and every later loop over the list (index
+/// writes, `delete_plan`'s mandate scan, committed-revenue recomputation) has a
+/// hard iteration bound. Without the cap this call creates the plan.
+#[test]
+fn create_plans_rejects_more_accepted_tokens_than_the_cap() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let mut params = batch_plan(&env, &Address::generate(&env), 1_000, "Too many tokens");
+    let mut tokens = soroban_sdk::Vec::new(&env);
+    for _ in 0..=MAX_ACCEPTED_TOKENS {
+        tokens.push_back(Address::generate(&env));
+    }
+    params.accepted_tokens = tokens;
+    let plans = soroban_sdk::vec![&env, params];
+
+    assert_eq!(
+        client.try_create_plans(&merchant, &plans),
+        Err(Ok(Error::TooManyAcceptedTokens))
+    );
+    assert_eq!(client.next_plan_id(), 1);
+    assert_eq!(client.merchant_plan_count(&merchant), 0);
+}
+
+#[test]
+fn create_plans_accepts_the_maximum_accepted_tokens() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let mut params = batch_plan(&env, &Address::generate(&env), 1_000, "At the cap");
+    let mut tokens = soroban_sdk::Vec::new(&env);
+    for _ in 0..MAX_ACCEPTED_TOKENS {
+        tokens.push_back(Address::generate(&env));
+    }
+    params.accepted_tokens = tokens;
+    let plans = soroban_sdk::vec![&env, params];
+
+    let ids = client.create_plans(&merchant, &plans);
+
+    assert_eq!(
+        client.get_plan(&ids.get_unchecked(0)).accepted_tokens.len(),
+        MAX_ACCEPTED_TOKENS
+    );
+}
+
 #[test]
 fn create_plans_accepts_the_maximum_batch_size() {
     let (env, client, _admin) = setup();

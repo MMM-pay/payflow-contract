@@ -46,6 +46,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 135 | `InvalidSetupFee` | A setup fee is negative or would overflow when added to the plan's charge (#217). |
 | 136 | `MerchantOwnerProposalNotFound` | `accept_merchant_owner` was called without a pending catalogue-ownership proposal (#219). |
 | 137 | `NotPendingMerchantOwner` | The accepting address is not the proposed merchant owner (#219). |
+| 139 | `TooManyAcceptedTokens` | A plan lists more than `MAX_ACCEPTED_TOKENS` (10) accepted tokens; nothing is written (#234). |
 
 ## Subscription (301–373)
 

@@ -31,6 +31,14 @@ change the contract interface.
 
 ### Security
 
+- **#234: the accepted-token list of a plan is capped.** `create_plan` and
+  `create_plans` refuse a plan with more than `MAX_ACCEPTED_TOKENS` (10)
+  entries with the new error `TooManyAcceptedTokens` (139), before writing
+  anything. The duplicate check, the per-token index writes, `delete_plan`'s
+  mandate scan and committed-revenue recomputation all walk that list, so a
+  plan with an unbounded list could exhaust the resources of the calls that
+  later read it. Plans stored before this change are unaffected. See
+  [`SECURITY.md`](SECURITY.md).
 - **#442: every entry point that takes an `Address` and returns a `Result`
   refuses the zero account (`GAAAA…WHF`) and zero contract (`CAAAA…BSC4`)
   addresses**, before any other check: `InvalidAddress` in the plan registry

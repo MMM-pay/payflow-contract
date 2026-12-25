@@ -104,6 +104,9 @@ pub enum Error {
     NotPendingMerchantOwner = 137,
     /// The requested plan version does not exist.
     PlanVersionNotFound = 138,
+    /// `create_plan` or `create_plans` was given more than
+    /// `MAX_ACCEPTED_TOKENS` accepted tokens (#234). Nothing is written.
+    TooManyAcceptedTokens = 139,
 }
 
 impl From<Error> for ErrorCode {

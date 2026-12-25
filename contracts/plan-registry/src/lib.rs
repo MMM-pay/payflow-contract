@@ -139,6 +139,16 @@ pub const MAX_PAGE: u32 = 50;
 /// transaction inside Soroban's resource limits.
 pub const MAX_BATCH_PLANS: u32 = 10;
 
+/// Most SEP-41 tokens one plan may accept (#234).
+///
+/// Every loop that walks a plan's token list is bounded by this: the
+/// quadratic duplicate check and the per-token index writes at creation, and
+/// the `delete_plan` mandate scan and committed-revenue recomputation that
+/// read the list later. Without a cap, one plan with a very long token list
+/// would make those loops, and the transactions that run them, exhaust their
+/// resources.
+pub const MAX_ACCEPTED_TOKENS: u32 = 10;
+
 /// Protocol-level minimum charge amount in the token's smallest unit.
 /// Plans with an amount below this are rejected at creation to avoid
 /// dust charges that cost more in fees than they transfer.
@@ -168,9 +178,10 @@ mod contract {
         PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet, PlanStatusChanged, PlanSuccessorSet,
         PlanTagsSet, PlanTransferred, PlanTrialPeriodSet, PlansCreated, Profile, ProfileUpdated,
         String, SubscriptionContractClient, Symbol, UpgradeRecord, Vec, INSTANCE_BUMP,
-        INSTANCE_THRESHOLD, MAX_BATCH_PLANS, MAX_CATEGORIES, MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN,
-        MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE, MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS,
-        MAX_TERMS_LEN, MAX_URL_LEN, MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
+        INSTANCE_THRESHOLD, MAX_ACCEPTED_TOKENS, MAX_BATCH_PLANS, MAX_CATEGORIES, MAX_CATEGORY_LEN,
+        MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE, MAX_PRE_CHARGE_NOTICE_LEDGERS,
+        MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_URL_LEN, MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP,
+        PERSIST_THRESHOLD,
     };
     use payflow_common::{load_instance_or_err, load_or_err};
 
@@ -290,8 +301,9 @@ mod contract {
         /// [`Error::NotInitialized`] if the contract or subscription address
         /// has not been initialized,
         /// [`Error::InvalidAcceptedTokens`] if `accepted_tokens` is empty or
-        /// contains duplicates, [`Error::PlanIdOverflow`] if the next plan ID
-        /// would exceed `u64`.
+        /// contains duplicates, [`Error::TooManyAcceptedTokens`] if it holds
+        /// more than [`MAX_ACCEPTED_TOKENS`] tokens, [`Error::PlanIdOverflow`]
+        /// if the next plan ID would exceed `u64`.
         #[allow(clippy::too_many_arguments)]
         pub fn create_plan(
             env: Env,
@@ -2364,6 +2376,11 @@ mod contract {
             Self::validate_categories(&params.categories)?;
             if params.accepted_tokens.is_empty() {
                 return Err(Error::InvalidAcceptedTokens);
+            }
+            // A hard bound on the token list keeps the duplicate check below
+            // and every later loop over the same list bounded (#234).
+            if params.accepted_tokens.len() > MAX_ACCEPTED_TOKENS {
+                return Err(Error::TooManyAcceptedTokens);
             }
             for i in 0..params.accepted_tokens.len() {
                 let token = params.accepted_tokens.get(i).unwrap();
