@@ -153,14 +153,38 @@ export const Error = {
    */
   133 : { message: "SubscriptionCallFailed" },
   /**
+   * `set_plan_expiry` was given an expiry ledger that is not in the
+   * future: the plan would already be expired (#479).
+   */
+  134 : { message: "InvalidExpiryLedger" },
+  /**
+   * A plan setup fee is negative or overflows when added to its charge.
+   */
+  135 : { message: "InvalidSetupFee" },
+  /**
+   * `accept_merchant_owner` was called for a merchant with no pending
+   * catalogue-ownership proposal, or after the proposal was already
+   * consumed (#219).
+   */
+  136 : { message: "MerchantOwnerProposalNotFound" },
+  /**
+   * The address accepting ownership is not the one the merchant proposed
+   * in `propose_merchant_owner` (#219).
+   */
+  137 : { message: "NotPendingMerchantOwner" },
+  /**
+   * The requested plan version does not exist.
+   */
+  138 : { message: "PlanVersionNotFound" },
+  /**
    * The requested plan template does not exist (#470).
    */
-  134 : { message: "TemplateNotFound" },
+  139 : { message: "TemplateNotFound" },
   /**
    * The next template ID cannot be represented: the counter is at
    * `u64::MAX` (#470). No template is written.
    */
-  135 : { message: "TemplateIdOverflow" }
+  140 : { message: "TemplateIdOverflow" }
 }
 
 /**
@@ -255,9 +279,17 @@ export interface PlanParams {
    */
   retry_window_ledgers: number | null;
   /**
+   * One-time setup fee added to the first charge (#217). `0` means none.
+   */
+  setup_fee: bigint;
+  /**
    * Link to the plan's terms, at most `MAX_TERMS_LEN` bytes.
    */
   terms_uri: string;
+  /**
+   * Free trial length in seconds (#217). `0` means no trial.
+   */
+  trial_period_secs: bigint;
 }
 
 /**
@@ -298,6 +330,30 @@ export interface PlanListing {
    * Billing period in seconds.
    */
   period: bigint;
+}
+
+/**
+ * Hashes of a plan's off-chain presentation metadata (#474): the display
+ * name, description and image a frontend shows for the plan, pinned by
+ * their SHA-256 digests so a subscriber can check that what they are shown
+ * is what the merchant published. Each hash is optional and fixed at 32
+ * bytes, so the stored entry is bounded however large the off-chain
+ * content is. The contract stores and announces the hashes only; it does
+ * not fetch or verify the content behind them.
+ */
+export interface PlanMetadata {
+  /**
+   * SHA-256 of the plan's description, if the merchant published one.
+   */
+  description_hash: Uint8Array | null;
+  /**
+   * SHA-256 of the plan's image, if the merchant published one.
+   */
+  image_hash: Uint8Array | null;
+  /**
+   * SHA-256 of the plan's display name, if the merchant published one.
+   */
+  name_hash: Uint8Array | null;
 }
 
 /**
@@ -421,6 +477,14 @@ export interface PlanCreatedEvent {
      * before it is flagged (#343). `None` means the plan has no retry window.
      */
     retry_window_ledgers?: number | null;
+    /**
+     * Free trial length in seconds (#217). `0` means no trial.
+     */
+    trial_period_secs?: bigint;
+    /**
+     * One-time setup fee added to the first charge (#217). `0` means none.
+     */
+    setup_fee?: bigint;
   };
 }
 
@@ -448,6 +512,32 @@ export interface PlanDeletedEvent {
 }
 
 /**
+ * Emitted once, on the first successful `get_plan` at or after a plan's
+ * expiry ledger (#479), so indexers learn the plan has expired even though
+ * no transaction marks the moment itself. A subscribe attempt against the
+ * expired plan is rejected and rolled back, so it cannot carry this event;
+ * the next successful read emits it. Mandates opened before the expiry are
+ * unaffected and keep charging.
+ */
+export interface PlanExpiredEvent {
+  name: "PlanExpired";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan that has expired.
+     */
+    plan_id: bigint;
+    /**
+     * Ledger sequence at which the plan stopped accepting new subscribers.
+     */
+    expiry_ledger?: number;
+  };
+}
+
+/**
  * Emitted when a merchant renames a plan.
  */
 export interface PlanRenamedEvent {
@@ -456,6 +546,29 @@ export interface PlanRenamedEvent {
     merchant: string;
     plan_id: bigint;
     name?: string;
+  };
+}
+
+/**
+ * Emitted when a merchant sets or replaces a plan's discovery tags through
+ * `set_plan_tags`. The tags are the same list stored as `categories`, so
+ * `list_plans` can filter on them.
+ */
+export interface PlanTagsSetEvent {
+  name: "PlanTagsSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose tags changed.
+     */
+    plan_id: bigint;
+    /**
+     * The plan's complete new tag list.
+     */
+    tags?: Array<string>;
   };
 }
 
@@ -479,6 +592,29 @@ export interface PlansCreatedEvent {
 }
 
 /**
+ * Emitted when a merchant sets, moves or clears a plan's expiry ledger
+ * (#479). `None` means the plan no longer expires.
+ */
+export interface PlanExpirySetEvent {
+  name: "PlanExpirySet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose expiry changed.
+     */
+    plan_id: bigint;
+    /**
+     * Ledger sequence at which the plan stops accepting new subscribers,
+     * or `None` when the expiry was cleared.
+     */
+    expiry_ledger?: number | null;
+  };
+}
+
+/**
  * Emitted when a merchant sets or updates its self-declared profile. The
  * profile is not verified by the contract.
  */
@@ -497,6 +633,28 @@ export interface ProfileUpdatedEvent {
      * Website or terms URL of the merchant.
      */
     url?: string;
+  };
+}
+
+/**
+ * Emitted when a merchant changes a plan's one-time setup fee (#217). Only
+ * mandates opened after the change get the new fee.
+ */
+export interface PlanSetupFeeSetEvent {
+  name: "PlanSetupFeeSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose setup fee changed.
+     */
+    plan_id: bigint;
+    /**
+     * New one-time setup fee in the token's smallest unit. `0` disables it.
+     */
+    setup_fee?: bigint;
   };
 }
 
@@ -613,6 +771,59 @@ export interface PlanGracePeriodSetEvent {
 }
 
 /**
+ * Emitted when a merchant changes a plan's free trial length (#217). Only
+ * mandates opened after the change get the new trial.
+ */
+export interface PlanTrialPeriodSetEvent {
+  name: "PlanTrialPeriodSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose trial length changed.
+     */
+    plan_id: bigint;
+    /**
+     * New free trial length in seconds. `0` disables the trial.
+     */
+    trial_period_secs?: bigint;
+  };
+}
+
+/**
+ * Emitted when a merchant publishes or replaces a plan's metadata hashes
+ * (#474), carrying the complete new set so an indexer needs no follow-up
+ * read. A `None` hash means that piece of metadata is not published.
+ */
+export interface PlanMetadataUpdatedEvent {
+  name: "PlanMetadataUpdated";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose metadata changed.
+     */
+    plan_id: bigint;
+    /**
+     * SHA-256 of the plan's display name, if published.
+     */
+    name_hash?: Uint8Array | null;
+    /**
+     * SHA-256 of the plan's description, if published.
+     */
+    description_hash?: Uint8Array | null;
+    /**
+     * SHA-256 of the plan's image, if published.
+     */
+    image_hash?: Uint8Array | null;
+  };
+}
+
+/**
  * Emitted when a plan template is created (#470), including the monthly,
  * quarterly and annual templates every new deployment starts with. Templates
  * are immutable, so this is the only event a template ever has.
@@ -669,6 +880,29 @@ export interface PlanPartialChargeSetEvent {
 }
 
 /**
+ * Emitted when a merchant sets, changes or removes a plan's seat cap (#214).
+ * Only sign-ups after the change are checked against the new cap; mandates
+ * that are already open are never closed by it.
+ */
+export interface PlanMaxSubscribersSetEvent {
+  name: "PlanMaxSubscribersSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose seat cap changed.
+     */
+    plan_id: bigint;
+    /**
+     * Most mandates that may be open at once. `0` means unlimited.
+     */
+    max_subscribers?: number;
+  };
+}
+
+/**
  * Emitted when a plan's current owner proposes transferring it to a new owner.
  * The transfer takes effect only once the new owner accepts.
  */
@@ -704,6 +938,28 @@ export interface PlanPreChargeNoticeSetEvent {
 }
 
 /**
+ * Emitted when a plan is transferred as part of a catalogue ownership
+ * handover (#219).
+ */
+export interface MerchantPlanTransferredEvent {
+  name: "MerchantPlanTransferred";
+  data: {
+    /**
+     * Merchant whose plan is being transferred.
+     */
+    merchant: string;
+    /**
+     * Plan being transferred.
+     */
+    plan_id: bigint;
+    /**
+     * New owner of the plan.
+     */
+    new_owner?: string;
+  };
+}
+
+/**
  * Emitted when a merchant pauses or resumes charging for one plan (#315).
  * Every mandate against the plan is affected; the plan itself stays active and
  * keeps accepting new subscribers.
@@ -735,6 +991,25 @@ export interface PlanMinimumCommitmentSetEvent {
     merchant: string;
     plan_id: bigint;
     minimum_periods?: number;
+  };
+}
+
+/**
+ * Emitted when a merchant proposes transferring their entire catalogue to a
+ * new owner (#219). The transfer takes effect only once the new owner
+ * accepts with `accept_merchant_owner`.
+ */
+export interface MerchantOwnershipProposedEvent {
+  name: "MerchantOwnershipProposed";
+  data: {
+    /**
+     * Merchant proposing the transfer.
+     */
+    merchant: string;
+    /**
+     * Proposed new owner of all of `merchant`'s plans.
+     */
+    new_owner: string;
   };
 }
 
@@ -915,5 +1190,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanRenamedEvent | PlansCreatedEvent | ProfileUpdatedEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
+    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlanTagsSetEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | MerchantPlanTransferredEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent | MerchantOwnershipProposedEvent;
     

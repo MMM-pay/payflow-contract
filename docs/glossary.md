@@ -73,7 +73,7 @@ will meet them. They are candidates for the docs glossary.
 | **Committed revenue** | subscription | `plan_committed_per_period`, `CommittedRevenueChanged` | Active mandates' per-period amounts, normalized to the plan's billing period. |
 | **Health view** | all three | `health`, `ContractHealth` | Read-only contract version and known wiring addresses. Token is absent when a deployment does not have one global token. |
 | **Seats** | subscription | `Mandate.seats`; changed by `set_seats` | `amount` already equals the per-seat price times `seats`. |
-| **Seat cap** | plan-registry, subscription | `Plan.max_subscribers` (0 = unlimited); `plan_subscriber_count` | Counts open mandates only. A cancelled or completed mandate frees its seat. |
+| **Seat cap** | plan-registry, subscription | `Plan.max_subscribers` (0 = unlimited); `set_plan_max_subscribers`; `plan_subscriber_count` | Counts open mandates only. A cancelled or completed mandate frees its seat. |
 | **Pause** | subscription | `set_paused`, `pause_until`, `Mandate.paused_until`, `Mandate.max_pause_secs` | Subscriber-side. Not the same as a plan's charges being paused. |
 | **Charges paused** | plan-registry | `set_plan_charges_paused` (alias `set_plan_paused`), `plan_charges_paused`, `DataKey::PlanChargesPaused` | Merchant-side switch that makes `charge` fail for every mandate on the plan without cancelling any. |
 | **Grace period** | plan-registry, subscription | `Plan` grace at `DataKey::PlanGracePeriod`; frozen per mandate at `DataKey::MandateGracePeriod`; `mandate_grace_period`, `is_in_grace_period` | Window after `next_charge` during which a due, unpaid mandate is still considered in good standing. |
@@ -105,7 +105,8 @@ contract change.
    period and token are still immutable. But a merchant can now also rename a
    plan (`set_plan_name`), pause its charges (`set_plan_charges_paused`), set
    its grace period (`set_plan_grace_period`), set its minimum commitment
-   (`set_plan_minimum_commitment`), link a successor
+   (`set_plan_minimum_commitment`), change its seat cap
+   (`set_plan_max_subscribers`), link a successor
    (`set_successor`) and transfer it (`propose_plan_owner` /
    `accept_plan_owner`).
 2. **"The terms are copied into the mandate at `subscribe` time and never

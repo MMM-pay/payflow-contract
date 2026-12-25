@@ -1,7 +1,7 @@
 # Run the core CI checks locally, in order. Just stops on the first failure.
 # Requires Rust/rustfmt/clippy, the wasm32v1-none target and Stellar CLI.
 # CI also runs separate coverage, dependency-audit, MSRV and reproducibility jobs.
-check: fmt clippy test build
+check: fmt clippy test build wasm-size
 
 # Discoverable alias for contributors familiar with the CI workflow.
 ci: check
@@ -18,6 +18,10 @@ test:
 
 build:
     stellar contract build
+
+# Compare built wasm sizes with ci/wasm_budgets.json (#457). Run after build.
+wasm-size:
+    python3 scripts/check_wasm_size.py
 
 deploy network identity="payflow-deployer":
     ./scripts/deploy.sh {{network}} {{identity}}

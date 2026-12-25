@@ -37,6 +37,9 @@ fn every_error_code_is_in_the_vault_range() {
         (Error::NotAdmin, 29),
         (Error::CosignerNotSet, 30),
         (Error::InvalidCooldown, 31),
+        (Error::VaultOwnerMismatch, 32),
+        (Error::VaultNotTrusted, 33),
+        (Error::InvalidSnapshotInterval, 34),
     ];
 
     let mut seen = std::vec::Vec::new();

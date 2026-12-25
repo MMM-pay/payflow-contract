@@ -40,8 +40,12 @@ fn every_error_code_is_in_the_plan_registry_range() {
         (Error::InvalidCategory, 31),
         (Error::PreChargeNoticeTooLong, 32),
         (Error::SubscriptionCallFailed, 33),
-        (Error::TemplateNotFound, 34),
-        (Error::TemplateIdOverflow, 35),
+        (Error::InvalidExpiryLedger, 34),
+        (Error::InvalidSetupFee, 35),
+        (Error::MerchantOwnerProposalNotFound, 36),
+        (Error::NotPendingMerchantOwner, 37),
+        (Error::TemplateNotFound, 39),
+        (Error::TemplateIdOverflow, 40),
     ];
 
     let mut seen = std::vec::Vec::new();

@@ -82,6 +82,27 @@ fn every_address_argument_refuses_the_zero_address() {
         );
         assert!(
             matches!(
+                c.try_set_plan_max_subscribers(&zero, &0u64, &0u32),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_max_subscribers accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_plan_trial_period(&zero, &0u64, &0u64),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_trial_period accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_plan_setup_fee(&zero, &0u64, &0i128),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_setup_fee accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
                 c.try_delete_plan(&zero, &0u64),
                 Err(Ok(Error::InvalidAddress))
             ),
@@ -128,6 +149,28 @@ fn every_address_argument_refuses_the_zero_address() {
                 Err(Ok(Error::InvalidAddress))
             ),
             "set_plan_minimum_commitment accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_plan_expiry(&zero, &0u64, &None::<u32>),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_expiry accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_plan_metadata(
+                    &zero,
+                    &0u64,
+                    &PlanMetadata {
+                        name_hash: None,
+                        description_hash: None,
+                        image_hash: None,
+                    }
+                ),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_metadata accepted a zero `merchant` ({strkey})"
         );
         assert!(
             matches!(

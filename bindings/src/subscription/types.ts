@@ -347,9 +347,15 @@ export const Error = {
    */
   372 : { message: "NotYetActive" },
   /**
+   * A new subscription was rejected because the plan's expiry ledger has
+   * been reached (#479). Mandates opened before the expiry are unaffected
+   * and keep charging.
+   */
+  373 : { message: "PlanExpired" },
+  /**
    * `subscribe_batch` was given the same subscriber more than once (#473).
    */
-  373 : { message: "DuplicateSubscriber" }
+  374 : { message: "DuplicateSubscriber" }
 }
 
 /**
@@ -1159,6 +1165,16 @@ export interface SubscribedEvent {
      * `None` when the mandate is active from creation.
      */
     start_ledger?: number | null;
+    /**
+     * Free trial length in seconds frozen from the plan (#217). `0` means no
+     * trial, so `next_charge` equals the start time.
+     */
+    trial_period_secs?: bigint;
+    /**
+     * One-time setup fee frozen from the plan (#217), added to the first
+     * charge. `0` means none.
+     */
+    setup_fee?: bigint;
   };
 }
 
@@ -1654,6 +1670,65 @@ export interface ProtocolPausedEvent {
 }
 
 /**
+ * Emitted when a subscriber upgrades a mandate onto another plan via
+ * `upgrade_mandate` (or `upgrade`).
+ *
+ * `credit` is the prorated credit collected for the unused part of the
+ * current billing period and applied to the new plan. It is zero for a
+ * downgrade or when the prorated share truncates to zero. `credit_amount`
+ * carries the same value for consumers that name the field in full.
+ */
+export interface MandateUpgradedEvent {
+  name: "MandateUpgraded";
+  data: {
+    /**
+     * ID of the upgraded mandate.
+     */
+    mandate_id: bigint;
+    /**
+     * Subscriber who upgraded.
+     */
+    subscriber: string;
+    /**
+     * Merchant receiving payment under the mandate.
+     */
+    merchant: string;
+    /**
+     * Previous plan ID.
+     */
+    old_plan_id?: bigint;
+    /**
+     * New plan ID.
+     */
+    new_plan_id?: bigint;
+    /**
+     * The price the mandate paid per period before the upgrade.
+     */
+    old_amount?: bigint;
+    /**
+     * The price the mandate pays per period from the upgrade on.
+     */
+    new_amount?: bigint;
+    /**
+     * Prorated credit collected now and applied to the new plan.
+     */
+    credit?: bigint;
+    /**
+     * Same value as `credit`, named in full.
+     */
+    credit_amount?: bigint;
+    /**
+     * The new plan's period, in seconds.
+     */
+    period?: bigint;
+    /**
+     * When the next charge falls due. The upgrade does not move it.
+     */
+    next_charge?: bigint;
+  };
+}
+
+/**
  * Emitted when the admin sets, replaces or removes the operator (#424).
  */
 export interface OperatorChangedEvent {
@@ -1950,5 +2025,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateActivatedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
+    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | MandateUpgradedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateActivatedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
     

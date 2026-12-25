@@ -45,14 +45,14 @@ back without racing expiry.
 | Storage | Keys | TTL |
 |---|---|---|
 | Instance | `Admin`, `PendingAdmin`, `NextPlanId`, `NextPlanTemplateId` | 30 days |
-| Persistent | `Plan(id)`, `MerchantPlanCount(merchant)`, `MerchantPlan(merchant, i)`, `PlanIndex(id)`, `TokenPlanCount(token)`, `TokenPlan(token, i)`, `Profile(merchant)`, `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanOwnerProposal(id)`, `PlanTemplate(id)`, `UpgradeHistory` | 90 days |
+| Persistent | `Plan(id)`, `MerchantPlanCount(merchant)`, `MerchantPlan(merchant, i)`, `PlanIndex(id)`, `TokenPlanCount(token)`, `TokenPlan(token, i)`, `Profile(merchant)`, `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanTrialPeriod(id)`, `PlanSetupFee(id)`, `PlanOwnerProposal(id)`, `PlanTemplate(id)`, `UpgradeHistory` | 90 days |
 
 ### subscription
 
 | Storage | Keys | TTL |
 |---|---|---|
 | Instance | `Admin`, `PendingAdmin`, `PlanRegistry`, `Vault`, `FeeBps`, `FeeTo`, `NextMandateId`, `ProtocolPaused` | 30 days |
-| Persistent | `Mandate(id)`, `MandateTombstone(id)`, `SubscriberMandateCount(subscriber)` / `SubscriberMandate(subscriber, i)`, `MerchantMandateCount(merchant)` / `MerchantMandate(merchant, i)`, `PlanMandateCount(plan)` / `PlanMandate(plan, i)`, `PlanSubscriberCount(plan)`, `PlanCommittedRevenue(plan)`, `FirstFailedCharge(id)`, `MandateGracePeriod(id)`, `MandateRetryWindow(id)`, `PendingMandateOwner(id)`, `PendingSubscriberPosition(id)`, `UpgradeHistory` | 90 days |
+| Persistent | `Mandate(id)`, `MandateTombstone(id)`, `SubscriberMandateCount(subscriber)` / `SubscriberMandate(subscriber, i)`, `MerchantMandateCount(merchant)` / `MerchantMandate(merchant, i)`, `PlanMandateCount(plan)` / `PlanMandate(plan, i)`, `PlanSubscriberCount(plan)`, `PlanCommittedRevenue(plan)`, `FirstFailedCharge(id)`, `MandateGracePeriod(id)`, `MandateRetryWindow(id)`, `MandateTrialPeriod(id)`, `MandateSetupFee(id)`, `PendingMandateOwner(id)`, `PendingSubscriberPosition(id)`, `UpgradeHistory` | 90 days |
 
 ### vault
 
