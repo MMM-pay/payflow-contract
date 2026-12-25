@@ -153,10 +153,23 @@ export const Error = {
    */
   133 : { message: "SubscriptionCallFailed" },
   /**
-   * A plan setup fee is negative, or adding it to the plan amount would
-   * overflow `i128` (#217).
+   * `set_plan_expiry` was given an expiry ledger that is not in the future
+   * (#479).
    */
-  134 : { message: "InvalidSetupFee" }
+  134 : { message: "InvalidExpiryLedger" },
+  /**
+   * A plan setup fee is negative or overflows when added to its charge (#217).
+   */
+  135 : { message: "InvalidSetupFee" },
+  /**
+   * `accept_merchant_owner` was called without a pending catalogue-ownership
+   * proposal (#219).
+   */
+  136 : { message: "MerchantOwnerProposalNotFound" },
+  /**
+   * The accepting address is not the proposed merchant owner (#219).
+   */
+  137 : { message: "NotPendingMerchantOwner" }
 }
 
 /**

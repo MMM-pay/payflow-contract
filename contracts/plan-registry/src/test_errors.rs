@@ -41,6 +41,9 @@ fn every_error_code_is_in_the_plan_registry_range() {
         (Error::PreChargeNoticeTooLong, 32),
         (Error::SubscriptionCallFailed, 33),
         (Error::InvalidExpiryLedger, 34),
+        (Error::InvalidSetupFee, 35),
+        (Error::MerchantOwnerProposalNotFound, 36),
+        (Error::NotPendingMerchantOwner, 37),
     ];
 
     let mut seen = std::vec::Vec::new();
