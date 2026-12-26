@@ -50,6 +50,12 @@ change the contract interface.
 
 ### Security
 
+- **#232: authorization fuzzing across every mutating entry point.** Each of
+  `plan-registry`, `subscription` and `vault` now has a deterministic seeded
+  fuzz test that calls every mutating function with no auth at all, with an
+  unrelated signer, and (where the function acts on stored state) with an
+  unrelated account in the role argument. Every call must be rejected. This
+  is test-only hardening: no externally visible behaviour changes.
 - **#234: the accepted-token list of a plan is capped.** `create_plan` and
   `create_plans` refuse a plan with more than `MAX_ACCEPTED_TOKENS` (10)
   entries with the new error `TooManyAcceptedTokens` (139), before writing
@@ -140,6 +146,16 @@ change the contract interface.
 
 ### Added
 
+- **#469: grace period before mandate cancellation on a failed charge.** A
+  plan's grace window (`set_plan_grace_period`, frozen into each mandate at
+  sign-up) now drives the past-due lifecycle instead of only the read view.
+  `mark_past_due` emits the new `GracePeriodStarted` event with the frozen
+  `grace_period_secs` and `expires_at` deadline. A successful `charge` before
+  the deadline still restores `Active`; after it, `charge` and `charge_extra`
+  fail with `MandatePastDue`, and a repeated `mark_past_due` or
+  `flag_failed_charge` cancels the mandate automatically, emitting
+  `PastDueExpired` and `Cancelled` (the same result as `expire_past_due`).
+  Regenerate bindings for the new event.
 - **#470: plan templates.** `plan-registry:create_plan_from_template(merchant,
   template_id, token, amount)` publishes a plan with the name, description,
   period and keeper tip of a stored template. New deployments start with
