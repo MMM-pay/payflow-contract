@@ -102,57 +102,26 @@ These are understood tradeoffs, not undiscovered bugs:
 
 ## Externally visible behaviour changes
 
-### Plan activation can be scheduled at a future ledger (#216)
+### Authorization fuzzing covers every mutating entry point (#232)
 
-`plan-registry:set_plan_activation_ledger(merchant, plan_id, Option<u32>)`
-schedules, moves or clears the ledger from which a plan accepts new
-subscribers, for coordinated launches. `Some(ledger)` must be after the current
-ledger sequence, or the call fails with the new
-`InvalidActivationLedger` (144). The schedule is stored under a side key
-(`PlanActivationLedger`) so existing plans decode unchanged, and every change
-emits `PlanActivationSet`. The new views `plan_activation_ledger` and
-`plan_activated` read it; a plan without a schedule is activated at once.
+No externally visible behaviour changed. Each of `plan-registry`,
+`subscription` and `vault` now has a deterministic seeded fuzz test
+(`fuzz_mutating_functions_reject_absent_and_wrong_signers`) that drives every
+mutating entry point with no authorization, with an unrelated signer, and —
+where the function operates on stored state — with an unrelated account in the
+role argument. Every case must be rejected. The existing `require_auth` and
+ownership checks in the contracts already satisfy the assertion; the tests
+are the regression guard so a removed or misplaced check fails `cargo test`.
 
-Before that ledger, the subscription contract rejects new sign-ups and
-upgrades with its new error `PlanNotYetActive` (375). The plan's `active` flag
-is unchanged: a deactivated plan still rejects sign-ups after activation.
-Mandates opened once the ledger is reached keep charging on their frozen
-terms. Registries that predate the getter are read as having no schedule, so
-the two contracts can be upgraded in either order.
+### Grace period expiry now cancels a past-due mandate (#469)
 
-Regression tests: `set_plan_activation_ledger_schedules_moves_and_clears`,
-`set_plan_activation_ledger_rejects_a_ledger_that_is_not_in_the_future`,
-`only_the_plan_owner_can_set_the_activation_ledger`,
-`set_plan_activation_ledger_requires_merchant_auth`,
-`plan_scheduled_activation_rejects_early_subscribers`.
-
-### Mandate views expose `next_charge_ledger` (#360)
-
-`subscription:mandate_terms` and its new `mandate_info` alias now return
-`next_charge_ledger: u32` in `MandateTerms`, and
-`subscriber_mandate_summaries` returns it in each `MandateSummary`. The value
-is the ledger at which `charge` would accept the next charge as due, assumed
-from `next_charge` and the current ledger at `SECONDS_PER_LEDGER` (5) seconds
-a ledger. It is an estimate, never earlier than the current ledger and
-saturating at `u32::MAX`, matching `estimated_end_detail`.
-
-Regression test: `mandate_views_expose_next_charge_ledger`.
-
-### Refund records state before calling the token (#233)
-
-`subscription:refund` now writes `mandate.refunded` and publishes
-`MandateUpdated` and `Refunded` before it calls the token contract's
-`transfer`. Previously the transfer ran first and the refund counter was
-written afterwards. Any transfer failure or received-amount mismatch still
-returns an error, rolling the whole invocation back, storage and events
-included, so callers see no successful outcome with stale state. This is
-checks-effects-interactions hardening for hostile token contracts; it changes
-no successful refund amount, event payload or error. The `charge`,
-`charge_extra` and `upgrade` paths call the vault, which already updates the
-subscriber's balance before its token transfer.
-
-Regression test: `refund_writes_mandate_state_before_calling_the_token`.
-
+A plan's frozen grace window now drives the past-due lifecycle. `mark_past_due`
+emits the new `GracePeriodStarted` event with the deadline; a successful
+`charge` before the deadline still restores `Active`. After the deadline,
+`charge` and `charge_extra` fail with `MandatePastDue`, and `expire_past_due`,
+a repeated `mark_past_due` or `flag_failed_charge` cancels the mandate and
+emits `PastDueExpired` then `Cancelled`. Plans with a zero grace window keep
+the previous behaviour.
 ### A plan accepts at most `MAX_ACCEPTED_TOKENS` tokens (#234)
 
 `plan-registry:create_plan` and `create_plans` now reject a plan whose
