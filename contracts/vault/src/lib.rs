@@ -242,6 +242,25 @@ mod contract {
             }
         }
 
+        /// Estimate the XLM rent, in stroops, of the storage a Payflow
+        /// operation creates (#487): publishing a plan, opening a vault
+        /// balance or opening a mandate.
+        ///
+        /// A pure view: it reads nothing from storage, writes nothing and
+        /// charges no authorization, so a UI can call it before a user signs
+        /// and show the expected cost. It covers the rent of the entries the
+        /// operation writes for their 90-day lifetime, and nothing else. See
+        /// [`payflow_common::estimate_storage_cost`] for the model.
+        ///
+        /// # Auth
+        /// None.
+        ///
+        /// # Events
+        /// Emits no events.
+        pub fn estimate_storage_cost(operation: payflow_common::StorageOperation) -> i128 {
+            payflow_common::estimate_storage_cost(operation)
+        }
+
         /// Runs once, in the same transaction that deploys the contract. With a
         /// separate `initialize` call, anyone watching the ledger could call it
         /// between the deploy and the owner's own call and make themselves admin.

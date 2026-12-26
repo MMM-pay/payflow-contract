@@ -49,6 +49,7 @@
 //! | `plan_charges_paused` | 0 | 0 | 2 (Plan, PlanChargesPaused) | 0 | |
 //! | `plan_grace_period` | 0 | 0 | 2 (Plan, PlanGracePeriod) | 0 | |
 //! | `plan_charge_terms` | 0 | 0 | 2 (Plan, PlanChargesPaused) | 0 | What `charge` needs in one call |
+//! | `estimate_storage_cost` | 0 | 0 | 0 | 0 | Pure view (#487); no storage access |
 //! | `merchant_plan_count` | 0 | 0 | 1 (count) | 0 | |
 //! | `merchant_plans` | 0 | 0 | ≤50 (index slots) | 0 | Page size ≤50 |
 //! | `token_plan_count` | 0 | 0 | 1 (count) | 0 | |
@@ -229,6 +230,25 @@ mod contract {
                 subscription: None,
                 token: None,
             }
+        }
+
+        /// Estimate the XLM rent, in stroops, of the storage a Payflow
+        /// operation creates (#487): publishing a plan, opening a vault
+        /// balance or opening a mandate.
+        ///
+        /// A pure view: it reads nothing from storage, writes nothing and
+        /// charges no authorization, so a UI can call it before a user signs
+        /// and show the expected cost. It covers the rent of the entries the
+        /// operation writes for their 90-day lifetime, and nothing else. See
+        /// [`payflow_common::estimate_storage_cost`] for the model.
+        ///
+        /// # Auth
+        /// None.
+        ///
+        /// # Events
+        /// Emits no events.
+        pub fn estimate_storage_cost(operation: payflow_common::StorageOperation) -> i128 {
+            payflow_common::estimate_storage_cost(operation)
         }
 
         /// Runs once, in the same transaction that deploys the contract. With a

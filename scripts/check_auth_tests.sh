@@ -104,6 +104,7 @@ declare -A allowlist_vault=(
     [snapshot_interval]=1  # view (#481)
     [get_balance_at]=1  # view (#481)
     [balance_snapshot_at]=1  # view (#481)
+    [estimate_storage_cost]=1  # pure view: no storage, no auth (#487)
     [health]=1  # view
     [admin]=1
     [version]=1

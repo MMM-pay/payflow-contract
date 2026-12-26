@@ -761,3 +761,36 @@ pub struct MandateCancelled {
     /// Why it was cancelled. Always `plan_deleted` today.
     pub reason: Symbol,
 }
+
+/// Structured notification (#486): emitted when a settled charge leaves its
+/// mandate with no further charge possible, so the mandate expires.
+///
+/// A capped mandate reaches this on the charge that meets its `max_charges` or
+/// its `max_total`; [`MandateCompleted`] records the same settlement, and both
+/// ride in the same transaction. An off-chain system that renews subscribers or
+/// keeps a dunning list can act on this one event instead of recomputing every
+/// mandate's remaining schedule. Open-ended mandates never emit it.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateExpiring {
+    /// ID of the mandate that expires.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber who will not be charged again under this mandate.
+    #[topic]
+    pub subscriber: Address,
+    /// Merchant that stops receiving charges under this mandate.
+    #[topic]
+    pub merchant: Address,
+    /// Plan the mandate billed against.
+    pub plan_id: u64,
+    /// Token the mandate billed in.
+    pub token: Address,
+    /// Charges settled under the mandate, including this final one.
+    pub charges_made: u32,
+    /// Unix seconds of the final settled charge.
+    pub last_charge: u64,
+    /// `true` when the mandate ended at its charge cap, `false` when it ended
+    /// at its spend cap.
+    pub max_charges_reached: bool,
+}
