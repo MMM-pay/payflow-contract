@@ -1,5 +1,6 @@
 //! Events emitted by the subscription contract.
 
+use crate::types::DisputeOutcome;
 use soroban_sdk::{contractevent, Address, BytesN, Symbol};
 
 /// Emitted when a subscriber opens a new mandate against a plan.
@@ -760,4 +761,97 @@ pub struct MandateCancelled {
     pub plan_id: u64,
     /// Why it was cancelled. Always `plan_deleted` today.
     pub reason: Symbol,
+}
+
+/// Emitted when a subscriber sets, changes or clears the rolling spending
+/// limit of a mandate (#480).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpendLimitChanged {
+    /// ID of the mandate whose limit changed.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber who set the limit.
+    #[topic]
+    pub subscriber: Address,
+    /// New ceiling per window, or `0` when the limit was cleared.
+    pub amount: i128,
+    /// New window length in ledgers, or `0` when the limit was cleared.
+    pub window_ledgers: u32,
+}
+
+/// Emitted when a settled charge brings a mandate's rolling-window spend to
+/// its ceiling (#480).
+///
+/// A charge that would go past the ceiling is rejected with
+/// `SpendLimitExceeded`, and the rejection rolls back the `SpendLimitReached`
+/// it would have published, so this event marks the charge that landed exactly
+/// on the limit. The next charge is refused until the window rolls over.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpendLimitReached {
+    /// ID of the mandate that reached its window ceiling.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber of the mandate.
+    #[topic]
+    pub subscriber: Address,
+    /// The window ceiling.
+    pub amount: i128,
+    /// Total settled inside the window, equal to `amount`.
+    pub spent: i128,
+    /// Ledger sequence at which the current window opened.
+    pub window_start_ledger: u32,
+    /// Window length in ledgers.
+    pub window_ledgers: u32,
+}
+
+/// Emitted when a subscriber flags a charge under a mandate as disputed
+/// (#483). While the dispute is open the mandate cannot be charged.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeOpened {
+    /// ID of the mandate under dispute.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber who opened the dispute.
+    #[topic]
+    pub subscriber: Address,
+    /// Merchant that has to answer it.
+    #[topic]
+    pub merchant: Address,
+    /// Disputed amount, recorded as held pending resolution.
+    pub amount: i128,
+    /// Unix seconds the dispute was opened.
+    pub opened_at: u64,
+    /// Last ledger in which the merchant may resolve it.
+    pub resolve_by_ledger: u32,
+}
+
+/// Emitted when a dispute is closed, by the merchant or by its timeout (#483).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeResolved {
+    /// ID of the mandate whose dispute closed.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber of the mandate.
+    #[topic]
+    pub subscriber: Address,
+    /// How the dispute closed.
+    pub outcome: DisputeOutcome,
+    /// Amount the merchant refunded. `0` when it refunded nothing or the
+    /// dispute timed out; a timeout cannot move the merchant's funds.
+    pub refunded: i128,
+}
+
+/// Emitted when the admin changes the dispute resolution timeout (#483).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeTimeoutChanged {
+    /// Admin that made the change.
+    #[topic]
+    pub admin: Address,
+    /// New timeout in ledgers.
+    pub ledger_count: u32,
 }

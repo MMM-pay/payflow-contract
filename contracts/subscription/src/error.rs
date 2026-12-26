@@ -212,6 +212,30 @@ pub enum Error {
     PlanExpired = 373,
     /// `subscribe_batch` was given the same subscriber more than once (#473).
     DuplicateSubscriber = 374,
+    /// A charge would push the mandate past the ceiling of its rolling spend
+    /// window (#480). Nothing settles; retry once the window rolls over.
+    SpendLimitExceeded = 375,
+    /// `set_spend_limit` was given a negative ceiling, or a non-zero ceiling
+    /// with a zero ledger window (#480).
+    InvalidWindow = 376,
+    /// The mandate has an open dispute (#483), so it cannot be charged until
+    /// the merchant resolves it or its resolution timeout passes.
+    MandateDisputed = 377,
+    /// The dispute entry point was called for a mandate with no open dispute
+    /// (#483).
+    NoOpenDispute = 378,
+    /// `dispute_charge` was called for a mandate that already has an open
+    /// dispute (#483). One dispute at a time keeps the escrow record exact.
+    DisputeAlreadyOpen = 379,
+    /// `finalize_dispute` was called before the dispute's resolution timeout
+    /// passed (#483); the merchant still has time to answer.
+    DisputeNotExpired = 380,
+    /// `set_dispute_timeout` was given 0 or more than
+    /// `MAX_DISPUTE_TIMEOUT_LEDGERS` ledgers (#483).
+    InvalidDisputeTimeout = 381,
+    /// `dispute_charge` was called for a mandate that has never settled a
+    /// charge, so there is nothing to dispute (#483).
+    NothingToDispute = 382,
 }
 
 impl From<Error> for ErrorCode {

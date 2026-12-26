@@ -42,6 +42,8 @@ Subscription contract, for one mandate:
 | `MandateRetryWindow(id)` | plan had a retry window at sign-up | 0–1 | 0–1 |
 | `MandateTrialPeriod(id)` | plan had a trial at sign-up (#217) | 0–1 | 0–1 |
 | `MandateSetupFee(id)` | plan had a setup fee at sign-up, until first charge settles it (#217) | 0–1 | 0–1 |
+| `MandateSpendLimit(id)`, `MandateSpendWindow(id)` | the subscriber set a rolling-window spending limit (#480) | – | 0–2 |
+| `MandateDispute(id)` | a dispute is open on the mandate (#483) | – | 0–1 |
 | `PendingMandateOwner(id)` + `PendingSubscriberPosition(id)` | while an ownership transfer is pending | **0–2** | **0–1** |
 | `FirstFailedCharge`, `PastDueSince`, `PendingUsage`, `ChargeNoticeSent`, `PartialShortfall` | while that state applies | 0–5 | 0–5 |
 | `MandateTombstone(id)` | after `delete_mandate` | 0–1 | 0–1 |

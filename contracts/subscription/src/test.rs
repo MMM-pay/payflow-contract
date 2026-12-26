@@ -15311,3 +15311,318 @@ fn a_default_charge_batch_still_fits_when_every_charge_also_alerts() {
     let results = w.sub.charge_batch(&operator, &ids);
     assert!(results.iter().all(|r| r.charged));
 }
+
+// ---------------------------------------------------------------- #480
+// Rolling-window spending limits on a mandate.
+
+#[test]
+fn a_charge_over_the_rolling_window_ceiling_is_refused() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    w.env.ledger().set_sequence_number(1_000);
+    let ceiling = PRICE + PRICE / 2;
+    w.sub.set_spend_limit(&user, &id, &ceiling, &100);
+    assert_eq!(w.sub.mandate_spend_limit(&id).amount, ceiling);
+    assert_eq!(w.sub.mandate_spend_limit(&id).window_ledgers, 100);
+    assert!(w
+        .event_names()
+        .iter()
+        .any(|name| name == "spend_limit_changed"));
+
+    // The first charge settles and uses two thirds of the window.
+    w.sub.charge(&w.keeper, &id);
+
+    // The next charge would put 20,000 through a 15,000 ceiling.
+    w.advance(MONTH);
+    w.env.ledger().set_sequence_number(1_050);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::SpendLimitExceeded))
+    );
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+
+    // Once the window has elapsed, the ceiling applies to fresh spending.
+    w.env.ledger().set_sequence_number(1_100);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 2);
+}
+
+#[test]
+fn a_charge_that_lands_on_the_window_ceiling_emits_the_limit_event() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    w.env.ledger().set_sequence_number(500);
+    w.sub.set_spend_limit(&user, &id, &PRICE, &1_000);
+    w.sub.charge(&w.keeper, &id);
+
+    assert!(w
+        .event_names()
+        .iter()
+        .any(|name| name == "spend_limit_reached"));
+    // The ceiling is now spent, so the next charge is refused.
+    w.advance(MONTH);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::SpendLimitExceeded))
+    );
+}
+
+#[test]
+fn clearing_a_spend_limit_stops_enforcing_the_window() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    w.env.ledger().set_sequence_number(500);
+    w.sub.set_spend_limit(&user, &id, &1, &10);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::SpendLimitExceeded))
+    );
+
+    w.sub.set_spend_limit(&user, &id, &0, &0);
+    assert_eq!(w.sub.mandate_spend_limit(&id).amount, 0);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+}
+
+#[test]
+fn set_spend_limit_rejects_a_zero_window_and_a_negative_ceiling() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    assert_eq!(
+        w.sub.try_set_spend_limit(&user, &id, &PRICE, &0),
+        Err(Ok(Error::InvalidWindow))
+    );
+    assert_eq!(
+        w.sub.try_set_spend_limit(&user, &id, &-1, &10),
+        Err(Ok(Error::InvalidWindow))
+    );
+    assert_eq!(w.sub.mandate_spend_limit(&id).amount, 0);
+}
+
+#[test]
+fn set_spend_limit_requires_subscriber_auth() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_set_spend_limit(&user, &id, &PRICE, &100).is_err());
+    w.env.mock_all_auths();
+    assert_eq!(w.sub.mandate_spend_limit(&id).amount, 0);
+}
+
+#[test]
+fn a_merchant_cannot_set_a_subscribers_spend_limit() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    assert_eq!(
+        w.sub.try_set_spend_limit(&w.merchant, &id, &PRICE, &100),
+        Err(Ok(Error::NotSubscriber))
+    );
+}
+
+// ---------------------------------------------------------------- #483
+// Dispute resolution.
+
+#[test]
+fn a_dispute_freezes_the_mandate_until_the_merchant_resolves_it() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+    w.advance(MONTH);
+
+    w.sub.dispute_charge(&user, &id);
+    assert_eq!(w.sub.mandate_dispute(&id).unwrap().amount, PRICE);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::MandateDisputed))
+    );
+
+    // The merchant answers, refunding half of the disputed amount.
+    w.minter.mint(&w.merchant, &PRICE);
+    let before = w.token_client.balance(&user);
+    w.sub.resolve_dispute(&w.merchant, &id, &(PRICE / 2));
+    assert_eq!(w.token_client.balance(&user) - before, PRICE / 2);
+    assert!(w.sub.mandate_dispute(&id).is_none());
+
+    // Charging resumes once the dispute is closed.
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 2);
+}
+
+#[test]
+fn an_unanswered_dispute_is_finalized_after_its_timeout() {
+    let w = world();
+    w.sub.set_dispute_timeout(&w.sub.admin(), &10);
+    assert_eq!(w.sub.dispute_timeout(), 10);
+
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+
+    w.env.ledger().set_sequence_number(100);
+    w.sub.dispute_charge(&user, &id);
+    assert_eq!(w.sub.mandate_dispute(&id).unwrap().resolve_by_ledger, 110);
+
+    assert_eq!(
+        w.sub.try_finalize_dispute(&id),
+        Err(Ok(Error::DisputeNotExpired))
+    );
+    w.env.ledger().set_sequence_number(110);
+    w.sub.finalize_dispute(&id);
+    assert!(w.sub.mandate_dispute(&id).is_none());
+    assert_eq!(
+        w.sub.get_mandate(&id).status,
+        MandateStatus::Cancelled
+    );
+}
+
+#[test]
+fn a_mandate_with_no_settled_charge_cannot_be_disputed() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    assert_eq!(
+        w.sub.try_dispute_charge(&user, &id),
+        Err(Ok(Error::NothingToDispute))
+    );
+}
+
+#[test]
+fn a_second_dispute_needs_the_first_one_closed() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+
+    w.sub.dispute_charge(&user, &id);
+    assert_eq!(
+        w.sub.try_dispute_charge(&user, &id),
+        Err(Ok(Error::DisputeAlreadyOpen))
+    );
+
+    w.sub.resolve_dispute(&w.merchant, &id, &0);
+    w.sub.dispute_charge(&user, &id);
+    assert!(w.sub.mandate_dispute(&id).is_some());
+}
+
+#[test]
+fn a_dispute_refund_cannot_exceed_the_disputed_amount() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+    w.sub.dispute_charge(&user, &id);
+
+    w.minter.mint(&w.merchant, &PRICE);
+    assert_eq!(
+        w.sub.try_resolve_dispute(&w.merchant, &id, &(PRICE + 1)),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert!(w.sub.mandate_dispute(&id).is_some());
+}
+
+#[test]
+fn dispute_charge_requires_subscriber_auth() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_dispute_charge(&user, &id).is_err());
+    w.env.mock_all_auths();
+    assert!(w.sub.mandate_dispute(&id).is_none());
+}
+
+#[test]
+fn resolve_dispute_requires_merchant_auth() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+    w.sub.dispute_charge(&user, &id);
+
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_resolve_dispute(&w.merchant, &id, &0).is_err());
+    w.env.mock_all_auths();
+    assert!(w.sub.mandate_dispute(&id).is_some());
+}
+
+#[test]
+fn set_dispute_timeout_requires_admin_auth() {
+    let w = world();
+    let admin = w.sub.admin();
+
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_set_dispute_timeout(&admin, &10).is_err());
+    w.env.mock_all_auths();
+    assert_eq!(w.sub.dispute_timeout(), DEFAULT_DISPUTE_TIMEOUT_LEDGERS);
+}
+
+#[test]
+fn set_dispute_timeout_rejects_zero_and_above_the_ceiling() {
+    let w = world();
+    let admin = w.sub.admin();
+
+    assert_eq!(
+        w.sub.try_set_dispute_timeout(&admin, &0),
+        Err(Ok(Error::InvalidDisputeTimeout))
+    );
+    assert_eq!(
+        w.sub.try_set_dispute_timeout(&admin, &(MAX_DISPUTE_TIMEOUT_LEDGERS + 1)),
+        Err(Ok(Error::InvalidDisputeTimeout))
+    );
+    assert_eq!(w.sub.dispute_timeout(), DEFAULT_DISPUTE_TIMEOUT_LEDGERS);
+}

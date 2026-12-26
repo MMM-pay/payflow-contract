@@ -71,6 +71,10 @@ declare -A allowlist_subscription=(
     [health]=1  # view
     [version]=1
     [health]=1  # view (#414)
+    [mandate_spend_limit]=1  # view (#480)
+    [mandate_dispute]=1  # view (#483)
+    [dispute_timeout]=1  # view (#483)
+    [finalize_dispute]=1  # permissionless: closes a dispute whose timeout passed, moves no money (#483)
     [__constructor]=1  # constructors don't require auth tests
 )
 

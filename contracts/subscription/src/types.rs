@@ -392,3 +392,64 @@ pub struct PendingMandateTransfer {
     /// The mandate's position in the current subscriber's index.
     pub subscriber_position: u32,
 }
+
+/// Rolling-window spending limit on one mandate (#480).
+///
+/// Independent of the mandate's `max_total` (a lifetime ceiling) and of the
+/// vault's per-`(user, token)` limit: this one caps how much a single mandate
+/// may settle inside a window of ledgers, so a metered plan with rapid repeat
+/// charges cannot drain a vault in a burst. Stored in a side key so the
+/// shared `Mandate` layout is unchanged.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpendLimit {
+    /// Most the mandate may settle inside one window. `0` means no limit.
+    pub amount: i128,
+    /// Window length in ledgers. `0` only when `amount` is `0`.
+    pub window_ledgers: u32,
+}
+
+/// Progress of one mandate's rolling spend window (#480).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpendWindow {
+    /// Ledger sequence at which the current window opened.
+    pub start_ledger: u32,
+    /// Amount settled inside the current window so far.
+    pub spent: i128,
+}
+
+/// How a dispute was closed (#483).
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DisputeOutcome {
+    /// The merchant answered with `resolve_dispute`; the mandate may be
+    /// charged again.
+    Resolved,
+    /// The resolution timeout passed with no merchant answer. The mandate is
+    /// cancelled so no further charge can settle, and nothing more can leave
+    /// the subscriber's vault under it.
+    TimedOut,
+}
+
+/// A subscriber's dispute on a charge under one mandate (#483).
+///
+/// The disputed amount is tracked on chain, the mandate cannot be charged
+/// while the dispute is open, and only the merchant's `resolve_dispute` or the
+/// timeout in [`Dispute::resolve_by_ledger`] closes it. Stored in a side key
+/// so the shared `Mandate` layout is unchanged.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Dispute {
+    /// Disputed amount: the mandate's recurring price when the dispute was
+    /// opened. The exact amount a specific charge settled for is on that
+    /// charge's `Charged` / `ChargeReceipt` event.
+    pub amount: i128,
+    /// Unix seconds when the dispute was opened.
+    pub opened_at: u64,
+    /// Ledger sequence in which the dispute was opened.
+    pub opened_ledger: u32,
+    /// Last ledger in which the merchant may still resolve the dispute. From
+    /// the next ledger on, anyone may call `finalize_dispute`.
+    pub resolve_by_ledger: u32,
+}
