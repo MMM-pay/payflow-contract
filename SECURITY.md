@@ -57,9 +57,12 @@ These are understood tradeoffs, not undiscovered bugs:
   withdrawable), and replace the contract code with `upgrade_wasm`. Production
   deployment must place both admin keys behind a multisig.
 - **No reentrancy guard.** The contracts call out to a SEP-41 token during
-  `debit`. State is written before the transfer in every path, so a malicious
-  token cannot observe stale balances, but a hostile token contract can still
-  fail or grief a charge.
+  `debit`, and `subscription:refund` calls the token directly. State is
+  written and its events published before every token transfer (`vault`
+  balance updates and `subscription` mandate updates), so a malicious token
+  cannot observe stale balances or refund ceilings (#233). The Soroban host
+  also refuses re-entry into a contract already on the call stack. A hostile
+  token contract can still fail or grief a charge.
 - **Keeper tips and front-running.** A plan may pay whoever settles a due
   charge a tip of at most 5% of the merchant's share (`MAX_KEEPER_BPS`), funded
   by the merchant. Settlement is open to any caller, so the first keeper to land
@@ -98,6 +101,57 @@ These are understood tradeoffs, not undiscovered bugs:
   (`MIN_PERIOD`) so skew cannot meaningfully accelerate billing.
 
 ## Externally visible behaviour changes
+
+### Plan activation can be scheduled at a future ledger (#216)
+
+`plan-registry:set_plan_activation_ledger(merchant, plan_id, Option<u32>)`
+schedules, moves or clears the ledger from which a plan accepts new
+subscribers, for coordinated launches. `Some(ledger)` must be after the current
+ledger sequence, or the call fails with the new
+`InvalidActivationLedger` (144). The schedule is stored under a side key
+(`PlanActivationLedger`) so existing plans decode unchanged, and every change
+emits `PlanActivationSet`. The new views `plan_activation_ledger` and
+`plan_activated` read it; a plan without a schedule is activated at once.
+
+Before that ledger, the subscription contract rejects new sign-ups and
+upgrades with its new error `PlanNotYetActive` (375). The plan's `active` flag
+is unchanged: a deactivated plan still rejects sign-ups after activation.
+Mandates opened once the ledger is reached keep charging on their frozen
+terms. Registries that predate the getter are read as having no schedule, so
+the two contracts can be upgraded in either order.
+
+Regression tests: `set_plan_activation_ledger_schedules_moves_and_clears`,
+`set_plan_activation_ledger_rejects_a_ledger_that_is_not_in_the_future`,
+`only_the_plan_owner_can_set_the_activation_ledger`,
+`set_plan_activation_ledger_requires_merchant_auth`,
+`plan_scheduled_activation_rejects_early_subscribers`.
+
+### Mandate views expose `next_charge_ledger` (#360)
+
+`subscription:mandate_terms` and its new `mandate_info` alias now return
+`next_charge_ledger: u32` in `MandateTerms`, and
+`subscriber_mandate_summaries` returns it in each `MandateSummary`. The value
+is the ledger at which `charge` would accept the next charge as due, assumed
+from `next_charge` and the current ledger at `SECONDS_PER_LEDGER` (5) seconds
+a ledger. It is an estimate, never earlier than the current ledger and
+saturating at `u32::MAX`, matching `estimated_end_detail`.
+
+Regression test: `mandate_views_expose_next_charge_ledger`.
+
+### Refund records state before calling the token (#233)
+
+`subscription:refund` now writes `mandate.refunded` and publishes
+`MandateUpdated` and `Refunded` before it calls the token contract's
+`transfer`. Previously the transfer ran first and the refund counter was
+written afterwards. Any transfer failure or received-amount mismatch still
+returns an error, rolling the whole invocation back, storage and events
+included, so callers see no successful outcome with stale state. This is
+checks-effects-interactions hardening for hostile token contracts; it changes
+no successful refund amount, event payload or error. The `charge`,
+`charge_extra` and `upgrade` paths call the vault, which already updates the
+subscriber's balance before its token transfer.
+
+Regression test: `refund_writes_mandate_state_before_calling_the_token`.
 
 ### A plan accepts at most `MAX_ACCEPTED_TOKENS` tokens (#234)
 

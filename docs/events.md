@@ -674,6 +674,18 @@ Emitted when the admin allows new mandates again (#425).
 | --- | --- | --- | --- |
 | `admin` | `Address` | yes | Admin account that resumed mandate creation. |
 
+### `PlanActivationSet` (`plan_activation_set`)
+
+Emitted when a merchant schedules, moves or clears the ledger at which a plan
+becomes subscribable (#216). `activation_ledger` is `None` when the schedule
+was cleared.
+
+| Field | Type | Topics | Description |
+|---|---|---|---|
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose activation ledger changed. |
+| `activation_ledger` | `Option<u32>` |  | Ledger sequence from which the plan accepts new subscribers, or `None` when the schedule was cleared. |
+
 ### `ReferralPaid` (`referral_paid`)
 
 Emitted when a referral share is paid out to a referrer on a successful charge (#364).

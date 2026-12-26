@@ -61,6 +61,9 @@ mod types {
         TransferFeeBps,
         /// Number of decimals reported by `decimals()`.
         Decimals,
+        /// Whether `transfer` emits an observable event (off by default, so
+        /// existing event assertions are unchanged).
+        EmitTransferEvents,
     }
 }
 
@@ -167,6 +170,38 @@ mod contract {
         pub fn fail_transfers_to(env: Env, to: Address) -> bool {
             let key = DataKey::FailTransfersTo(to);
             env.storage().persistent().get(&key).unwrap_or(false)
+        }
+
+        /// Toggle the `transfer_observed` event that `transfer` publishes
+        /// (#233). Off by default so existing event snapshots are unchanged;
+        /// tests that check call ordering against the token turn it on.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits no events.
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured.
+        pub fn set_emit_transfer_events(env: Env, enabled: bool) -> Result<(), Error> {
+            let admin = Self::admin(env.clone())?;
+            admin.require_auth();
+            env.storage()
+                .instance()
+                .set(&DataKey::EmitTransferEvents, &enabled);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            Ok(())
+        }
+
+        /// Whether `transfer` publishes the `transfer_observed` event.
+        pub fn emit_transfer_events(env: Env) -> bool {
+            env.storage()
+                .instance()
+                .get(&DataKey::EmitTransferEvents)
+                .unwrap_or(false)
         }
 
         /// Set the fee-on-transfer rate in basis points (`0`–`10_000`).
@@ -295,6 +330,13 @@ mod contract {
                     };
                     Self::write_balance(&env, &admin, new_admin);
                 }
+            }
+
+            if Self::emit_transfer_events(env.clone()) {
+                env.events().publish(
+                    (soroban_sdk::Symbol::new(&env, "transfer_observed"),),
+                    amount,
+                );
             }
         }
 
