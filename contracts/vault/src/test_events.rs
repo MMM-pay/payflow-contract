@@ -276,3 +276,35 @@ fn snapshot_interval_set_layout() {
         },
     );
 }
+
+#[test]
+fn low_balance_threshold_set_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "low_balance_threshold_set",
+        super::LowBalanceThresholdSet::spec_xdr(),
+        &super::LowBalanceThresholdSet {
+            user: a.clone(),
+            token: a,
+            threshold: 5_000,
+        },
+    );
+}
+
+#[test]
+fn low_balance_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "low_balance",
+        super::LowBalance::spec_xdr(),
+        &super::LowBalance {
+            user: a.clone(),
+            token: a,
+            deficit: 3_750,
+        },
+    );
+}

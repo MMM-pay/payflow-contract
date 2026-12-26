@@ -387,6 +387,20 @@ fn every_address_argument_refuses_the_zero_address() {
         );
         assert!(
             matches!(
+                c.try_set_low_balance_threshold(&zero, &real, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "set_low_balance_threshold accepted a zero `user` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_low_balance_threshold(&real, &zero, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "set_low_balance_threshold accepted a zero `token` ({strkey})"
+        );
+        assert!(
+            matches!(
                 c.try_emergency_withdraw(&real, &zero),
                 Err(Ok(Error::ZeroAddress))
             ),

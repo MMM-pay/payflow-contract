@@ -82,4 +82,11 @@ pub enum DataKey {
     /// Temporary storage: the whole list expires once no snapshot has been
     /// taken for the retention window.
     BalanceSnapshots(Address, Address),
+    /// Whether the vault is in emergency pause (#204). While paused, debits
+    /// are blocked but subscriber withdrawals stay allowed. Absent means
+    /// false (not paused). Instance storage.
+    Paused,
+    /// (user, token) balance below which a charge emits `LowBalance` (#472).
+    /// Absent means 0: no alert.
+    LowBalanceThreshold(Address, Address),
 }

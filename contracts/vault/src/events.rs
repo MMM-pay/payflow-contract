@@ -274,3 +274,61 @@ pub struct SnapshotIntervalSet {
     /// New minimum ledgers between snapshots of one (user, token) balance.
     pub interval_ledgers: u32,
 }
+
+/// Emitted when the admin activates the emergency pause (#204). While paused,
+/// debits are blocked but subscriber withdrawals stay allowed.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PausedEvent {
+    /// Admin that activated the pause.
+    #[topic]
+    pub admin: Address,
+}
+
+/// Emitted when the admin deactivates the emergency pause (#204), re-enabling
+/// debits.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnpausedEvent {
+    /// Admin that deactivated the pause.
+    #[topic]
+    pub admin: Address,
+}
+
+/// Emitted when a subscriber sets, changes or removes the balance below which
+/// their charges raise a [`LowBalance`] alert (#472).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LowBalanceThresholdSet {
+    /// Subscriber whose threshold changed.
+    #[topic]
+    pub user: Address,
+    /// Token the threshold applies to.
+    #[topic]
+    pub token: Address,
+    /// New threshold, in the token's smallest unit. 0 disables the alert.
+    pub threshold: i128,
+}
+
+/// Emitted after a charge that leaves a subscriber's balance below the
+/// threshold they set (#472), so a keeper or frontend can prompt a deposit.
+///
+/// Emitted once per charge, after its `Debit` events, and again on every later
+/// charge that still leaves the balance below the threshold. Withdrawals never
+/// emit it.
+///
+/// Carries only the deficit, to leave room for a full `charge_batch` under the
+/// network's per-transaction event limit. The balance is in the `Debit` just
+/// before it, and the threshold is that balance plus `deficit`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LowBalance {
+    /// Subscriber whose balance is low.
+    #[topic]
+    pub user: Address,
+    /// Token the balance is held in.
+    #[topic]
+    pub token: Address,
+    /// Deposit needed to reach the threshold again: `threshold - balance`.
+    pub deficit: i128,
+}

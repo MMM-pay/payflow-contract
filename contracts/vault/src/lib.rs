@@ -15,54 +15,70 @@
 //!
 //! | Entry point | Instance reads | Instance writes | Persistent reads | Persistent writes | Notes |
 //! |---|---|---|---|---|---|
-//! | `__constructor` | 0 | 2 (Admin, ReserveCapBps) | 0 | 0 | Extends instance TTL |
+//! | `__constructor` | 0 | 2 (Admin, `ReserveCapBps`) | 0 | 0 | Extends instance TTL |
 //! | `set_subscription` | 1 (Admin) | 1 (Subscription) | 0 | 0 | Admin only, extends instance TTL |
-//! | `set_allowlist_enabled` | 1 (Admin) | 1 (AllowlistEnabled) | 0 | 0 | Admin only, extends instance TTL |
-//! | `set_token_allowed` | 1 (Admin) | 0 | 0 | 1 (TokenAllowed) | Admin only, extends persistent TTL |
-//! | `set_allowed_tokens` | 1 (Admin) | 0 | 0 | 1 (AllowedTokens) | Admin only (#421), extends persistent TTL |
-//! | `allowed_tokens` | 0 | 0 | 1 (AllowedTokens) | 0 | |
-//! | `set_trusted_vault` | 1 (Admin) | 0 | 0 | 1 (TrustedVault) | Admin only (#485), extends persistent TTL |
-//! | `trusted_vault` | 0 | 0 | 1 (TrustedVault) | 0 | |
-//! | `transfer_between_vaults` | 1 (Admin) | 0 | 2 (Balance, PeerAdmin) | 2 (Balance, OperationWindow) | Owner auth, single atomic cross-vault move (#485) |
-//! | `credit_from_vault` | 1 (Admin) | 0 | 2 (TrustedVault, Balance) | 1 (Balance) | Peer vault only, same-owner check (#485) |
-//! | `set_deposit_cap` | 1 (Admin) | 0 | 0 | 1 (DepositCap) | Admin only, extends persistent TTL |
-//! | `deposit` | 0 | 0 | 2 (Balance, DepositCap) | 1 (Balance) | Extends persistent TTL; token transfer |
-//! | `deposit_for` | 0 | 0 | 3 (Operator, Balance, DepositCap) | 1 (Balance) | Designated operator only (#431); extends persistent TTL; token transfer |
+//! | `set_allowlist_enabled` | 1 (Admin) | 1 (`AllowlistEnabled`) | 0 | 0 | Admin only, extends instance TTL |
+//! | `set_token_allowed` | 1 (Admin) | 0 | 0 | 1 (`TokenAllowed`) | Admin only, extends persistent TTL |
+//! | `set_allowed_tokens` | 1 (Admin) | 0 | 0 | 1 (`AllowedTokens`) | Admin only (#421), extends persistent TTL |
+//! | `allowed_tokens` | 0 | 0 | 1 (`AllowedTokens`) | 0 | |
+//! | `set_trusted_vault` | 1 (Admin) | 0 | 0 | 1 (`TrustedVault`) | Admin only (#485), extends persistent TTL |
+//! | `trusted_vault` | 0 | 0 | 1 (`TrustedVault`) | 0 | |
+//! | `transfer_between_vaults` | 1 (Admin) | 0 | 2 (Balance, `PeerAdmin`) | 2 (Balance, `OperationWindow`) | Owner auth, single atomic cross-vault move (#485) |
+//! | `credit_from_vault` | 1 (Admin) | 0 | 2 (`TrustedVault`, Balance) | 1 (Balance) | Peer vault only, same-owner check (#485) |
+//! | `set_deposit_cap` | 1 (Admin) | 0 | 0 | 1 (`DepositCap`) | Admin only, extends persistent TTL |
+//! | `deposit` | 0 | 0 | 2 (Balance, `DepositCap`) | 1 (Balance) | Extends persistent TTL; token transfer |
+//! | `deposit_for` | 0 | 0 | 3 (Operator, Balance, `DepositCap`) | 1 (Balance) | Designated operator only (#431); extends persistent TTL; token transfer |
 //! | `set_operator` | 0 | 0 | 0 | 1 (Operator) | Subscriber auth (#431) |
 //! | `operator` | 0 | 0 | 1 (Operator) | 0 | |
-//! | `withdraw` | 1 (MinBalance) | 0 | 1 (Balance) | 1 (Balance) | Extends persistent TTL; token transfer |
-//! | `withdraw_to` | 1 (MinBalance) | 0 | 1 (Balance) | 1 (Balance) | Extends persistent TTL; token transfer |
-//! | `set_min_balance` | 1 (Admin) | 1 (MinBalance) | 0 | 0 | Admin only (#432), extends instance TTL |
-//! | `min_balance` | 1 (MinBalance) | 0 | 0 | 0 | |
-//! | `set_snapshot_interval` | 1 (Admin) | 1 (SnapshotIntervalLedgers) | 0 | 0 | Admin only (#481), extends instance TTL |
-//! | `snapshot_interval` | 1 (SnapshotIntervalLedgers) | 0 | 0 | 0 | |
-//! | `get_balance_at` / `balance_snapshot_at` | 0 | 0 | 0 | 0 | One temporary read (BalanceSnapshots) (#481) |
+//! | `withdraw` | 1 (`MinBalance`) | 0 | 1 (Balance) | 1 (Balance) | Extends persistent TTL; token transfer |
+//! | `withdraw_to` | 1 (`MinBalance`) | 0 | 1 (Balance) | 1 (Balance) | Extends persistent TTL; token transfer |
+//! | `set_min_balance` | 1 (Admin) | 1 (`MinBalance`) | 0 | 0 | Admin only (#432), extends instance TTL |
+//! | `min_balance` | 1 (`MinBalance`) | 0 | 0 | 0 | |
+//! | `set_snapshot_interval` | 1 (Admin) | 1 (`SnapshotIntervalLedgers`) | 0 | 0 | Admin only (#481), extends instance TTL |
+//! | `snapshot_interval` | 1 (`SnapshotIntervalLedgers`) | 0 | 0 | 0 | |
+//! | `get_balance_at` / `balance_snapshot_at` | 0 | 0 | 0 | 0 | One temporary read (`BalanceSnapshots`) (#481) |
 //! | `withdraw_all` | 0 | 0 | 1 (Balance) | 1 (Balance) | Extends persistent TTL; token transfer |
-//! | `set_withdrawal_cosigner` | 0 | 0 | 1 (WithdrawalCosigner) | 1 (WithdrawalCosigner) | Subscriber auth, plus the current co-signer's when replacing one (#433) |
-//! | `remove_withdrawal_cosigner` | 0 | 0 | 1 (WithdrawalCosigner) | 1 (removes WithdrawalCosigner) | Subscriber and co-signer auth (#433) |
-//! | `withdrawal_cosigner` | 0 | 0 | 1 (WithdrawalCosigner) | 0 | |
-//! | `set_large_withdrawal_threshold` | 1 (Admin) | 1 (LargeWithdrawalThreshold) | 0 | 0 | Admin only (#433) |
-//! | `large_withdrawal_threshold` | 1 (LargeWithdrawalThreshold) | 0 | 0 | 0 | |
-//! | `debit` | 1 (Subscription) | 0 | 2 (Balance, SpendLimit/Window) | 2 (Balance, SpendWindow) | Subscription only, extends persistent TTLs |
-//! | `debit_split` | 1 (Subscription) | 0 | 2 (Balance, SpendLimit/Window) | 2 (Balance, SpendWindow) | Subscription only, extends persistent TTLs |
+//! | `set_withdrawal_cosigner` | 0 | 0 | 1 (`WithdrawalCosigner`) | 1 (`WithdrawalCosigner`) | Subscriber auth, plus the current co-signer's when replacing one (#433) |
+//! | `remove_withdrawal_cosigner` | 0 | 0 | 1 (`WithdrawalCosigner`) | 1 (removes `WithdrawalCosigner`) | Subscriber and co-signer auth (#433) |
+//! | `withdrawal_cosigner` | 0 | 0 | 1 (`WithdrawalCosigner`) | 0 | |
+//! | `set_large_withdrawal_threshold` | 1 (Admin) | 1 (`LargeWithdrawalThreshold`) | 0 | 0 | Admin only (#433) |
+//! | `large_withdrawal_threshold` | 1 (`LargeWithdrawalThreshold`) | 0 | 0 | 0 | |
+//! | `debit` | 1 (Subscription) | 0 | 2–4 (Balance, `ReservedTotal`, Reserved, SpendLimit/Window) | 1–4 (Balance, `SpendWindow`, Reserved, `ReservedTotal`) | Subscription only, one balance read-modify-write (#213); extends persistent TTLs |
+//! | `debit_split` | 1 (Subscription) | 0 | 2–4 (Balance, `ReservedTotal`, Reserved, SpendLimit/Window) | 1–4 (Balance, `SpendWindow`, Reserved, `ReservedTotal`) | Subscription only, one balance read-modify-write (#213); extends persistent TTLs |
 //! | `balance` | 0 | 0 | 1 (Balance) | 0 | |
-//! | `balances` | 0 | 0 | 1–20 (Balance) | 0 | At most 20 tokens; fails with TooManyTokens over cap |
-//! | `top_up_target` | 0 | 0 | 3 (Balance, ReservedTotal, Reserved) | 0 | |
-//! | `allowlist_enabled` | 1 (AllowlistEnabled) | 0 | 0 | 0 | |
-//! | `token_allowed` | 0 | 0 | 1 (TokenAllowed) | 0 | |
-//! | `can_deposit` | 1 (AllowlistEnabled) | 0 | 1 (TokenAllowed) | 0 | |
+//! | `balances` | 0 | 0 | 1–20 (Balance) | 0 | At most 20 tokens; fails with `TooManyTokens` over cap |
+//! | `top_up_target` | 0 | 0 | 3 (Balance, `ReservedTotal`, Reserved) | 0 | |
+//! | `committed_vs_free_balance` | 0 | 0 | 2 (Balance, `ReservedTotal`) | 0 | |
+//! | `allowlist_enabled` | 1 (`AllowlistEnabled`) | 0 | 0 | 0 | |
+//! | `token_allowed` | 0 | 0 | 1 (`TokenAllowed`) | 0 | |
+//! | `can_deposit` | 1 (`AllowlistEnabled`) | 0 | 1 (`TokenAllowed`) | 0 | |
 //! | `subscription` | 1 (Subscription) | 0 | 0 | 0 | |
-//! | `deposit_cap` | 0 | 0 | 1 (DepositCap) | 0 | |
-//! | `estimate_storage_cost` | 0 | 0 | 0 | 0 | Pure view (#487); no storage access |
-//! | `set_spend_limit` | 0 | 0 | 0 | 1–2 (SpendLimit, SpendWindow) | User auth, extends persistent TTL |
-//! | `set_reserve` | 0 | 0 | 3 (Reserved, ReservedTotal, Balance) | 2 (Reserved, ReservedTotal) | Replaces one reserve |
-//! | `set_reserves` | 0 | 0 | N+2 (Reserved, ReservedTotal, Balance) | N+1 (Reserved, ReservedTotal) | One aggregate total write and one event per mandate |
-//! | `spend_limit` | 0 | 0 | 1 (SpendLimit) | 0 | |
-//! | `emergency_withdraw` | 1 (Admin) | 0 | 1–2 (ReservedTotal, ReservedMandates) | 1+ (clears Reserved keys) | Admin only, releases all reserves |
-//! | `propose_admin` | 1 (Admin) | 1 (PendingAdmin) | 0 | 0 | Extends instance TTL |
-//! | `accept_admin` | 2 (Admin, PendingAdmin) | 1 (Admin) | 0 | 0 | Removes PendingAdmin; extends instance TTL |
+//! | `deposit_cap` | 0 | 0 | 1 (`DepositCap`) | 0 | |
+//! | `set_spend_limit` | 0 | 0 | 0 | 1–2 (`SpendLimit`, `SpendWindow`) | User auth, extends persistent TTL |
+//! | `set_reserve` | 0 | 0 | 3 (Reserved, `ReservedTotal`, Balance) | 2 (Reserved, `ReservedTotal`) | Replaces one reserve |
+//! | `set_reserves` | 0 | 0 | N+2 (Reserved, `ReservedTotal`, Balance) | N+1 (Reserved, `ReservedTotal`) | One aggregate total write and one event per mandate |
+//! | `spend_limit` | 0 | 0 | 1 (`SpendLimit`) | 0 | |
+//! | `emergency_withdraw` | 1 (Admin) | 0 | 1–2 (`ReservedTotal`, `ReservedMandates`) | 1+ (clears Reserved keys) | Admin only, releases all reserves |
+//! | `pause` | 1 (Admin) | 1 (Paused) | 0 | 0 | Admin only (#204), extends instance TTL |
+//! | `unpause` | 1 (Admin) | 1 (Paused) | 0 | 0 | Admin only (#204), extends instance TTL |
+//! | `paused` | 0 | 0 | 1 (Paused) | 0 | |
+//! | `propose_admin` | 1 (Admin) | 1 (`PendingAdmin`) | 0 | 0 | Extends instance TTL |
+//! | `accept_admin` | 2 (Admin, `PendingAdmin`) | 1 (Admin) | 0 | 0 | Removes `PendingAdmin`; extends instance TTL |
 //! | `admin` | 1 (Admin) | 0 | 0 | 0 | |
 //! | `upgrade_wasm` | 1 (Admin) | 0 | 0 | 0 | Extends instance TTL |
+//!
+//! ### Debit storage reads (#213)
+//!
+//! `debit`, `debit_split` and the mandate debit paths settle through one
+//! `spend`: it reads `Balance` once, `ReservedTotal` once and (when a mandate is
+//! given) `Reserved` once, then reuses those values for the balance check, the
+//! spend limit, the reserve draw-down and the final write. Before #213 the same
+//! call read `Balance` twice and, for mandate debits, read `Reserved` and
+//! `ReservedTotal` twice (once in `spendable`, once to draw the reserve down).
+//! A mandate debit with a spend limit configured therefore falls from six
+//! persistent reads of these keys (Balance ×2, Reserved ×2, `ReservedTotal` ×2)
+//! to three (Balance, Reserved, `ReservedTotal` once each). Each removed read is
+//! one persistent storage access saved from the Soroban operation budget.
 
 #![no_std]
 #![deny(missing_docs)]
@@ -94,14 +110,15 @@ mod test_zero_address;
 pub use error::Error;
 pub use events::{
     ContractUpgraded, CooldownWithdrawal, Debit, DelegatedDeposit, Deposit, DepositCapSet,
-    EmergencyWithdraw, LargeWithdrawalThresholdSet, MinBalanceSet, OperatorSet, ReserveSet,
-    SnapshotIntervalSet, TokenAllowlistUpdated, VaultTransfer, Withdraw, WithdrawTo,
+    EmergencyWithdraw, LargeWithdrawalThresholdSet, LowBalance, LowBalanceThresholdSet,
+    MinBalanceSet, OperatorSet, PausedEvent, ReserveSet, SnapshotIntervalSet,
+    TokenAllowlistUpdated, UnpausedEvent, VaultTransfer, Withdraw, WithdrawTo,
     WithdrawalCosignerSet,
 };
 pub use payflow_shared::ContractHealth;
 pub use types::{
-    BalanceSnapshot, DataKey, OperationWindow, ReserveUpdate, SpendLimit, SpendWindow,
-    UpgradeRecord,
+    BalanceSnapshot, CommittedVsFreeBalance, DataKey, OperationWindow, ReserveUpdate, SpendLimit,
+    SpendWindow, UpgradeRecord,
 };
 
 use soroban_sdk::{
@@ -176,11 +193,12 @@ pub const MAX_BALANCE_SNAPSHOTS: u32 = 64;
 #[allow(missing_docs)]
 mod contract {
     use super::{
-        contract, contractimpl, token, Address, BalanceSnapshot, BytesN, ContractExecutable,
-        ContractHealth, ContractUpgraded, CooldownWithdrawal, DataKey, Debit, DelegatedDeposit,
-        Deposit, DepositCapSet, EmergencyWithdraw, Env, Error, LargeWithdrawalThresholdSet,
-        MinBalanceSet, OperationWindow, OperatorSet, ReserveSet, ReserveUpdate,
-        SnapshotIntervalSet, SpendLimit, SpendWindow, String, TokenAllowlistUpdated, UpgradeRecord,
+        contract, contractimpl, token, Address, BalanceSnapshot, BytesN, CommittedVsFreeBalance,
+        ContractExecutable, ContractHealth, ContractUpgraded, CooldownWithdrawal, DataKey, Debit,
+        DelegatedDeposit, Deposit, DepositCapSet, EmergencyWithdraw, Env, Error,
+        LargeWithdrawalThresholdSet, LowBalance, LowBalanceThresholdSet, MinBalanceSet,
+        OperationWindow, OperatorSet, PausedEvent, ReserveSet, ReserveUpdate, SnapshotIntervalSet,
+        SpendLimit, SpendWindow, String, TokenAllowlistUpdated, UnpausedEvent, UpgradeRecord,
         VaultTransfer, Vec, Withdraw, WithdrawTo, WithdrawalCosignerSet, BPS_DENOMINATOR,
         DEFAULT_COOLDOWN_LEDGERS, DEFAULT_RESERVE_CAP_BPS, DEFAULT_SNAPSHOT_INTERVAL_LEDGERS,
         INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_BALANCES_PER_CALL, MAX_BALANCE_SNAPSHOTS,
@@ -1190,6 +1208,7 @@ mod contract {
             amount: i128,
         ) -> Result<(), Error> {
             payflow_common::validate_addresses(&env, &[&user, &token, &to], Error::ZeroAddress)?;
+            Self::require_not_paused(&env)?;
             Self::do_debit(&env, &user, &token, None, &to, amount)
         }
 
@@ -1263,6 +1282,7 @@ mod contract {
                 &[&user, &token, &to_a, &to_b],
                 Error::ZeroAddress,
             )?;
+            Self::require_not_paused(&env)?;
             Self::do_debit_split(&env, &user, &token, None, &to_a, amount_a, &to_b, amount_b)
         }
 
@@ -1295,6 +1315,7 @@ mod contract {
                 &[&user, &token, &to_a, &to_b],
                 Error::ZeroAddress,
             )?;
+            Self::require_not_paused(&env)?;
             Self::do_debit_split(
                 &env,
                 &user,
@@ -1345,6 +1366,7 @@ mod contract {
         ) -> Result<(), Error> {
             // Each leg's recipient is checked in `do_debit_multi`.
             payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
+            Self::require_not_paused(&env)?;
             Self::do_debit_multi(&env, &user, &token, Some(mandate_id), legs)
         }
 
@@ -1522,6 +1544,31 @@ mod contract {
         /// what `withdraw` and non-mandate debits can reach.
         pub fn unreserved_balance(env: Env, user: Address, token: Address) -> i128 {
             Self::read_balance(&env, &user, &token) - Self::read_reserved_total(&env, &user, &token)
+        }
+
+        /// A subscriber's total committed balance (locked for active mandates)
+        /// versus the part that is freely withdrawable.
+        ///
+        /// `committed` is `reserved_total(user, token)`: the sum of every
+        /// per-mandate reserve still held. A mandate that was cancelled and had
+        /// its reserve released with `set_reserve(..., 0)` contributes `0`, so
+        /// inactive/cancelled mandates are excluded. `free` is
+        /// `balance.saturating_sub(committed)`, so it can never underflow even
+        /// if `committed` ever exceeds `balance` (defensive; `set_reserve`
+        /// keeps `reserved_total <= balance`).
+        ///
+        /// This is a read-only view: it changes no state and emits no events.
+        pub fn committed_vs_free_balance(
+            env: Env,
+            user: Address,
+            token: Address,
+        ) -> CommittedVsFreeBalance {
+            let balance = Self::read_balance(&env, &user, &token);
+            let committed = Self::read_reserved_total(&env, &user, &token);
+            CommittedVsFreeBalance {
+                committed,
+                free: balance.saturating_sub(committed),
+            }
         }
 
         /// Whether `debit_mandate(user, token, mandate_id, _, amount)` would
@@ -2074,6 +2121,65 @@ mod contract {
                 })
         }
 
+        /// Set the balance of `token` below which a charge raises a
+        /// [`LowBalance`] alert for `user` (#472).
+        ///
+        /// The alert is informational: it never blocks a charge or a
+        /// withdrawal and moves no funds. The vault cannot pull a top-up
+        /// itself, so a keeper or frontend watching for the event prompts the
+        /// subscriber to deposit. The balance compared is the full balance,
+        /// reserves included, as reported by `balance`.
+        ///
+        /// Calling it again replaces the threshold; 0 disables the alert.
+        ///
+        /// # Auth
+        /// Requires authorization from `user`.
+        ///
+        /// # Events
+        /// Emits [`LowBalanceThresholdSet`]. Setting a threshold above the
+        /// current balance raises no alert until the next charge.
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidAmount`] if `threshold < 0`.
+        pub fn set_low_balance_threshold(
+            env: Env,
+            user: Address,
+            token: Address,
+            threshold: i128,
+        ) -> Result<(), Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
+            user.require_auth();
+            if threshold < 0 {
+                return Err(Error::InvalidAmount);
+            }
+
+            let key = DataKey::LowBalanceThreshold(user.clone(), token.clone());
+            let p = env.storage().persistent();
+            if threshold == 0 {
+                p.remove(&key);
+            } else {
+                p.set(&key, &threshold);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            }
+
+            LowBalanceThresholdSet {
+                user,
+                token,
+                threshold,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// The balance below which a charge raises a [`LowBalance`] alert for
+        /// `(user, token)` (#472). 0 means no alert is set.
+        pub fn low_balance_threshold(env: Env, user: Address, token: Address) -> i128 {
+            env.storage()
+                .persistent()
+                .get(&DataKey::LowBalanceThreshold(user, token))
+                .unwrap_or(0)
+        }
+
         /// Release all per-mandate reserves held for `subscriber` in `token`
         /// (#341), making their full vault balance withdrawable when a merchant
         /// becomes unresponsive.
@@ -2110,6 +2216,85 @@ mod contract {
             .publish(&env);
 
             Ok(released)
+        }
+
+        /// Activate the emergency pause (#204). While paused, all debit
+        /// operations (`debit`, `debit_split`, `debit_split_mandate`,
+        /// `debit_multi_mandate`) are blocked, but subscriber withdrawals
+        /// (`withdraw`, `withdraw_to`, `withdraw_all`) continue to work, and
+        /// admin controls are unaffected.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits [`PausedEvent`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
+        /// [`Error::AlreadyPaused`] if the vault is already paused.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        pub fn pause(env: Env, admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
+            let configured: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            admin.require_auth();
+            if admin != configured {
+                return Err(Error::NotAdmin);
+            }
+            if Self::read_paused(&env) {
+                return Err(Error::AlreadyPaused);
+            }
+            env.storage().instance().set(&DataKey::Paused, &true);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            PausedEvent { admin }.publish(&env);
+            Ok(())
+        }
+
+        /// Deactivate the emergency pause (#204), re-enabling debit
+        /// operations.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits [`UnpausedEvent`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::NotAdmin`] if `admin` is not the configured admin, or
+        /// [`Error::NotPaused`] if the vault is not paused.
+        ///
+        /// # Role
+        /// **admin** (#424).
+        pub fn unpause(env: Env, admin: Address) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &admin, Error::ZeroAddress)?;
+            let configured: Address =
+                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
+            admin.require_auth();
+            if admin != configured {
+                return Err(Error::NotAdmin);
+            }
+            if !Self::read_paused(&env) {
+                return Err(Error::NotPaused);
+            }
+            env.storage().instance().set(&DataKey::Paused, &false);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            UnpausedEvent { admin }.publish(&env);
+            Ok(())
+        }
+
+        /// Whether the vault is in emergency pause (#204). While paused,
+        /// debits are blocked but subscriber withdrawals stay allowed.
+        pub fn paused(env: Env) -> bool {
+            Self::read_paused(&env)
         }
     }
 
@@ -2285,7 +2470,29 @@ mod contract {
                 balance: new_balance,
             }
             .publish(env);
+            Self::alert_low_balance(env, user, token, new_balance);
             Ok(())
+        }
+
+        /// Emit [`LowBalance`] if a charge left `balance` below the threshold
+        /// the subscriber set (#472). Every debit path calls this once, after
+        /// its last leg. Without a threshold it costs one absent-key read.
+        fn alert_low_balance(env: &Env, user: &Address, token: &Address, balance: i128) {
+            let key = DataKey::LowBalanceThreshold(user.clone(), token.clone());
+            let p = env.storage().persistent();
+            let Some(threshold) = p.get::<_, i128>(&key) else {
+                return;
+            };
+            // Keep it alive for as long as the subscriber is being charged.
+            p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            if balance < threshold {
+                LowBalance {
+                    user: user.clone(),
+                    token: token.clone(),
+                    deficit: threshold - balance,
+                }
+                .publish(env);
+            }
         }
 
         #[allow(clippy::too_many_arguments)]
@@ -2343,6 +2550,7 @@ mod contract {
                 .publish(env);
             }
 
+            Self::alert_low_balance(env, user, token, after_both);
             Ok(())
         }
 
@@ -2415,6 +2623,7 @@ mod contract {
                 }
             }
 
+            Self::alert_low_balance(env, user, token, after_all);
             Ok(())
         }
 
@@ -2440,6 +2649,11 @@ mod contract {
         /// balance. Checks the spendable amount and the spend limit before
         /// writing anything, then draws `mandate_id`'s reserve down first so
         /// the invariant `reserved_total <= balance` keeps holding.
+        ///
+        /// The balance and reserve entries are read once and reused for the
+        /// check, the reserve draw-down and the write (#213). `debit` and
+        /// `debit_split` used to read the same Balance key twice, and mandate
+        /// debits read Reserved and `ReservedTotal` twice as well.
         fn spend(
             env: &Env,
             user: &Address,
@@ -2447,15 +2661,17 @@ mod contract {
             mandate_id: Option<u64>,
             total: i128,
         ) -> Result<i128, Error> {
-            if Self::spendable(env, user, token, mandate_id) < total {
+            let balance = Self::read_balance(env, user, token);
+            let reserved_total = Self::read_reserved_total(env, user, token);
+            let own = mandate_id.map_or(0, |id| Self::read_reserved(env, user, token, id));
+            let spendable = balance - reserved_total + Self::counted_reserve(own, reserved_total);
+            if spendable < total {
                 return Err(Error::InsufficientBalance);
             }
 
             Self::apply_spend_limit(env, user, token, total)?;
 
             if let Some(id) = mandate_id {
-                let own = Self::read_reserved(env, user, token, id);
-                let reserved_total = Self::read_reserved_total(env, user, token);
                 let from_reserve = Self::counted_reserve(own, reserved_total).min(total);
                 if from_reserve > 0 {
                     Self::write_reserved(env, user, token, id, own - from_reserve);
@@ -2463,7 +2679,7 @@ mod contract {
                 }
             }
 
-            let new_balance = Self::read_balance(env, user, token) - total;
+            let new_balance = balance - total;
             // The payout invariant (#443): whatever the reserve bookkeeping
             // says, a debit can never take more than the user's own balance,
             // because the shortfall would be paid from other users' deposits.
@@ -2638,6 +2854,21 @@ mod contract {
             let admin: Address = load_instance_or_err(env, &DataKey::Admin, Error::NotInitialized)?;
             admin.require_auth();
             Ok(admin)
+        }
+
+        fn read_paused(env: &Env) -> bool {
+            env.storage()
+                .instance()
+                .get(&DataKey::Paused)
+                .unwrap_or(false)
+        }
+
+        /// Reject the call when the vault is in emergency pause (#204).
+        fn require_not_paused(env: &Env) -> Result<(), Error> {
+            if Self::read_paused(env) {
+                return Err(Error::Paused);
+            }
+            Ok(())
         }
 
         fn allowlist_on(env: &Env) -> bool {

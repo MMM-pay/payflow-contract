@@ -50,6 +50,7 @@
 //! | `subscribe_with_id` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–7 (Mandate, 3 index slots, 1 count, optional grace, optional retry window) | Explicit ID checked against tombstones; extends TTLs |
 //! | `subscribe_at` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–7 (Mandate, 3 index slots, 1 count, optional grace, optional retry window) | Plus registry grace read; extends TTLs |
 //! | `subscribe_with_deposit` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 4–7 (Mandate, 3 index slots, 1 count, optional grace, optional retry window) | Plus registry grace read and vault deposit; extends TTLs |
+//! | `subscribe_batch` | 4 (config) | 1 (NextMandateId) | As `subscribe`, per subscriber | As `subscribe`, per subscriber | At most `MAX_SUBSCRIBE_BATCH` (#473); committed revenue recomputed once |
 //! | `delete_mandate` | 0 | 0 | 1 (Mandate) | 1 (MandateTombstone, removes Mandate + side keys) | Terminal mandates only; extends tombstone TTL |
 //! | `subscribe` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 5–8 (Mandate, 3 index slots, 1 count, merchant position (#444), optional grace; commitment is in Mandate) | Plus registry grace and commitment reads; extends TTLs |
 //! | `subscribe_at` | 4 (config) | 1 (NextMandateId) | 1 (Plan) | 5–8 (Mandate, 3 index slots, 1 count, merchant position (#444), optional grace; commitment is in Mandate) | Plus registry grace and commitment reads; extends TTLs |
@@ -64,6 +65,7 @@
 //! | `cancel_page` | 0 | 0 | ≤100 (index + Mandates) | ≤50 (Mandates) | Page ≤50, extends persistent TTLs |
 //! | `propose_mandate_owner` | 0 | 0 | 1 (Mandate) | 1 (PendingMandateTransfer) | One packed entry (#445); extends persistent TTLs |
 //! | `accept_mandate_owner` | 0 | 0 | 2–3 (PendingMandateTransfer, Mandate; a pre-#445 proposal also reads Position) | 3 (Mandate, index slots) | Extends persistent TTLs |
+//! | `transfer_mandate` | 0 | 0 | 2–3 (Mandate, index slots, any PendingMandateTransfer) | 3 (Mandate, index slots) | Both subscribers sign (#471); extends persistent TTLs |
 //! | `end_mandate` | 0 | 0 | 1–3 (Mandate, merchant position, index slot) | 1–4 (Mandate, index, merchant position removed, closed-slot bitmask word) | Closes the merchant slot like `cancel` (#444) |
 //! | `set_paused` | 0 | 0 | 1 (Mandate) | 1 (Mandate) | Extends persistent TTL |
 //! | `pause_until` | 0 | 0 | 1 (Mandate) | 1 (Mandate) | Extends persistent TTL |
@@ -149,8 +151,8 @@ pub use events::{
     Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeReceipt, ChargeUpcoming, Charged,
     CommittedRevenueChanged, ContractUpgraded, DiscountAttached, ExtraChargeCapChanged,
     ExtraCharged, FeeActivated, FeePending, MandateActivated, MandateCancelled, MandateCompleted,
-    MandateDeleted, MandateEnded, MandateTransferred, MandateUpdated, MarkedPastDue,
-    MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
+    MandateDeleted, MandateEnded, MandateTransferred, MandateUpdated, MandateUpgraded,
+    MarkedPastDue, MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
     ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged,
     Subscribed, Upgraded, UsageReported,
 };
@@ -188,12 +190,22 @@ pub const DEFAULT_MIN_FEE_DELAY: u32 = 3 * DAY_IN_LEDGERS;
 
 /// Hard ceiling on the `charge_batch` limit (#424). The binding constraint is
 /// the network's 16 KiB of contract events per transaction: a plain charge
-/// publishes about 3.4 KiB, so a fifth one would not fit.
+/// publishes about 3.4 KiB, so a fifth one would not fit. Four fit only when
+/// they are plain: referrals, completed mandates and the vault's low-balance
+/// alerts (#472) add events, and a batch that outgrows the limit fails as a
+/// whole and has to be split.
 pub const MAX_CHARGE_BATCH: u32 = 4;
 
 /// `charge_batch` limit until the operator sets one (#424). Fits even when
-/// every charge also pays a referral and completes its mandate.
+/// every charge also pays a referral, completes its mandate and raises a
+/// low-balance alert (#472).
 pub const DEFAULT_CHARGE_BATCH: u32 = 3;
+
+/// Most mandates one `subscribe_batch` may open (#473). As for
+/// [`MAX_CHARGE_BATCH`], the binding constraint is the network's 16 KiB of
+/// contract events per transaction: a mandate publishes about 2 KiB, so an
+/// eighth one would not fit.
+pub const MAX_SUBSCRIBE_BATCH: u32 = 7;
 
 /// Largest page the index getters return. Each index position is its own
 /// storage entry, and a transaction may touch at most 100 entries in total,
@@ -257,15 +269,16 @@ mod contract {
         ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending, LegacyMandate, Mandate,
         MandateActivated, MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded,
         MandateStatus, MandateSummary, MandateTerms, MandateTransferred, MandateUpdated,
-        MarkedPastDue, MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired,
-        PauseChanged, PendingFee, PendingMandateTransfer, Plan, PlanChargeTerms,
+        MandateUpgraded, MarkedPastDue, MaxChargesChanged, OperatorChanged, PartialCharge,
+        PastDueExpired, PauseChanged, PendingFee, PendingMandateTransfer, Plan, PlanChargeTerms,
         PlanRegistryClient, PlanSnapshot, ProrationQuote, ProtocolPauseChanged, ProtocolPaused,
         ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged, String, Subscribed, Symbol,
         TryFromVal, UpgradeRecord, Upgraded, UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR,
         CANCELLED_PLAN_DELETED, CANCEL_REASON_NONE, CLOSED_SLOT_WORD_BITS, DEFAULT_CHARGE_BATCH,
         DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_CANCEL_REASON,
         MAX_CHARGE_BATCH, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE, MAX_PLAN_CANCEL_PAGE,
-        MAX_REFERRAL_BPS, MAX_START_OFFSET, PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
+        MAX_REFERRAL_BPS, MAX_START_OFFSET, MAX_SUBSCRIBE_BATCH, PERSIST_BUMP, PERSIST_THRESHOLD,
+        SECONDS_PER_LEDGER,
     };
     use payflow_common::{
         estimated_last_due, load_instance_or_err, load_or_err, next_due_at, prorated_upgrade,
@@ -644,14 +657,133 @@ mod contract {
             )
         }
 
-        /// Core mandate creation shared by `subscribe_at` (which authorizes the
-        /// subscriber first), `subscribe_with_id` (which authorizes and passes an
-        /// explicit `requested_id`), and `subscribe_with_deposit` (whose single
-        /// top-level `require_auth` already covers it — re-authorizing here
-        /// would add a second, uncovered auth entry). Not a contract entry
-        /// point: it performs no authorization of its own.
+        /// Open one mandate per subscriber against the same plan in a single
+        /// transaction, for onboarding many accounts at once (#473).
+        ///
+        /// Each mandate is exactly what `subscribe` would have created: the
+        /// caps and `referrer` apply to every mandate separately, each
+        /// subscriber's own vault balance must cover the first charge, and the
+        /// first charge is due immediately.
+        ///
+        /// Atomic: if any subscriber cannot be subscribed, the call fails with
+        /// that error and no mandate is created. Returns the mandate IDs in the
+        /// order of `subscribers`.
+        ///
+        /// # Auth
+        /// Requires authorization from every address in `subscribers`. Each
+        /// one signs the whole call, so nobody can be added to, or moved
+        /// between, batches they did not sign.
+        ///
+        /// # Events
+        /// Emits [`MandateUpdated`] and [`Subscribed`] per mandate, then at
+        /// most one [`CommittedRevenueChanged`] per accepted token.
+        ///
+        /// # Errors
+        /// Returns [`Error::EmptyBatch`] if `subscribers` is empty,
+        /// [`Error::BatchTooLarge`] if it holds more than
+        /// [`MAX_SUBSCRIBE_BATCH`] addresses, [`Error::DuplicateSubscriber`] if
+        /// an address appears twice, and otherwise the same errors as
+        /// `subscribe` for the first subscriber that fails.
+        #[allow(clippy::too_many_arguments)]
+        pub fn subscribe_batch(
+            env: Env,
+            subscribers: Vec<Address>,
+            plan_id: u64,
+            token: Address,
+            max_charges: u32,
+            max_total: i128,
+            referrer: Option<Address>,
+        ) -> Result<Vec<u64>, Error> {
+            payflow_common::validate_address(&env, &token, Error::InvalidAddress)?;
+            payflow_common::validate_optional_address(
+                &env,
+                referrer.as_ref(),
+                Error::InvalidAddress,
+            )?;
+            // Bound the list before walking it.
+            if subscribers.is_empty() {
+                return Err(Error::EmptyBatch);
+            }
+            if subscribers.len() > MAX_SUBSCRIBE_BATCH {
+                return Err(Error::BatchTooLarge);
+            }
+            payflow_common::validate_address_list(&env, &subscribers, Error::InvalidAddress)?;
+            for (i, subscriber) in (0u32..).zip(subscribers.iter()) {
+                // `first_index_of` finds an earlier copy if there is one. The
+                // host would trap on authorizing one address twice in a call.
+                if subscribers.first_index_of(&subscriber) != Some(i) {
+                    return Err(Error::DuplicateSubscriber);
+                }
+                subscriber.require_auth();
+            }
+            Self::require_creation_open(&env)?;
+
+            let now = env.ledger().timestamp();
+            let mut mandate_ids = Vec::new(&env);
+            for subscriber in subscribers.iter() {
+                // An error here fails the invocation, and the host then rolls
+                // back the mandates already opened by this loop.
+                mandate_ids.push_back(Self::open_mandate(
+                    env.clone(),
+                    subscriber,
+                    plan_id,
+                    token.clone(),
+                    max_charges,
+                    max_total,
+                    now,
+                    None,
+                    referrer.clone(),
+                    None,
+                )?);
+            }
+            Self::recompute_committed_revenue(&env, plan_id);
+            Ok(mandate_ids)
+        }
+
+        /// `open_mandate` for a single sign-up: also refreshes the plan's
+        /// committed revenue.
         #[allow(clippy::too_many_arguments)]
         fn do_subscribe_at(
+            env: Env,
+            subscriber: Address,
+            plan_id: u64,
+            token: Address,
+            max_charges: u32,
+            max_total: i128,
+            start: u64,
+            start_ledger: Option<u32>,
+            referrer: Option<Address>,
+            requested_id: Option<u64>,
+        ) -> Result<u64, Error> {
+            let id = Self::open_mandate(
+                env.clone(),
+                subscriber,
+                plan_id,
+                token,
+                max_charges,
+                max_total,
+                start,
+                start_ledger,
+                referrer,
+                requested_id,
+            )?;
+            Self::recompute_committed_revenue(&env, plan_id);
+            Ok(id)
+        }
+
+        /// Core mandate creation shared by `subscribe_at` (which authorizes the
+        /// subscriber first), `subscribe_with_id` (which authorizes and passes an
+        /// explicit `requested_id`), `subscribe_with_deposit` (whose single
+        /// top-level `require_auth` already covers it — re-authorizing here
+        /// would add a second, uncovered auth entry), and `subscribe_batch`
+        /// (which authorizes every subscriber first). Not a contract entry
+        /// point: it performs no authorization of its own.
+        ///
+        /// Leaves the plan's committed revenue stale: that scan covers the
+        /// whole plan, so the caller runs `recompute_committed_revenue` once
+        /// after opening all of its mandates.
+        #[allow(clippy::too_many_arguments)]
+        fn open_mandate(
             env: Env,
             subscriber: Address,
             plan_id: u64,
@@ -917,10 +1049,10 @@ mod contract {
                 referral_bps,
                 minimum_commitment,
                 start_ledger,
+                trial_period_secs,
+                setup_fee,
             }
             .publish(&env);
-
-            Self::recompute_committed_revenue(&env, plan_id);
 
             Ok(id)
         }
@@ -1863,7 +1995,7 @@ mod contract {
         /// Requires authorization from `subscriber`.
         ///
         /// # Events
-        /// Emits [`MandateUpdated`] and [`Upgraded`].
+        /// Emits [`MandateUpdated`], [`Upgraded`] and [`MandateUpgraded`].
         ///
         /// # Errors
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
@@ -1880,16 +2012,48 @@ mod contract {
             mandate_id: u64,
             new_plan_id: u64,
         ) -> Result<(), Error> {
-            payflow_common::validate_address(&env, &subscriber, Error::InvalidAddress)?;
-            subscriber.require_auth();
-            Self::require_not_protocol_paused(&env)?;
+            Self::do_upgrade(&env, &subscriber, mandate_id, new_plan_id)?;
+            Ok(())
+        }
 
-            let mut mandate = Self::read_mandate(&env, mandate_id)?;
-            if mandate.subscriber != subscriber {
+        /// Move a mandate onto another plan and return the prorated credit.
+        ///
+        /// Same behaviour, authorization, events and errors as
+        /// [`upgrade`](Self::upgrade). The return value is the prorated credit
+        /// collected for the unused part of the current billing period and
+        /// applied to the new plan (zero for a downgrade or when the share
+        /// truncates to zero).
+        ///
+        /// # Auth
+        /// Requires authorization from `subscriber`.
+        ///
+        /// # Events
+        /// Emits [`MandateUpdated`], [`Upgraded`] and [`MandateUpgraded`].
+        pub fn upgrade_mandate(
+            env: Env,
+            subscriber: Address,
+            mandate_id: u64,
+            new_plan_id: u64,
+        ) -> Result<i128, Error> {
+            Self::do_upgrade(&env, &subscriber, mandate_id, new_plan_id)
+        }
+
+        fn do_upgrade(
+            env: &Env,
+            subscriber: &Address,
+            mandate_id: u64,
+            new_plan_id: u64,
+        ) -> Result<i128, Error> {
+            payflow_common::validate_address(env, subscriber, Error::InvalidAddress)?;
+            subscriber.require_auth();
+            Self::require_not_protocol_paused(env)?;
+
+            let mut mandate = Self::read_mandate(env, mandate_id)?;
+            if mandate.subscriber != *subscriber {
                 return Err(Error::NotSubscriber);
             }
 
-            let (plan, charged) = Self::plan_upgrade(&env, &mandate, new_plan_id)?;
+            let (plan, charged) = Self::plan_upgrade(env, &mandate, new_plan_id)?;
             let old_plan_id = mandate.plan_id;
             let old_amount = mandate.amount;
 
@@ -1903,15 +2067,15 @@ mod contract {
                     / BPS_DENOMINATOR;
                 let merchant_gross = charged - fee;
 
-                let vault_addr: Address = Self::cfg_address(&env, DataKey::Vault)?;
-                let fee_to: Address = Self::cfg_address(&env, DataKey::FeeTo)?;
-                let vault = VaultClient::new(&env, &vault_addr);
+                let vault_addr: Address = Self::cfg_address(env, DataKey::Vault)?;
+                let fee_to: Address = Self::cfg_address(env, DataKey::FeeTo)?;
+                let vault = VaultClient::new(env, &vault_addr);
                 // The prorated difference is settled the same way a charge is:
                 // merchant share and protocol fee from one debit, drawing on
                 // this mandate's reserve (#295) first.
                 if vault
                     .try_debit_split_mandate(
-                        &subscriber,
+                        subscriber,
                         &mandate.token,
                         &mandate_id,
                         &mandate.merchant,
@@ -1933,12 +2097,12 @@ mod contract {
             // and take one on the new plan. Guarded above so the counts stay
             // right and a full target plan was already rejected.
             if new_plan_id != old_plan_id {
-                Self::plan_open_dec(&env, old_plan_id);
-                Self::plan_open_inc(&env, new_plan_id);
+                Self::plan_open_dec(env, old_plan_id);
+                Self::plan_open_inc(env, new_plan_id);
                 // `plan_mandates` lists sign-ups only; deleting the new plan
                 // must find the mandates that moved onto it as well (#428).
                 Self::index_push(
-                    &env,
+                    env,
                     DataKey::PlanMovedCount(new_plan_id),
                     |i| DataKey::PlanMoved(new_plan_id, i),
                     mandate_id,
@@ -1954,18 +2118,18 @@ mod contract {
                 amount: plan.amount,
                 period: plan.period,
             };
-            Self::write_mandate(&env, &mandate);
+            Self::write_mandate(env, &mandate);
 
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
             }
-            .publish(&env);
+            .publish(env);
 
             Upgraded {
                 mandate_id,
-                subscriber,
-                merchant: mandate.merchant,
+                subscriber: subscriber.clone(),
+                merchant: mandate.merchant.clone(),
                 old_plan_id,
                 new_plan_id,
                 old_amount,
@@ -1974,14 +2138,29 @@ mod contract {
                 period: plan.period,
                 next_charge: mandate.next_charge,
             }
-            .publish(&env);
+            .publish(env);
 
-            Self::recompute_committed_revenue(&env, old_plan_id);
+            MandateUpgraded {
+                mandate_id,
+                subscriber: subscriber.clone(),
+                merchant: mandate.merchant.clone(),
+                old_plan_id,
+                new_plan_id,
+                old_amount,
+                new_amount: plan.amount,
+                credit: charged,
+                credit_amount: charged,
+                period: plan.period,
+                next_charge: mandate.next_charge,
+            }
+            .publish(env);
+
+            Self::recompute_committed_revenue(env, old_plan_id);
             if new_plan_id != old_plan_id {
-                Self::recompute_committed_revenue(&env, new_plan_id);
+                Self::recompute_committed_revenue(env, new_plan_id);
             }
 
-            Ok(())
+            Ok(charged)
         }
 
         /// Terminate a mandate permanently. Only the subscriber may do this, and
@@ -2129,7 +2308,14 @@ mod contract {
 
         /// Accept a pending mandate ownership transfer. Future charges are debited
         /// from the new subscriber's vault balance; the merchant index and all
-        /// frozen mandate terms remain unchanged.
+        /// frozen mandate terms remain unchanged. An unused one-off charge
+        /// authorization is revoked (#471).
+        ///
+        /// # Auth
+        /// Requires authorization from `new_subscriber`.
+        ///
+        /// # Events
+        /// Emits [`MandateUpdated`] and [`MandateTransferred`].
         pub fn accept_mandate_owner(
             env: Env,
             new_subscriber: Address,
@@ -2138,7 +2324,7 @@ mod contract {
             payflow_common::validate_address(&env, &new_subscriber, Error::InvalidAddress)?;
             new_subscriber.require_auth();
 
-            let mut mandate = Self::read_mandate(&env, mandate_id)?;
+            let mandate = Self::read_mandate(&env, mandate_id)?;
             if mandate.status != MandateStatus::Active && mandate.status != MandateStatus::Paused {
                 return Err(Error::MandateNotActive);
             }
@@ -2152,34 +2338,75 @@ mod contract {
                 .subscriber_position
                 .ok_or(Error::NoPendingTransfer)?;
 
-            let old_subscriber = mandate.subscriber.clone();
-            Self::index_len(
-                &env,
-                DataKey::SubscriberMandateCount(new_subscriber.clone()),
-            )
-            .checked_add(1)
-            .ok_or(Error::MandateIndexFull)?;
-
-            Self::remove_subscriber_index(&env, &old_subscriber, mandate_id, subscriber_position)?;
-            Self::index_push(
-                &env,
-                DataKey::SubscriberMandateCount(new_subscriber.clone()),
-                |i| DataKey::SubscriberMandate(new_subscriber.clone(), i),
-                mandate_id,
-            );
-
-            mandate.subscriber = new_subscriber.clone();
-            Self::write_mandate(&env, &mandate);
             Self::remove_pending_transfer(&env, mandate_id, pending.packed);
+            Self::move_mandate(&env, mandate, new_subscriber, subscriber_position)
+        }
 
-            MandateTransferred {
-                mandate_id,
-                old_subscriber,
-                new_subscriber,
+        /// Move a mandate to `new_subscriber` in one call that both parties
+        /// sign (#471), for example when a company changes accounts.
+        ///
+        /// Has the same effect as `propose_mandate_owner` followed by
+        /// `accept_mandate_owner`, for parties that can sign one transaction
+        /// together. The mandate keeps its ID, charge history, schedule, caps
+        /// and frozen terms, so the new subscriber inherits exactly the charges
+        /// that remain, debited from their own vault balance.
+        ///
+        /// Two things do not carry over. An unused one-off charge authorization
+        /// (`set_extra_charge_cap`) is revoked, because it was the old
+        /// subscriber's consent. A reserve the old subscriber made for this
+        /// mandate stays in their vault balance; they release it with the
+        /// vault's `set_reserve(.., 0)`.
+        ///
+        /// `subscriber_position` is the mandate's position in the current
+        /// subscriber's `subscriber_mandates`, as for `propose_mandate_owner`.
+        /// Any pending proposal for the mandate is discarded.
+        ///
+        /// # Auth
+        /// Requires authorization from both `subscriber` and `new_subscriber`.
+        ///
+        /// # Events
+        /// Emits [`MandateUpdated`] and [`MandateTransferred`].
+        ///
+        /// # Errors
+        /// Returns [`Error::SameSubscriber`] if both addresses are the same,
+        /// [`Error::MandateNotFound`] if the mandate does not exist,
+        /// [`Error::NotSubscriber`] if `subscriber` does not own it,
+        /// [`Error::MandateNotActive`] if it is neither active nor paused,
+        /// [`Error::InvalidSubscriberIndex`] if `subscriber_position` does not
+        /// hold it, or [`Error::MandateIndexFull`] if the new subscriber's
+        /// index is full.
+        pub fn transfer_mandate(
+            env: Env,
+            subscriber: Address,
+            new_subscriber: Address,
+            mandate_id: u64,
+            subscriber_position: u32,
+        ) -> Result<(), Error> {
+            payflow_common::validate_addresses(
+                &env,
+                &[&subscriber, &new_subscriber],
+                Error::InvalidAddress,
+            )?;
+            if subscriber == new_subscriber {
+                return Err(Error::SameSubscriber);
             }
-            .publish(&env);
+            subscriber.require_auth();
+            new_subscriber.require_auth();
 
-            Ok(())
+            let mandate = Self::read_mandate(&env, mandate_id)?;
+            if mandate.subscriber != subscriber {
+                return Err(Error::NotSubscriber);
+            }
+            if mandate.status != MandateStatus::Active && mandate.status != MandateStatus::Paused {
+                return Err(Error::MandateNotActive);
+            }
+
+            // A proposal the old subscriber left behind must not let a third
+            // party take the mandate from its new owner.
+            if let Some(pending) = Self::read_pending_transfer(&env, mandate_id) {
+                Self::remove_pending_transfer(&env, mandate_id, pending.packed);
+            }
+            Self::move_mandate(&env, mandate, new_subscriber, subscriber_position)
         }
 
         /// End a mandate from the merchant's side, for example when the service is
@@ -3079,6 +3306,29 @@ mod contract {
                 },
                 retry_at: Self::retry_ends_at(m.next_charge, retry_window_ledgers),
             })
+        }
+
+        /// Pure view function for the prorated upgrade credit.
+        ///
+        /// Returns the amount collected for the unused part of the current
+        /// billing period when moving from `old_amount` to `new_amount`:
+        /// `(new_amount - old_amount) * remaining / old_period`, truncated
+        /// towards zero. It reads no storage, emits no events and requires no
+        /// authorization, so a client can compute a quote offline.
+        ///
+        /// # Errors
+        /// Returns [`Error::AmountOverflow`] if the multiplication overflows.
+        pub fn calculate_proration(
+            env: Env,
+            old_amount: i128,
+            new_amount: i128,
+            old_period: u64,
+            next_charge: u64,
+            now: u64,
+        ) -> Result<i128, Error> {
+            let _ = env;
+            prorated_upgrade(old_amount, new_amount, old_period, next_charge, now)
+                .ok_or(Error::AmountOverflow)
         }
 
         /// Read-only preview of what `upgrade` to `new_plan_id` would charge
@@ -4259,6 +4509,23 @@ mod contract {
             }
         }
 
+        /// Read plan terms that were added after older registries were
+        /// deployed. A registry without these getters has no stored value, so
+        /// treat the setting as disabled until that registry is upgraded.
+        fn read_plan_trial_period(env: &Env, registry: &Address, plan_id: u64) -> u64 {
+            match PlanRegistryClient::new(env, registry).try_plan_trial_period(&plan_id) {
+                Ok(Ok(trial_period_secs)) => trial_period_secs,
+                _ => 0,
+            }
+        }
+
+        fn read_plan_setup_fee(env: &Env, registry: &Address, plan_id: u64) -> i128 {
+            match PlanRegistryClient::new(env, registry).try_plan_setup_fee(&plan_id) {
+                Ok(Ok(setup_fee)) => setup_fee,
+                _ => 0,
+            }
+        }
+
         /// Read a plan from the registry, turning any cross-contract failure
         /// into a typed error instead of letting the client panic.
         fn read_plan(env: &Env, registry: &Address, plan_id: u64) -> Result<Plan, Error> {
@@ -4610,6 +4877,51 @@ mod contract {
             let p = env.storage().persistent();
             p.set(&key, &true);
             p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+        }
+
+        /// Hand `mandate` to `new_subscriber`: shared by `accept_mandate_owner`
+        /// and `transfer_mandate`, which authorize both parties, check the
+        /// status and clear any pending proposal first.
+        ///
+        /// Only the owner changes, plus the unused one-off authorization: that
+        /// was the old subscriber's consent, and leaving it would let the
+        /// merchant debit the new one for something they never approved.
+        fn move_mandate(
+            env: &Env,
+            mut mandate: Mandate,
+            new_subscriber: Address,
+            subscriber_position: u32,
+        ) -> Result<(), Error> {
+            let mandate_id = mandate.id;
+            let old_subscriber = mandate.subscriber.clone();
+            Self::index_len(env, DataKey::SubscriberMandateCount(new_subscriber.clone()))
+                .checked_add(1)
+                .ok_or(Error::MandateIndexFull)?;
+
+            Self::remove_subscriber_index(env, &old_subscriber, mandate_id, subscriber_position)?;
+            Self::index_push(
+                env,
+                DataKey::SubscriberMandateCount(new_subscriber.clone()),
+                |i| DataKey::SubscriberMandate(new_subscriber.clone(), i),
+                mandate_id,
+            );
+
+            mandate.subscriber = new_subscriber.clone();
+            mandate.extra_charge_cap = 0;
+            Self::write_mandate(env, &mandate);
+
+            MandateUpdated {
+                mandate_id,
+                mandate,
+            }
+            .publish(env);
+            MandateTransferred {
+                mandate_id,
+                old_subscriber,
+                new_subscriber,
+            }
+            .publish(env);
+            Ok(())
         }
 
         fn validate_subscriber_index(

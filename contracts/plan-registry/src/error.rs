@@ -93,6 +93,25 @@ pub enum Error {
     /// `set_plan_expiry` was given an expiry ledger that is not in the
     /// future: the plan would already be expired (#479).
     InvalidExpiryLedger = 134,
+    /// A plan setup fee is negative or overflows when added to its charge.
+    InvalidSetupFee = 135,
+    /// `accept_merchant_owner` was called for a merchant with no pending
+    /// catalogue-ownership proposal, or after the proposal was already
+    /// consumed (#219).
+    MerchantOwnerProposalNotFound = 136,
+    /// The address accepting ownership is not the one the merchant proposed
+    /// in `propose_merchant_owner` (#219).
+    NotPendingMerchantOwner = 137,
+    /// The requested plan version does not exist.
+    PlanVersionNotFound = 138,
+    /// `create_plan` or `create_plans` was given more than
+    /// `MAX_ACCEPTED_TOKENS` accepted tokens (#234). Nothing is written.
+    TooManyAcceptedTokens = 139,
+    /// The requested plan template does not exist (#470).
+    TemplateNotFound = 140,
+    /// The next template ID cannot be represented: the counter is at
+    /// `u64::MAX` (#470). No template is written.
+    TemplateIdOverflow = 141,
 }
 
 impl From<Error> for ErrorCode {

@@ -20,6 +20,9 @@ The three contracts:
   only contract that moves tokens on a charge. See
   [ADR 0001](adr/0001-vault-separate-from-billing.md).
 
+For the whole lifecycle in one diagram, from plan to settlement, see
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
 GitHub renders the `mermaid` blocks below. Elsewhere, paste a block into
 <https://mermaid.live>.
 
@@ -62,6 +65,10 @@ sequenceDiagram
 No money moves on subscribe (unless `subscribe_with_deposit` deposits). The
 first charge is due at `start`.
 
+`subscribe_batch` runs the same steps for up to 7 subscribers on one plan
+(#473). Every subscriber authorizes the call, any failure rolls back the whole
+batch, and committed revenue is recomputed once at the end.
+
 ## Charge
 
 `charge` is permissionless ([ADR 0005](adr/0005-permissionless-charge.md)): any
@@ -93,6 +100,7 @@ sequenceDiagram
     V->>T: transfer(vault → fee_to, fee)
     V->>T: transfer(vault → keeper, tip), if non-zero
     V->>T: transfer(vault → referrer, referral), if non-zero
+    Note over V: event: LowBalance, if the subscriber set a threshold<br/>and the balance is now below it (#472)
     Note over Sub,V: a vault rejection (insufficient or reserved balance)<br/>fails the call with VaultCallFailed and no state changes
     Note over Sub: advance next_charge by one period, count the charge,<br/>complete the mandate at max_charges / max_total,<br/>clear any flagged failed charge
     Sub->>V: balance(subscriber, token)

@@ -42,6 +42,12 @@ pub struct Subscribed {
     /// First ledger sequence at which the mandate may be charged (#508), or
     /// `None` when the mandate is active from creation.
     pub start_ledger: Option<u32>,
+    /// Free trial length in seconds frozen from the plan (#217). `0` means no
+    /// trial, so `next_charge` equals the start time.
+    pub trial_period_secs: u64,
+    /// One-time setup fee frozen from the plan (#217), added to the first
+    /// charge. `0` means none.
+    pub setup_fee: i128,
 }
 
 /// Emitted when a batch of mandates is opened in a single call by
@@ -293,9 +299,11 @@ pub struct Refunded {
 }
 
 /// Emitted when a mandate's ownership moves from one subscriber to another via
-/// `propose_mandate_owner` / `accept_mandate_owner`. Future charges are debited
-/// from the new subscriber's vault; all frozen mandate terms and the merchant
-/// index are unchanged.
+/// `propose_mandate_owner` / `accept_mandate_owner`, or in one call via
+/// `transfer_mandate` (#471). Future charges are debited from the new
+/// subscriber's vault; the mandate's history, its frozen terms and the merchant
+/// index are unchanged. An unused one-off charge authorization does not carry
+/// over. Preceded by a `MandateUpdated` with the full mandate.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MandateTransferred {
@@ -339,6 +347,43 @@ pub struct Upgraded {
     /// Difference collected now, prorated and rounded down. Zero for a
     /// downgrade.
     pub charged: i128,
+    /// The new plan's period, in seconds.
+    pub period: u64,
+    /// When the next charge falls due. The upgrade does not move it.
+    pub next_charge: u64,
+}
+
+/// Emitted when a subscriber upgrades a mandate onto another plan via
+/// `upgrade_mandate` (or `upgrade`).
+///
+/// `credit` is the prorated credit collected for the unused part of the
+/// current billing period and applied to the new plan. It is zero for a
+/// downgrade or when the prorated share truncates to zero. `credit_amount`
+/// carries the same value for consumers that name the field in full.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateUpgraded {
+    /// ID of the upgraded mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber who upgraded.
+    #[topic]
+    pub subscriber: Address,
+    /// Merchant receiving payment under the mandate.
+    #[topic]
+    pub merchant: Address,
+    /// Previous plan ID.
+    pub old_plan_id: u64,
+    /// New plan ID.
+    pub new_plan_id: u64,
+    /// The price the mandate paid per period before the upgrade.
+    pub old_amount: i128,
+    /// The price the mandate pays per period from the upgrade on.
+    pub new_amount: i128,
+    /// Prorated credit collected now and applied to the new plan.
+    pub credit: i128,
+    /// Same value as `credit`, named in full.
+    pub credit_amount: i128,
     /// The new plan's period, in seconds.
     pub period: u64,
     /// When the next charge falls due. The upgrade does not move it.
