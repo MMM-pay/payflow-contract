@@ -128,6 +128,7 @@ declare -A allowlist_plan_registry=(
     [merchant_plan_listings]=1  # view: a merchant's plan listings
     [plan_minimum_commitment]=1  # view
     [plan_setup_fee]=1  # view (#217)
+    [plan_fee_bps]=1  # view (#224)
     [plan_trial_period]=1  # view (#217)
     [token_plan_count]=1  # view
     [token_plan_listings]=1  # view

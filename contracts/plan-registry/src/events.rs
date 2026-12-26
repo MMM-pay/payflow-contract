@@ -414,6 +414,24 @@ pub struct PlanSoftDeleted {
     pub reason: String,
 }
 
+/// Emitted when a merchant sets, changes or clears a plan's protocol fee
+/// override (#224). The override applies only to mandates opened after the
+/// change; open mandates keep the fee frozen at their sign-up. `None` means
+/// the plan uses the subscription contract's global fee again.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanFeeBpsSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose fee override changed.
+    #[topic]
+    pub plan_id: u64,
+    /// New override in basis points, at most `MAX_FEE_BPS`, or `None` when the
+    /// override was cleared.
+    pub fee_bps: Option<u32>,
+}
+
 /// Emitted when a merchant sets, changes or removes a plan's seat cap (#214).
 /// Only sign-ups after the change are checked against the new cap; mandates
 /// that are already open are never closed by it.

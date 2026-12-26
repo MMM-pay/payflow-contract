@@ -44,4 +44,9 @@ pub enum DataKey {
     /// soft-deleted. A side key, not a `Plan` field, so plans stored before
     /// this existed still decode.
     PlanTombstone(u64),
+    /// Per-plan protocol fee override in basis points (#224). Missing means
+    /// the plan uses the subscription contract's global fee. A side key, like
+    /// the trial and setup fee, so plans stored before this existed still
+    /// decode.
+    PlanFeeBps(u64),
 }

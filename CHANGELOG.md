@@ -9,6 +9,17 @@ change the contract interface.
 
 ### Added
 
+- **#224: per-plan protocol fee override within a protocol-set ceiling.**
+  New plan-registry entry points `set_plan_fee_bps(merchant, plan_id, fee_bps)`
+  and `plan_fee_bps(plan_id)` let a merchant set, change or clear a
+  promotional fee for a plan. The value is bounded by the shared protocol
+  ceiling `MAX_FEE_BPS` (1,000 bps = 10%) and may be `Some(0)` for a fee-free
+  plan; `None` returns the plan to the subscription contract's global fee. The
+  subscription contract freezes the resolved rate into each new mandate at
+  sign-up, so existing mandates never reprice and new ones settle at the
+  override. Adds `PlanFeeBpsSet` event and `PlanFeeBpsTooHigh` (registry error
+  144), plus optional `fee_bps` on `PlanParams` for `create_plans`. `Plan`
+  keeps its layout; the override is a side key. Regenerate bindings.
 - **#214: a merchant can change a plan's subscriber cap after publishing it.**
   `create_plan` already took `max_subscribers`, but nothing could change it
   later. New merchant entry point `set_plan_max_subscribers` (`0` = unlimited)

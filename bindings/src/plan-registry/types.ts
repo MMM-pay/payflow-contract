@@ -189,7 +189,22 @@ export const Error = {
    * The next template ID cannot be represented: the counter is at
    * `u64::MAX` (#470). No template is written.
    */
-  141 : { message: "TemplateIdOverflow" }
+  141 : { message: "TemplateIdOverflow" },
+  /**
+   * `soft_delete_plan` was given an empty reason or one longer than
+   * `MAX_TOMBSTONE_REASON_LEN` bytes (#218).
+   */
+  142 : { message: "InvalidTombstoneReason" },
+  /**
+   * `soft_delete_plan` was called for a plan that is already soft-deleted,
+   * or `set_plan_active(true)` tried to reactivate one (#218).
+   */
+  143 : { message: "PlanSoftDeleted" },
+  /**
+   * `set_plan_fee_bps` or `create_plans` was given a fee above
+   * `MAX_FEE_BPS` (#224). No override is written.
+   */
+  144 : { message: "PlanFeeBpsTooHigh" }
 }
 
 /**
@@ -250,6 +265,12 @@ export interface PlanParams {
    * Short summary, at most `MAX_DESCRIPTION_LEN` bytes.
    */
   description: string;
+  /**
+   * Per-plan protocol fee override in basis points (#224), at most
+   * `MAX_FEE_BPS`. `None` uses the subscription contract's global fee;
+   * `Some(0)` makes the plan fee-free.
+   */
+  fee_bps: number | null;
   /**
    * Keeper tip in basis points of the merchant share. At most
    * `MAX_KEEPER_BPS`.
@@ -885,6 +906,31 @@ export interface PlanPartialChargeSetEvent {
 }
 
 /**
+ * Emitted when a merchant sets, changes or clears a plan's protocol fee
+ * override (#224). The override applies only to mandates opened after the
+ * change; open mandates keep the fee frozen at their sign-up. `None` means
+ * the plan uses the subscription contract's global fee again.
+ */
+export interface PlanFeeBpsSetEvent {
+  name: "PlanFeeBpsSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose fee override changed.
+     */
+    plan_id: bigint;
+    /**
+     * New override in basis points, at most `MAX_FEE_BPS`, or `None` when the
+     * override was cleared.
+     */
+    fee_bps?: number | null;
+  };
+}
+
+/**
  * Emitted when a merchant sets, changes or removes a plan's seat cap (#214).
  * Only sign-ups after the change are checked against the new cap; mandates
  * that are already open are never closed by it.
@@ -1195,5 +1241,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlanTagsSetEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | MerchantPlanTransferredEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent | MerchantOwnershipProposedEvent;
+    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlanTagsSetEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanFeeBpsSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | MerchantPlanTransferredEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent | MerchantOwnershipProposedEvent;
     

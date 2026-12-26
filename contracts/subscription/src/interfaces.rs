@@ -29,6 +29,8 @@ pub trait PlanRegistryInterface {
     fn plan_trial_period(env: Env, plan_id: u64) -> u64;
     /// One-time setup fee for a plan (#217); 0 means none.
     fn plan_setup_fee(env: Env, plan_id: u64) -> i128;
+    /// Per-plan protocol fee override (#224); `None` uses the global fee.
+    fn plan_fee_bps(env: Env, plan_id: u64) -> Option<u32>;
     /// Ledgers before a charge falls due at which `ChargeUpcoming` may be
     /// emitted for the plan's mandates; 0 means notices are off (#437).
     fn pre_charge_notice_ledgers(env: Env, plan_id: u64) -> u32;

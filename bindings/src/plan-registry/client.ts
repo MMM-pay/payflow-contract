@@ -326,6 +326,15 @@ export interface Client {
    */
   plan_setup_fee(args: { plan_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<bigint, Error>>>;
   /**
+   * A plan's protocol fee override in basis points (#224), or `None`
+   * when the plan uses the subscription contract's global fee. A
+   * `Some(0)` is a real override: new mandates pay no protocol fee.
+   *
+   * # Errors
+   * Returns [`Error::PlanNotFound`] if the plan does not exist.
+   */
+  plan_fee_bps(args: { plan_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<number | null, Error>>>;
+  /**
    * Deactivate up to `limit` of `merchant`'s plans, starting at position
    * `start` of its plan index. Only plans in `merchant`'s own index are
    * touched, so a merchant can never deactivate another merchant's plans.
@@ -510,6 +519,34 @@ export interface Client {
    * [`Error::NotPlanOwner`] if `merchant` does not own it.
    */
   set_plan_setup_fee(args: { merchant: string | Address; plan_id: bigint; setup_fee: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
+  /**
+   * Set, change or clear a plan's protocol fee override (#224).
+   *
+   * `Some(fee_bps)` makes every mandate opened after this call pay that
+   * fee instead of the subscription contract's global fee, which is how
+   * a merchant runs a promotional or partner rate. The value must be at
+   * most the shared protocol ceiling [`MAX_FEE_BPS`] (10%); `Some(0)`
+   * makes the plan fee-free. `None` clears the override so new mandates
+   * use the global fee again. The subscription contract clamps the value
+   * again at sign-up, so a registry that failed to enforce the cap still
+   * cannot freeze a fee above policy.
+   *
+   * The chosen rate is copied into each mandate when it opens and never
+   * re-read: changing the override affects only mandates opened after
+   * the change, never existing subscribers.
+   *
+   * # Auth
+   * Requires authorization from `merchant`.
+   *
+   * # Events
+   * Emits [`PlanFeeBpsSet`].
+   *
+   * # Errors
+   * Returns [`Error::PlanFeeBpsTooHigh`] if `fee_bps` is above
+   * [`MAX_FEE_BPS`], [`Error::PlanNotFound`] if the plan does not exist,
+   * or [`Error::NotPlanOwner`] if `merchant` does not own it.
+   */
+  set_plan_fee_bps(args: { merchant: string | Address; plan_id: bigint; fee_bps: number | null }, options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
   /**
    * Search the catalogue for every plan that accepts `token` (#435),
    * active or not, oldest first.
@@ -1187,6 +1224,7 @@ export class Client extends ContractClient {
     set_successor : this.txFromJson<Result<null, Error>>,
     merchant_plans : this.txFromJson<Array<bigint>>,
     plan_setup_fee : this.txFromJson<Result<bigint, Error>>,
+    plan_fee_bps : this.txFromJson<Result<number | null, Error>>,
     deactivate_page : this.txFromJson<Result<number, Error>>,
     set_plan_active : this.txFromJson<Result<null, Error>>,
     set_plan_expiry : this.txFromJson<Result<null, Error>>,
@@ -1203,6 +1241,7 @@ export class Client extends ContractClient {
     plan_expiry_ledger : this.txFromJson<Result<number | null, Error>>,
     propose_plan_owner : this.txFromJson<Result<null, Error>>,
     set_plan_setup_fee : this.txFromJson<Result<null, Error>>,
+    set_plan_fee_bps : this.txFromJson<Result<null, Error>>,
     list_plans_by_token : this.txFromJson<Array<bigint>>,
     merchant_plan_count : this.txFromJson<number>,
     plan_charges_paused : this.txFromJson<Result<boolean, Error>>,
@@ -1348,6 +1387,12 @@ export class Client extends ContractClient {
    */
   planPartialChargeSetEventFilter(topicValues?: { merchant?: string | Address; plan_id?: bigint }): string[] {
     return this.spec.eventTopicFilter("PlanPartialChargeSet", topicValues);
+  }
+  /**
+   * Build a topics filter row for the "PlanFeeBpsSet" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.
+   */
+  planFeeBpsSetEventFilter(topicValues?: { merchant?: string | Address; plan_id?: bigint }): string[] {
+    return this.spec.eventTopicFilter("PlanFeeBpsSet", topicValues);
   }
   /**
    * Build a topics filter row for the "PlanMaxSubscribersSet" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.

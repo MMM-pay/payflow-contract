@@ -8,7 +8,7 @@ This page is the integration reference for the errors returned by the contracts 
 
 The Rust enums remain the source of truth: [plan-registry errors](../contracts/plan-registry/src/error.rs), [subscription errors](../contracts/subscription/src/error.rs), and [vault errors](../contracts/vault/src/error.rs). Error variants are append-only so existing client mappings remain stable.
 
-## Plan registry (101–143)
+## Plan registry (101–144)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -54,6 +54,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 141 | `TemplateIdOverflow` | The template ID counter is exhausted; no template is created (#470). |
 | 142 | `InvalidTombstoneReason` | `soft_delete_plan` was given an empty reason or one longer than `MAX_TOMBSTONE_REASON_LEN` bytes (#218). |
 | 143 | `PlanSoftDeleted` | `soft_delete_plan` was called for a plan that is already soft-deleted, or `set_plan_active(true)` tried to reactivate one (#218). |
+| 144 | `PlanFeeBpsTooHigh` | `set_plan_fee_bps` or `create_plans` was given a fee above `MAX_FEE_BPS` (#224). |
 
 ## Subscription (301–374)
 

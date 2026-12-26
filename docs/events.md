@@ -117,6 +117,16 @@ Emitted when a merchant sets, moves or clears a plan's expiry ledger (#479). `No
 | `plan_id` | `u64` | yes | Plan whose expiry changed. |
 | `expiry_ledger` | `Option<u32>` |  | Ledger sequence at which the plan stops accepting new subscribers, or `None` when the expiry was cleared. |
 
+### `PlanFeeBpsSet` (`plan_fee_bps_set`)
+
+Emitted when a merchant sets, changes or clears a plan's protocol fee override (#224). The override applies only to mandates opened after the change; open mandates keep the fee frozen at their sign-up. `None` means the plan uses the subscription contract's global fee again.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose fee override changed. |
+| `fee_bps` | `Option<u32>` |  | New override in basis points, at most `MAX_FEE_BPS`, or `None` when the override was cleared. |
+
 ### `PlanGracePeriodSet` (`plan_grace_period_set`)
 
 Emitted when a merchant changes a plan's grace window (#312). Only new mandates opened after the change carry the new window.

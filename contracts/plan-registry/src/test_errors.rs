@@ -48,6 +48,7 @@ fn every_error_code_is_in_the_plan_registry_range() {
         (Error::TemplateIdOverflow, 41),
         (Error::InvalidTombstoneReason, 42),
         (Error::PlanSoftDeleted, 43),
+        (Error::PlanFeeBpsTooHigh, 44),
     ];
 
     let mut seen = std::vec::Vec::new();

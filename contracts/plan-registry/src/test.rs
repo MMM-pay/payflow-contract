@@ -92,6 +92,7 @@ fn batch_plan(env: &Env, token: &Address, amount: i128, name: &str) -> PlanParam
         allow_partial_charge: false,
         trial_period_secs: 0,
         setup_fee: 0,
+        fee_bps: None,
     }
 }
 
@@ -8489,6 +8490,124 @@ fn set_plan_setup_fee_rejects_invalid_values_and_callers() {
     assert_eq!(client.plan_setup_fee(&id), 0);
 }
 
+// Per-plan protocol fee override (#224). The subscription contract freezes the
+// chosen rate into each new mandate; its tests cover the sign-up and charge
+// side.
+
+#[test]
+fn set_plan_fee_bps_changes_only_the_override_and_emits_an_event() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    assert_eq!(client.plan_fee_bps(&id), None);
+
+    for fee in [Some(250u32), Some(0u32), Some(MAX_FEE_BPS), None] {
+        client.set_plan_fee_bps(&merchant, &id, &fee);
+        assert_eq!(
+            env.events().all().filter_by_contract(&client.address),
+            std::vec![PlanFeeBpsSet {
+                merchant: merchant.clone(),
+                plan_id: id,
+                fee_bps: fee,
+            }
+            .to_xdr(&env, &client.address)]
+        );
+        assert_eq!(client.plan_fee_bps(&id), fee);
+        // The override is a side key: the plan record itself is unchanged.
+        assert_eq!(client.get_plan(&id).amount, 1_000);
+    }
+}
+
+#[test]
+fn set_plan_fee_bps_rejects_a_fee_above_the_ceiling() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    client.set_plan_fee_bps(&merchant, &id, &Some(250));
+
+    assert_eq!(
+        client.try_set_plan_fee_bps(&merchant, &id, &Some(MAX_FEE_BPS + 1)),
+        Err(Ok(Error::PlanFeeBpsTooHigh))
+    );
+    assert_eq!(client.plan_fee_bps(&id), Some(250));
+}
+
+#[test]
+fn set_plan_fee_bps_rejects_another_merchant_and_a_missing_plan() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+
+    assert_eq!(
+        client.try_set_plan_fee_bps(&Address::generate(&env), &id, &Some(50)),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_fee_bps(&merchant, &(id + 1), &Some(50)),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(
+        client.try_plan_fee_bps(&(id + 1)),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.plan_fee_bps(&id), None);
+}
+
+#[test]
+fn set_plan_fee_bps_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_fee_bps(&merchant, &id, &Some(50))
+        .is_err());
+    assert_eq!(client.plan_fee_bps(&id), None);
+}
+
+#[test]
+fn create_plans_can_publish_a_plan_with_a_fee_override() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let mut params = batch_plan(&env, &token, 1_000, "Promo Plan");
+    params.fee_bps = Some(250);
+    let ids = client.create_plans(&merchant, &soroban_sdk::vec![&env, params]);
+    let plan_id = ids.get_unchecked(0);
+    assert_eq!(client.plan_fee_bps(&plan_id), Some(250));
+    let events = env.events().all().filter_by_contract(&client.address);
+    assert!(events.contains(
+        &PlanFeeBpsSet {
+            merchant: merchant.clone(),
+            plan_id,
+            fee_bps: Some(250),
+        }
+        .to_xdr(&env, &client.address)
+    ));
+
+    let mut bad = batch_plan(&env, &token, 1_000, "Too High");
+    bad.fee_bps = Some(MAX_FEE_BPS + 1);
+    assert_eq!(
+        client.try_create_plans(&merchant, &soroban_sdk::vec![&env, bad]),
+        Err(Ok(Error::PlanFeeBpsTooHigh))
+    );
+    assert_eq!(client.next_plan_id(), 2);
+}
+
+#[test]
+fn delete_plan_removes_a_fee_override() {
+    let (env, client, _) = setup();
+    client.set_subscription_contract(&env.register(SubscriptionStub, ()));
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    client.set_plan_fee_bps(&merchant, &id, &Some(250));
+    client.delete_plan(&merchant, &id);
+    assert_eq!(
+        client.try_plan_fee_bps(&id),
+        Err(Ok(Error::PlanNotFound))
+    );
+}
+
 // Merchant-set seat cap (#214). The subscription contract enforces it; its
 // tests cover the sign-up side.
 
@@ -8871,6 +8990,7 @@ const REGISTRY_PERMISSIONLESS: &[&str] = &[
     "list_plans_by_tag",
     "plan_trial_period",
     "plan_setup_fee",
+    "plan_fee_bps",
     "plan_expiry_ledger",
     "plan_expired",
     "plan_metadata",
@@ -9130,6 +9250,10 @@ fn every_mutating_entry_point_rejects_an_unauthenticated_call() {
     rejected!(
         "set_plan_setup_fee",
         client.try_set_plan_setup_fee(&merchant, &plan_id, &0)
+    );
+    rejected!(
+        "set_plan_fee_bps",
+        client.try_set_plan_fee_bps(&merchant, &plan_id, &Some(50u32))
     );
     rejected!(
         "set_plan_expiry",

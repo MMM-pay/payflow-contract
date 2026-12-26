@@ -3,8 +3,8 @@
 # PR authors must justify any increase by updating this file.
 
 [subscription]
-# subscribe: opens a new mandate against a plan
-subscribe = { cpu_instructions = 1_932_734, memory_bytes = 594_516, write_entries = 12, write_bytes = 3_200 }
+# subscribe: opens a new mandate against a plan, including its optional fee override read (#224)
+subscribe = { cpu_instructions = 2_222_644, memory_bytes = 683_693, write_entries = 12, write_bytes = 3_200 }
 
 # charge_success: executes a due charge
 charge_success = { cpu_instructions = 1_647_430, memory_bytes = 577_256, write_entries = 8, write_bytes = 2_316 }
