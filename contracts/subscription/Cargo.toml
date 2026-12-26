@@ -24,7 +24,7 @@ payflow-vault = { path = "../vault" }
 payflow-test-token = { path = "../test-token" }
 # Signs real authorization entries in the cross-network replay tests (#440).
 # Already in the lockfile through soroban-sdk's testutils.
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 
 [lints]
 workspace = true

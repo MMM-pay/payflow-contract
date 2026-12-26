@@ -54,6 +54,9 @@ RESERVE_CAP_BPS="${RESERVE_CAP_BPS:-9000}"
 # Ledgers after each deposit during which the full balance can be withdrawn,
 # reserves included (#430). 17280 is about 24 hours; 0 turns it off.
 COOLDOWN_LEDGERS="${COOLDOWN_LEDGERS:-17280}"
+# Fewest ledgers between scheduling a protocol fee change and it taking effect
+# (#426). 51840 is about 72 hours. Cannot be changed after deployment.
+MIN_FEE_DELAY="${MIN_FEE_DELAY:-51840}"
 if [[ "$NETWORK" == "mainnet" ]]; then
   RPC_URL="${RPC_URL:-}"
 else
@@ -134,7 +137,8 @@ if [[ "$DRY_RUN" == true ]]; then
   echo '==> 3/3 subscription'
   print_command stellar contract deploy --wasm "$WASM_DIR/payflow_subscription.wasm" \
     --source "$SOURCE" --network "$NETWORK" -- --admin "$ADMIN" \
-    --plan_registry '<REGISTRY_ID>' --vault '<VAULT_ID>' --fee_bps "$FEE_BPS" --fee_to "$FEE_TO"
+    --plan_registry '<REGISTRY_ID>' --vault '<VAULT_ID>' --fee_bps "$FEE_BPS" --fee_to "$FEE_TO" \
+    --min_fee_delay "$MIN_FEE_DELAY"
   echo '    result: <SUBSCRIPTION_ID>'
   echo '==> granting debit rights to subscription'
   print_command stellar contract invoke --id '<VAULT_ID>' --source "$SOURCE" \
@@ -190,7 +194,8 @@ VAULT="$(deploy payflow_vault.wasm --admin "$ADMIN" --reserve_cap_bps "$RESERVE_
 
 echo "==> 3/3 subscription"
 SUBSCRIPTION="$(deploy payflow_subscription.wasm --admin "$ADMIN" \
-  --plan_registry "$REGISTRY" --vault "$VAULT" --fee_bps "$FEE_BPS" --fee_to "$FEE_TO")"
+  --plan_registry "$REGISTRY" --vault "$VAULT" --fee_bps "$FEE_BPS" --fee_to "$FEE_TO" \
+    --min_fee_delay "$MIN_FEE_DELAY")"
 
 # Both contracts are wired to the subscription after all three contracts exist.
 echo "==> granting debit rights to subscription"
@@ -212,6 +217,7 @@ FEE_BPS=$FEE_BPS
 FEE_TO=$FEE_TO
 RESERVE_CAP_BPS=$RESERVE_CAP_BPS
 COOLDOWN_LEDGERS=$COOLDOWN_LEDGERS
+MIN_FEE_DELAY=$MIN_FEE_DELAY
 PLAN_REGISTRY_ID=$REGISTRY
 VAULT_ID=$VAULT
 SUBSCRIPTION_ID=$SUBSCRIPTION
@@ -226,6 +232,7 @@ jq -n \
   --arg FEE_TO "$FEE_TO" \
   --arg RESERVE_CAP_BPS "$RESERVE_CAP_BPS" \
   --arg COOLDOWN_LEDGERS "$COOLDOWN_LEDGERS" \
+  --arg MIN_FEE_DELAY "$MIN_FEE_DELAY" \
   --arg PLAN_REGISTRY_ID "$REGISTRY" \
   --arg VAULT_ID "$VAULT" \
   --arg SUBSCRIPTION_ID "$SUBSCRIPTION" \
@@ -241,6 +248,7 @@ jq -n \
     FEE_TO: $FEE_TO,
     RESERVE_CAP_BPS: $RESERVE_CAP_BPS,
     COOLDOWN_LEDGERS: $COOLDOWN_LEDGERS,
+    MIN_FEE_DELAY: $MIN_FEE_DELAY,
     PLAN_REGISTRY_ID: $PLAN_REGISTRY_ID,
     VAULT_ID: $VAULT_ID,
     SUBSCRIPTION_ID: $SUBSCRIPTION_ID,

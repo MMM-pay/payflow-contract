@@ -34,7 +34,13 @@ The vault enforces these invariants on every state transition:
    10_000` fails with `ReserveCapExceeded` (`3018`). Reducing or releasing a
    reserve (`new_total <= total` or `amount == 0`) is **always allowed**, even
    if the cap is `0` or `balance` has fallen below the existing total.
-5. **Mandate headroom:** `debit_mandate`, `debit_split_mandate`, and
+5. **Payout bound (#443):** whatever the reserve entries say, no withdrawal or
+   debit leaves a negative balance, `reserved_total` is never stored negative,
+   and a mandate's reserve never counts for more than `reserved_total`. This
+   keeps a reserve the `ReservedMandates` list does not name (one stored before
+   the list existed) from moving other users' funds. See
+   [VAULT_SECURITY.md](VAULT_SECURITY.md).
+6. **Mandate headroom:** `debit_mandate`, `debit_split_mandate`, and
    `debit_multi_mandate` for `mandate_id` can spend
    `unreserved_balance + reserved(user, token, mandate_id)`, drawing
    `reserved` down first (`from_reserve = own_reserve.min(total)`).
