@@ -1,5 +1,6 @@
 <h1 align="center">Payflow — Contracts</h1>
 
+
 <p align="center">
   <strong>Pull-based recurring payments for Stellar.</strong><br/>
   Soroban contracts that let a merchant charge a subscriber on a schedule,
@@ -96,7 +97,8 @@ subscriber pays.
   `next_charge + period`.
 - The protocol fee is capped at 10% (`MAX_FEE_BPS = 1000`) and is integer basis
   points, frozen into each mandate when it is opened. An admin fee change only
-  applies to new mandates. There is no floating point anywhere in the contracts.
+  applies to new mandates, and only after a minimum delay set at deployment
+  (72 hours by default). There is no floating point anywhere in the contracts.
 - A keeper tip is capped at 5% of the merchant's share (`MAX_KEEPER_BPS = 500`)
   and comes out of that share, never out of the subscriber's payment. It is
   frozen into the mandate when it is opened.
@@ -138,7 +140,10 @@ ledger's entry size limit.
 
 **Paged reads.** `merchant_plans`, `token_plans`, `merchant_mandates` and `subscriber_mandates`
 take `start` and `limit` and return at most 50 ids (`MAX_PAGE`), because one
-transaction may touch at most 100 ledger entries. Each has a matching
+transaction may touch at most 100 ledger entries. `list_plans_by_token(token,
+start, limit)` searches the catalogue for every plan that accepts a token; it
+reads the per-token index, so its cost does not grow with the number of plans
+in other tokens. Each has a matching
 `*_count` function, and `next_plan_id` tells a client how many plans exist.
 `mandate_terms` returns a mandate's price, period, fee, charge/spend/pause
 caps, one-off cap, current pause state and next due time in one read.
@@ -162,7 +167,10 @@ The complete numeric error reference is in [`docs/ERRORS.md`](docs/ERRORS.md), i
 
 Detailed lifecycle guides:
 
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — the three contracts and the full subscribe → charge → settle sequence
+- [`docs/INTEGRATION_FEE_COLLECTOR.md`](docs/INTEGRATION_FEE_COLLECTOR.md) — how an external protocol receives, splits and claims a share of fees
 - [`docs/plan-changes.md`](docs/plan-changes.md) — plan upgrade proration, downgrade behaviour, and state transitions for `Subscription::upgrade`
+- [`docs/economic-terms-frozen.md`](docs/economic-terms-frozen.md) — which economic terms are snapshotted at subscribe time and which can change, with examples
 - [`docs/vault-reserves.md`](docs/vault-reserves.md) — per-mandate vault reserve lifecycle, reserve delta table, and expired vs. cancelled mandate behaviour
 - [`docs/storage-ttl.md`](docs/storage-ttl.md) — storage TTLs, archival, which entries can expire, and how callers keep a mandate alive
 
@@ -297,7 +305,11 @@ must authorize and submit with the Stellar SDK.
 
 CI builds and verifies the bindings on contract changes. Publishing a GitHub
 release publishes the matching version to npm; the repository needs an
-`NPM_TOKEN` secret. The manual **TypeScript bindings testnet smoke** workflow
+`NPM_TOKEN` secret. Every merge to `main` also publishes a prerelease,
+generated from that commit's contracts, as
+`@mmm-pay/payflow-contracts@0.0.0-nightly.<commit sha>` under the `nightly`
+dist-tag (`npm install @mmm-pay/payflow-contracts@nightly`), so `latest` stays
+on tagged releases. The manual **TypeScript bindings testnet smoke** workflow
 checks the live registry's `next_plan_id` read without a signing key.
 
 To regenerate and check the package locally after changing a contract:

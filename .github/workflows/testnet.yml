@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup target add wasm32v1-none
       - uses: Swatinem/rust-cache@v2
-      - uses: stellar/stellar-cli@v30.0.1
+      - uses: stellar/stellar-cli@v30.1.0
 
       # Funded from friendbot; the scripts fail the job if a deploy or an
       # invoke fails, which is the point of running them here.

@@ -93,6 +93,8 @@ fn plan_created_layout() {
             payout: a.clone(),
             max_subscribers: 0,
             retry_window_ledgers: None,
+            trial_period_secs: 0,
+            setup_fee: 0,
         },
     );
 }
@@ -284,6 +286,146 @@ fn plan_pre_charge_notice_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             pre_charge_notice_ledgers: 17_280,
+        },
+    );
+}
+
+#[test]
+fn plan_partial_charge_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_partial_charge_set",
+        super::PlanPartialChargeSet::spec_xdr(),
+        &super::PlanPartialChargeSet {
+            merchant: address(&env),
+            plan_id: 7,
+            allow_partial_charge: true,
+        },
+    );
+}
+
+#[test]
+fn plan_deleted_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_deleted",
+        super::PlanDeleted::spec_xdr(),
+        &super::PlanDeleted {
+            merchant: address(&env),
+            plan_id: 7,
+            remaining: 3,
+        },
+    );
+}
+
+#[test]
+fn plan_expiry_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_expiry_set",
+        super::PlanExpirySet::spec_xdr(),
+        &super::PlanExpirySet {
+            merchant: address(&env),
+            plan_id: 7,
+            expiry_ledger: Some(123_456),
+        },
+    );
+}
+
+#[test]
+fn plan_expired_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_expired",
+        super::PlanExpired::spec_xdr(),
+        &super::PlanExpired {
+            merchant: address(&env),
+            plan_id: 7,
+            expiry_ledger: 123_456,
+        },
+    );
+}
+
+#[test]
+fn plan_metadata_updated_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_metadata_updated",
+        super::PlanMetadataUpdated::spec_xdr(),
+        &super::PlanMetadataUpdated {
+            merchant: address(&env),
+            plan_id: 7,
+            name_hash: Some(soroban_sdk::BytesN::from_array(&env, &[1; 32])),
+            description_hash: Some(soroban_sdk::BytesN::from_array(&env, &[2; 32])),
+            image_hash: None,
+        },
+    );
+}
+
+#[test]
+fn plan_trial_period_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_trial_period_set",
+        super::PlanTrialPeriodSet::spec_xdr(),
+        &super::PlanTrialPeriodSet {
+            merchant: address(&env),
+            plan_id: 7,
+            trial_period_secs: 604_800,
+        },
+    );
+}
+
+#[test]
+fn plan_setup_fee_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_setup_fee_set",
+        super::PlanSetupFeeSet::spec_xdr(),
+        &super::PlanSetupFeeSet {
+            merchant: address(&env),
+            plan_id: 7,
+            setup_fee: 2_500,
+        },
+    );
+}
+
+#[test]
+fn plan_max_subscribers_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_max_subscribers_set",
+        super::PlanMaxSubscribersSet::spec_xdr(),
+        &super::PlanMaxSubscribersSet {
+            merchant: address(&env),
+            plan_id: 7,
+            max_subscribers: 25,
+        },
+    );
+}
+
+#[test]
+fn plan_template_created_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_template_created",
+        super::PlanTemplateCreated::spec_xdr(),
+        &super::PlanTemplateCreated {
+            admin: address(&env),
+            template_id: 1,
+            name: soroban_sdk::String::from_str(&env, "Monthly"),
+            description: soroban_sdk::String::from_str(&env, "Billed every 30 days"),
+            period: 2_592_000,
+            keeper_bps: 50,
         },
     );
 }

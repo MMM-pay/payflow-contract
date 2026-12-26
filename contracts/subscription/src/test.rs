@@ -2,6 +2,7 @@
 extern crate std;
 
 use super::*;
+use soroban_sdk::Event as _;
 
 // NOTE: Implementing max_pause_secs requires changes to lib.rs and plan-registry types.rs,
 // which are not included in this edit. The test below documents the expected behaviour
@@ -25,7 +26,6 @@ const FEE_BPS: u32 = 100; // 1%
 const KEEPER_BPS: u32 = 200; // 2% of the merchant share
 const REFERRAL_BPS: u32 = 1_000; // 10% of the merchant share (from #136)
 /// The all-zero contract strkey (#236).
-const ZERO_CONTRACT: &str = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
 /// A valid subscription wasm used as the `upgrade_wasm` target (#158).
 const UPGRADE_WASM: &[u8] = include_bytes!("../testdata/payflow_subscription.wasm");
 
@@ -45,6 +45,10 @@ struct World<'a> {
 }
 
 fn world() -> World<'static> {
+    world_with_fee_delay(0)
+}
+
+fn world_with_fee_delay(min_fee_delay: u32) -> World<'static> {
     let env = Env::default();
     env.mock_all_auths();
     env.ledger().set_timestamp(1_000_000);
@@ -61,7 +65,7 @@ fn world() -> World<'static> {
     let registry_id = env.register(payflow_plan_registry::PlanRegistry, (admin.clone(),));
     let registry = payflow_plan_registry::PlanRegistryClient::new(&env, &registry_id);
 
-    let vault_id = env.register(Vault, (admin.clone(), 10_000u32));
+    let vault_id = env.register(Vault, (admin.clone(), 10_000u32, 17_280u32));
     let vault = RealVaultClient::new(&env, &vault_id);
 
     let sub_id = env.register(
@@ -72,6 +76,7 @@ fn world() -> World<'static> {
             vault_id.clone(),
             FEE_BPS,
             fee_to.clone(),
+            min_fee_delay,
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -273,6 +278,13 @@ impl World<'_> {
     }
 
     /// A subscriber with `funding` deposited into the vault.
+    /// Change the fee at once: this world is deployed with no minimum delay.
+    fn set_fee(&self, fee_bps: u32) {
+        let now = u64::from(self.env.ledger().sequence());
+        self.sub.set_fee_bps(&self.sub.admin(), &fee_bps, &now);
+        self.sub.activate_fee();
+    }
+
     fn subscriber(&self, funding: i128) -> Address {
         let user = Address::generate(&self.env);
         self.minter.mint(&user, &(funding * 2));
@@ -382,6 +394,59 @@ fn health_reports_version_and_configured_contracts() {
     assert_eq!(health.vault, Some(w.sub.vault()));
     assert_eq!(health.subscription, None);
     assert_eq!(health.token, None);
+}
+
+#[test]
+fn full_subscribe_charge_cancel_withdraw_lifecycle() {
+    let w = world();
+
+    // 1. Create a plan.
+    let plan_id = w.plan();
+
+    // 2. Subscribe with a vault deposit in one call.
+    let user = Address::generate(&w.env);
+    let initial_deposit = PRICE * 3;
+    w.minter.mint(&user, &initial_deposit);
+    let mandate_id = w.sub.subscribe_with_deposit(
+        &user,
+        &plan_id,
+        &w.token,
+        &0,
+        &0,
+        &initial_deposit,
+        &None::<Address>,
+    );
+    assert_eq!(w.vault.balance(&user, &w.token), initial_deposit);
+
+    // 3. Advance the ledger past the due date.
+    let due_at = w.sub.get_mandate(&mandate_id).next_charge;
+    w.env.ledger().set_timestamp(due_at + 1);
+
+    // 4. Charge the mandate once.
+    w.sub.charge(&w.keeper, &mandate_id);
+    let fee = PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR;
+    assert_eq!(w.sub.get_mandate(&mandate_id).charges_made, 1);
+    assert_eq!(w.token_client.balance(&w.merchant), PRICE - fee);
+    assert_eq!(w.token_client.balance(&w.fee_to), fee);
+
+    // 5. Cancel the mandate.
+    w.sub.cancel(&user, &mandate_id);
+    assert_eq!(
+        w.sub.get_mandate(&mandate_id).status,
+        MandateStatus::Cancelled
+    );
+
+    // 6. Withdraw the remaining vault balance.
+    let expected_remaining = initial_deposit - PRICE;
+    assert_eq!(w.vault.balance(&user, &w.token), expected_remaining);
+    let withdrawn = w.vault.withdraw_all(&user, &w.token);
+    assert_eq!(withdrawn, expected_remaining);
+    assert_eq!(w.vault.balance(&user, &w.token), 0);
+    assert_eq!(w.token_client.balance(&user), expected_remaining);
+
+    // The final balance is the initial deposit minus one charge (which
+    // already includes the protocol fee split between merchant and fee_to).
+    assert_eq!(initial_deposit - w.token_client.balance(&user), PRICE);
 }
 
 #[test]
@@ -853,7 +918,7 @@ fn fee_recipient_receives_exact_fee_for_amount_and_rate_matrix() {
 
     for (amount, fee_bps) in cases {
         let w = world();
-        w.sub.set_fee_bps(&fee_bps);
+        w.set_fee(fee_bps);
         let plan_id = w.plan_priced(amount);
         let user = w.subscriber(amount);
         let id = w
@@ -911,7 +976,7 @@ fn a_zero_fee_charge_emits_one_debit() {
 
     // Open the mandate at a zero protocol fee, so the split has an empty
     // second leg and must look exactly like a single `debit` call.
-    w.sub.set_fee_bps(&0);
+    w.set_fee(0);
     let user = w.subscriber(100_000);
     let id = w
         .sub
@@ -937,7 +1002,7 @@ fn charge_correctly_handles_zero_fee_bps() {
     let fee_before = w.token_client.balance(&w.fee_to);
     assert_eq!(fee_before, 1_000);
 
-    w.sub.set_fee_bps(&0);
+    w.set_fee(0);
     assert_eq!(w.sub.fee_bps(), 0);
 
     let user = w.subscriber(100_000);
@@ -2260,7 +2325,7 @@ fn zero_fee_pays_merchant_in_full() {
 
     let registry_id = env.register(PlanRegistry, (admin.clone(),));
     let registry = RegistryClient::new(&env, &registry_id);
-    let vault_id = env.register(Vault, (admin.clone(), 10_000u32));
+    let vault_id = env.register(Vault, (admin.clone(), 10_000u32, 17_280u32));
     let vault = RealVaultClient::new(&env, &vault_id);
     let sub_id = env.register(
         Subscription,
@@ -2270,6 +2335,7 @@ fn zero_fee_pays_merchant_in_full() {
             vault_id.clone(),
             0u32,
             fee_to.clone(),
+            0u32,
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -2304,19 +2370,26 @@ fn zero_fee_pays_merchant_in_full() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #2008)")]
+#[should_panic(expected = "Error(Contract, #308)")]
 fn constructor_rejects_excessive_fee() {
     let env = Env::default();
     env.mock_all_auths();
     let a = Address::generate(&env);
     env.register(
         Subscription,
-        (a.clone(), a.clone(), a.clone(), MAX_FEE_BPS + 1, a.clone()),
+        (
+            a.clone(),
+            a.clone(),
+            a.clone(),
+            MAX_FEE_BPS + 1,
+            a.clone(),
+            0u32,
+        ),
     );
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #2047)")]
+#[should_panic(expected = "Error(Contract, #347)")]
 fn constructor_rejects_same_vault_and_plan_registry() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2325,12 +2398,12 @@ fn constructor_rejects_same_vault_and_plan_registry() {
     let fee_to = Address::generate(&env);
     env.register(
         Subscription,
-        (admin, shared.clone(), shared, FEE_BPS, fee_to),
+        (admin, shared.clone(), shared, FEE_BPS, fee_to, 0u32),
     );
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #2047)")]
+#[should_panic(expected = "Error(Contract, #347)")]
 fn constructor_rejects_self_plan_registry() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2341,12 +2414,19 @@ fn constructor_rejects_self_plan_registry() {
     env.register_at(
         &contract_id,
         Subscription,
-        (admin.clone(), contract_id.clone(), vault, FEE_BPS, fee_to),
+        (
+            admin.clone(),
+            contract_id.clone(),
+            vault,
+            FEE_BPS,
+            fee_to,
+            0u32,
+        ),
     );
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #2047)")]
+#[should_panic(expected = "Error(Contract, #347)")]
 fn constructor_rejects_self_vault() {
     let env = Env::default();
     env.mock_all_auths();
@@ -2363,6 +2443,7 @@ fn constructor_rejects_self_vault() {
             contract_id.clone(),
             FEE_BPS,
             fee_to,
+            0u32,
         ),
     );
 }
@@ -2722,7 +2803,7 @@ fn quote_matches_charge_with_keeper_tip_and_referral() {
 #[test]
 fn quote_matches_charge_with_zero_fee() {
     let w = world();
-    w.sub.set_fee_bps(&0);
+    w.set_fee(0);
     let plan_id = w.plan_with_keeper(KEEPER_BPS);
     let user = w.subscriber(100_000);
     let id = w
@@ -2907,6 +2988,7 @@ fn charge_falls_back_when_registry_lacks_plan_charge_terms() {
             w.vault.address.clone(),
             FEE_BPS,
             w.fee_to.clone(),
+            0u32,
         ),
     );
     let sub = SubscriptionClient::new(&w.env, &sub_id);
@@ -3018,24 +3100,40 @@ fn quote_and_charge_agree_on_not_due() {
     assert_eq!(w.sub.try_charge(&w.keeper, &id), Err(Ok(Error::NotDue)));
 }
 
+/// A zero payout used to be accepted at plan creation and only fail at the
+/// first charge, after the subscriber had signed up (#442 moves the check to
+/// the earliest point): the plan is refused, so no mandate can ever be opened
+/// whose merchant share would be burned.
 #[test]
-fn charge_with_a_zero_payout_address_fails_at_settlement() {
+fn a_zero_payout_address_is_refused_when_the_plan_is_created() {
     let w = world();
-    let zero = Address::from_str(&w.env, ZERO_CONTRACT);
-    let plan_id = w.plan_full(0, 0, Some(zero.clone()));
-    let user = w.subscriber(100_000);
-    let id = w
-        .sub
-        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
-
-    assert!(w.sub.quote_charge(&id).chargeable);
-    assert_eq!(
-        w.sub.try_charge(&w.keeper, &id),
-        Err(Ok(Error::VaultCallFailed))
-    );
-    assert_eq!(w.vault.balance(&user, &w.token), 100_000);
-    assert_eq!(w.token_client.balance(&zero), 0);
-    assert_eq!(w.sub.get_mandate(&id).charges_made, 0);
+    for zero in [
+        payflow_common::ZERO_CONTRACT_STRKEY,
+        payflow_common::ZERO_ACCOUNT_STRKEY,
+    ] {
+        let zero = Address::from_str(&w.env, zero);
+        let refused = w.registry.try_create_plan(
+            &w.merchant,
+            &soroban_sdk::vec![&w.env, w.token.clone()],
+            &PRICE,
+            &MONTH,
+            &String::from_str(&w.env, "Demo Plan"),
+            &String::from_str(&w.env, ""),
+            &0,
+            &Symbol::new(&w.env, ""),
+            &String::from_str(&w.env, ""),
+            &0u64,
+            &0,
+            &Some(zero.clone()),
+            &0u32,
+            &None::<u32>,
+        );
+        assert_eq!(
+            refused,
+            Err(Ok(payflow_plan_registry::Error::InvalidAddress))
+        );
+    }
+    assert_eq!(w.registry.merchant_plan_count(&w.merchant), 0);
 }
 
 /// Quote chargeable=true but charge fails with `VaultCallFailed` when insufficient balance.
@@ -3167,7 +3265,7 @@ fn set_fee_bps_changes_the_fee_for_new_mandates() {
     let w = world();
     let plan_id = w.plan();
 
-    w.sub.set_fee_bps(&0);
+    w.set_fee(0);
     assert_eq!(w.sub.fee_bps(), 0);
 
     let user = w.subscriber(100_000);
@@ -3194,7 +3292,7 @@ fn an_admin_fee_change_cannot_reprice_an_open_mandate() {
     assert_eq!(w.sub.get_mandate(&id).fee_bps, FEE_BPS);
 
     // Admin raises the fee to the 10% ceiling afterwards.
-    w.sub.set_fee_bps(&MAX_FEE_BPS);
+    w.set_fee(MAX_FEE_BPS);
     assert_eq!(w.sub.fee_bps(), MAX_FEE_BPS);
 
     w.sub.charge(&w.keeper, &id);
@@ -3215,7 +3313,7 @@ fn mandates_opened_before_and_after_a_fee_change_keep_their_own_fees() {
         .sub
         .subscribe(&before, &plan_id, &w.token, &0, &0, &None::<Address>);
 
-    w.sub.set_fee_bps(&0);
+    w.set_fee(0);
 
     let after = w.subscriber(100_000);
     let new_id = w
@@ -3239,7 +3337,8 @@ fn mandates_opened_before_and_after_a_fee_change_keep_their_own_fees() {
 fn set_fee_bps_rejects_a_fee_above_the_ceiling() {
     let w = world();
     assert_eq!(
-        w.sub.try_set_fee_bps(&(MAX_FEE_BPS + 1)),
+        w.sub
+            .try_set_fee_bps(&w.sub.admin(), &(MAX_FEE_BPS + 1), &u64::MAX),
         Err(Ok(Error::FeeTooHigh))
     );
     // The stored fee is unchanged by the rejected call.
@@ -3249,7 +3348,7 @@ fn set_fee_bps_rejects_a_fee_above_the_ceiling() {
 #[test]
 fn set_fee_bps_accepts_exactly_the_ceiling() {
     let w = world();
-    w.sub.set_fee_bps(&MAX_FEE_BPS);
+    w.set_fee(MAX_FEE_BPS);
     assert_eq!(w.sub.fee_bps(), MAX_FEE_BPS);
 }
 
@@ -3258,7 +3357,10 @@ fn set_fee_bps_requires_admin_auth() {
     let w = world();
     // Drop the blanket mock: the call must carry the admin's authorization.
     w.env.set_auths(&[]);
-    assert!(w.sub.try_set_fee_bps(&0).is_err());
+    assert!(w
+        .sub
+        .try_set_fee_bps(&w.sub.admin(), &0, &u64::MAX)
+        .is_err());
     assert_eq!(w.sub.fee_bps(), FEE_BPS);
 }
 
@@ -3694,7 +3796,7 @@ fn fee_paid_to_address() {
 
     let registry_id = env.register(PlanRegistry, (admin.clone(),));
     let registry = RegistryClient::new(&env, &registry_id);
-    let vault_id = env.register(Vault, (admin.clone(), 10_000u32));
+    let vault_id = env.register(Vault, (admin.clone(), 10_000u32, 17_280u32));
     let vault = RealVaultClient::new(&env, &vault_id);
     vault.set_subscription(&Address::generate(&env));
 
@@ -3706,6 +3808,7 @@ fn fee_paid_to_address() {
             vault_id.clone(),
             FEE_BPS,
             fee_to.clone(),
+            0u32,
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -4532,7 +4635,7 @@ fn fee_to_contract_address_receives_the_fee() {
     let token_client = TokenClient::new(&env, &token);
     let minter = StellarAssetClient::new(&env, &token);
 
-    let vault_id = env.register(Vault, (admin.clone(), 10_000u32));
+    let vault_id = env.register(Vault, (admin.clone(), 10_000u32, 17_280u32));
     let vault = RealVaultClient::new(&env, &vault_id);
 
     // fee_to = the registry contract address (a contract, not an account).
@@ -4544,6 +4647,7 @@ fn fee_to_contract_address_receives_the_fee() {
             vault_id.clone(),
             FEE_BPS,
             registry_id.clone(),
+            0u32,
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -4665,7 +4769,7 @@ fn failing_token_world() -> FailingTokenWorld<'static> {
     let registry_id = env.register(PlanRegistry, (admin.clone(),));
     let registry = RegistryClient::new(&env, &registry_id);
 
-    let vault_id = env.register(Vault, (admin.clone(), 10_000u32));
+    let vault_id = env.register(Vault, (admin.clone(), 10_000u32, 17_280u32));
     let vault = RealVaultClient::new(&env, &vault_id);
 
     let sub_id = env.register(
@@ -4676,6 +4780,7 @@ fn failing_token_world() -> FailingTokenWorld<'static> {
             vault_id.clone(),
             FEE_BPS,
             fee_to.clone(),
+            0u32,
         ),
     );
     let sub = SubscriptionClient::new(&env, &sub_id);
@@ -5126,6 +5231,71 @@ fn upgrade_rejects_a_non_subscriber() {
         Err(Ok(Error::NotSubscriber))
     );
     assert_eq!(w.sub.get_mandate(&id).amount, PRICE);
+}
+
+#[test]
+fn upgrade_mandate_requires_the_subscriber_to_authorize() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let dearer = w.plan_amount(PRICE * 2, MONTH);
+    let other_signer = Address::generate(&w.env);
+
+    w.env.mock_auths(&[MockAuth {
+        address: &other_signer,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "upgrade_mandate",
+            args: (&user, &id, &dearer).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    assert!(w.sub.try_upgrade_mandate(&user, &id, &dearer).is_err());
+    assert_eq!(w.sub.get_mandate(&id).amount, PRICE);
+}
+
+#[test]
+fn upgrade_mandate_returns_credit_and_emits_mandate_upgraded() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+    w.advance(MONTH / 2);
+    let dearer = w.plan_amount(PRICE * 2, MONTH);
+
+    let credit = w.sub.upgrade_mandate(&user, &id, &dearer);
+
+    assert_eq!(credit, PRICE / 2);
+    assert_eq!(last_event_field_i128(&w.env, "credit"), Some(PRICE / 2));
+    assert_eq!(
+        last_event_field_i128(&w.env, "credit_amount"),
+        Some(PRICE / 2)
+    );
+    assert!(event_by_topic(&w.env, "mandate_upgraded").is_some());
+    assert_eq!(w.sub.get_mandate(&id).amount, PRICE * 2);
+}
+
+#[test]
+fn calculate_proration_matches_the_upgrade_credit() {
+    let w = world();
+
+    // 30% of the 100 difference for 3/10 of the period left.
+    assert_eq!(w.sub.calculate_proration(&100, &200, &10, &10, &7), 30);
+    // A downgrade and an expired period cost nothing.
+    assert_eq!(w.sub.calculate_proration(&200, &100, &10, &10, &7), 0);
+    assert_eq!(w.sub.calculate_proration(&100, &200, &10, &4, &7), 0);
+    // Overflow is reported as a typed error.
+    assert_eq!(
+        w.sub.try_calculate_proration(&0, &i128::MAX, &10, &10, &0),
+        Err(Ok(Error::AmountOverflow))
+    );
 }
 
 #[test]
@@ -5682,6 +5852,124 @@ fn charged_event_carries_the_token() {
 }
 
 // ---------------------------------------------------------------------------
+// ChargeReceipt event: every successful charge emits the full split
+// ---------------------------------------------------------------------------
+
+#[test]
+fn charge_receipt_reports_split_and_remaining_vault_balance() {
+    let w = world();
+    let plan_id = w.plan_with_keeper(KEEPER_BPS);
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    let result = w.sub.charge(&w.keeper, &id);
+
+    let fee = PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR;
+    let merchant_gross = PRICE - fee;
+    let tip = merchant_gross * i128::from(KEEPER_BPS) / BPS_DENOMINATOR;
+    let merchant_net = merchant_gross - tip;
+    let expected = ChargeReceipt {
+        mandate_id: id,
+        subscriber: user.clone(),
+        merchant: w.merchant.clone(),
+        token: w.token.clone(),
+        gross_amount: PRICE,
+        protocol_fee: fee,
+        keeper_tip: tip,
+        referral: 0,
+        merchant_net,
+        vault_balance_remaining: 100_000 - PRICE,
+    }
+    .to_xdr(&w.env, &w.sub_id);
+    assert!(w.env.events().all().events().contains(&expected));
+
+    assert_eq!(
+        PRICE,
+        fee + tip + merchant_net,
+        "receipt amounts must sum to the gross amount"
+    );
+    assert_eq!(result.merchant_amount, merchant_net);
+    assert_eq!(result.fee, fee);
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000 - PRICE);
+}
+
+#[test]
+fn charge_receipt_accounts_for_referral_and_still_sums_to_gross() {
+    let w = world();
+    let plan_id = w.plan_full(KEEPER_BPS, REFERRAL_BPS, None);
+    let referrer = Address::generate(&w.env);
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &Some(referrer));
+
+    let result = w.sub.charge(&w.keeper, &id);
+
+    let fee = PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR;
+    let merchant_gross = PRICE - fee;
+    let tip = merchant_gross * i128::from(KEEPER_BPS) / BPS_DENOMINATOR;
+    let referral = merchant_gross * i128::from(REFERRAL_BPS) / BPS_DENOMINATOR;
+    let merchant_net = merchant_gross - tip - referral;
+    let expected = ChargeReceipt {
+        mandate_id: id,
+        subscriber: user.clone(),
+        merchant: w.merchant.clone(),
+        token: w.token.clone(),
+        gross_amount: PRICE,
+        protocol_fee: fee,
+        keeper_tip: tip,
+        referral,
+        merchant_net,
+        vault_balance_remaining: 100_000 - PRICE,
+    }
+    .to_xdr(&w.env, &w.sub_id);
+    assert!(w.env.events().all().events().contains(&expected));
+
+    assert_eq!(PRICE, fee + tip + referral + merchant_net);
+    assert_eq!(result.merchant_amount, merchant_net);
+}
+
+#[test]
+fn charge_receipt_is_emitted_once_per_successful_batch_charge() {
+    let w = world();
+    let plan_id = w.plan_with_keeper(KEEPER_BPS);
+    let operator = w.appoint_operator();
+    w.sub.set_charge_batch_limit(&operator, &MAX_CHARGE_BATCH);
+    let first = w.open(plan_id, &w.subscriber(100_000));
+    let broke_user = w.subscriber(PRICE);
+    let broke = w.open(plan_id, &broke_user);
+    w.vault.withdraw(&broke_user, &w.token, &PRICE);
+    let last = w.open(plan_id, &w.subscriber(100_000));
+
+    w.sub
+        .charge_batch(&operator, &soroban_sdk::vec![&w.env, first, broke, last]);
+
+    let receipts = w
+        .event_names()
+        .into_iter()
+        .filter(|name| name == "charge_receipt")
+        .count();
+    assert_eq!(receipts, 2, "one receipt for each charge that settled");
+}
+
+#[test]
+fn charge_receipt_is_absent_when_the_charge_fails() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(PRICE);
+    let id = w.open(plan_id, &user);
+    w.vault.withdraw(&user, &w.token, &PRICE);
+
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::VaultCallFailed))
+    );
+    assert!(!w.event_names().iter().any(|name| name == "charge_receipt"));
+}
+
+// ---------------------------------------------------------------------------
 // subscribe_at: choose when billing starts
 // ---------------------------------------------------------------------------
 
@@ -5692,9 +5980,16 @@ fn subscribe_at_schedules_billing_from_the_start() {
     let user = w.subscriber(100_000);
     let start = w.env.ledger().timestamp() + MONTH / 2;
 
-    let id = w
-        .sub
-        .subscribe_at(&user, &plan_id, &w.token, &0, &0, &start, &None::<Address>);
+    let id = w.sub.subscribe_at(
+        &user,
+        &plan_id,
+        &w.token,
+        &0,
+        &0,
+        &start,
+        &None::<u32>,
+        &None::<Address>,
+    );
 
     // Indexers see the start in Subscribed.next_charge, no follow-up read.
     // (Events are only visible from the last invocation, hence right here.)
@@ -5719,9 +6014,16 @@ fn charging_before_the_start_fails_with_not_due() {
     let plan_id = w.plan();
     let user = w.subscriber(100_000);
     let start = w.env.ledger().timestamp() + MONTH;
-    let id = w
-        .sub
-        .subscribe_at(&user, &plan_id, &w.token, &0, &0, &start, &None::<Address>);
+    let id = w.sub.subscribe_at(
+        &user,
+        &plan_id,
+        &w.token,
+        &0,
+        &0,
+        &start,
+        &None::<u32>,
+        &None::<Address>,
+    );
 
     // The mandate exists but cannot settle before its start.
     assert_eq!(w.sub.try_charge(&w.keeper, &id), Err(Ok(Error::NotDue)));
@@ -5744,8 +6046,16 @@ fn subscribe_at_rejects_a_start_in_the_past() {
     let past = w.env.ledger().timestamp() - 1;
 
     assert_eq!(
-        w.sub
-            .try_subscribe_at(&user, &plan_id, &w.token, &0, &0, &past, &None::<Address>,),
+        w.sub.try_subscribe_at(
+            &user,
+            &plan_id,
+            &w.token,
+            &0,
+            &0,
+            &past,
+            &None::<u32>,
+            &None::<Address>,
+        ),
         Err(Ok(Error::InvalidStart))
     );
     // Nothing was opened: no mandate, no index entries.
@@ -5768,6 +6078,7 @@ fn subscribe_at_rejects_a_start_more_than_a_year_ahead() {
             &0,
             &0,
             &too_far,
+            &None::<u32>,
             &None::<Address>,
         ),
         Err(Ok(Error::InvalidStart))
@@ -5782,9 +6093,16 @@ fn subscribe_at_accepts_a_start_one_year_from_now() {
     let user = w.subscriber(100_000);
     let start = w.env.ledger().timestamp() + MAX_START_OFFSET;
 
-    let id = w
-        .sub
-        .subscribe_at(&user, &plan_id, &w.token, &0, &0, &start, &None::<Address>);
+    let id = w.sub.subscribe_at(
+        &user,
+        &plan_id,
+        &w.token,
+        &0,
+        &0,
+        &start,
+        &None::<u32>,
+        &None::<Address>,
+    );
 
     // The boundary itself is allowed: exactly one year ahead.
     assert_eq!(w.sub.get_mandate(&id).next_charge, start);
@@ -5813,7 +6131,16 @@ fn subscribe_at_requires_the_subscriber_to_authorize() {
 
     assert!(w
         .sub
-        .try_subscribe_at(&user, &plan_id, &w.token, &0, &0, &start, &None::<Address>,)
+        .try_subscribe_at(
+            &user,
+            &plan_id,
+            &w.token,
+            &0,
+            &0,
+            &start,
+            &None::<u32>,
+            &None::<Address>,
+        )
         .is_err());
     assert_eq!(w.sub.subscriber_mandate_count(&user), 0);
 }
@@ -5831,6 +6158,167 @@ fn subscribe_is_subscribe_at_now() {
         .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
 
     assert_eq!(w.sub.get_mandate(&id).next_charge, now);
+    assert!(w.sub.is_due(&id));
+}
+
+// ---------------------------------------------------------------------------
+// #508: scheduled mandate activation (future start ledger)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn subscribe_at_schedules_activation_for_a_future_ledger() {
+    let w = world();
+    w.env.ledger().set_sequence_number(100);
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let now = w.env.ledger().timestamp();
+    let start_ledger = Some(150u32);
+
+    let id = w.sub.subscribe_at(
+        &user,
+        &plan_id,
+        &w.token,
+        &0,
+        &0,
+        &now,
+        &start_ledger,
+        &None::<Address>,
+    );
+
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(mandate.start_ledger, start_ledger);
+    assert_eq!(mandate.charges_made, 0);
+    // Due by timestamp, but not chargeable until its activation ledger.
+    assert!(!w.sub.is_due(&id));
+    assert!(!w.sub.quote_charge(&id).chargeable);
+
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::NotYetActive))
+    );
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 0);
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000);
+
+    w.env.ledger().set_sequence_number(149);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::NotYetActive))
+    );
+
+    w.env.ledger().set_sequence_number(150);
+    assert!(w.sub.is_due(&id));
+    assert!(w.sub.quote_charge(&id).chargeable);
+    w.sub.charge(&w.keeper, &id);
+
+    let names = w.event_names();
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| name.as_str() == "mandate_activated")
+            .count(),
+        1
+    );
+    assert_eq!(event_field_u32(&w.env, "start_ledger"), Some(150));
+    assert_eq!(event_field_u32(&w.env, "ledger"), Some(150));
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000 - PRICE);
+}
+
+#[test]
+fn mandate_activated_is_emitted_only_on_the_first_valid_charge() {
+    let w = world();
+    w.env.ledger().set_sequence_number(100);
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let now = w.env.ledger().timestamp();
+    let id = w.sub.subscribe_at(
+        &user,
+        &plan_id,
+        &w.token,
+        &0,
+        &0,
+        &now,
+        &Some(120),
+        &None::<Address>,
+    );
+
+    w.env.ledger().set_sequence_number(120);
+    w.sub.charge(&w.keeper, &id);
+    assert!(w
+        .event_names()
+        .iter()
+        .any(|name| name == "mandate_activated"));
+
+    w.advance(MONTH);
+    w.env.ledger().set_sequence_number(200);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 2);
+    assert!(!w
+        .event_names()
+        .iter()
+        .any(|name| name == "mandate_activated"));
+}
+
+#[test]
+fn mandate_without_a_start_ledger_is_active_immediately_and_never_activates() {
+    let w = world();
+    w.env.ledger().set_sequence_number(100);
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let now = w.env.ledger().timestamp();
+    let id = w.sub.subscribe_at(
+        &user,
+        &plan_id,
+        &w.token,
+        &0,
+        &0,
+        &now,
+        &None,
+        &None::<Address>,
+    );
+
+    assert_eq!(w.sub.get_mandate(&id).start_ledger, None);
+    assert!(w.sub.is_due(&id));
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+    assert!(!w
+        .event_names()
+        .iter()
+        .any(|name| name == "mandate_activated"));
+}
+
+#[test]
+fn subscribe_at_rejects_a_start_ledger_before_the_current_ledger() {
+    let w = world();
+    w.env.ledger().set_sequence_number(100);
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let now = w.env.ledger().timestamp();
+
+    let err = w.sub.try_subscribe_at(
+        &user,
+        &plan_id,
+        &w.token,
+        &0,
+        &0,
+        &now,
+        &Some(99u32),
+        &None::<Address>,
+    );
+    assert_eq!(err, Err(Ok(Error::InvalidStart)));
+    assert_eq!(w.sub.subscriber_mandate_count(&user), 0);
+
+    // The current ledger itself is allowed and is already active.
+    let id = w.sub.subscribe_at(
+        &user,
+        &plan_id,
+        &w.token,
+        &0,
+        &0,
+        &now,
+        &Some(100u32),
+        &None::<Address>,
+    );
     assert!(w.sub.is_due(&id));
 }
 
@@ -6987,7 +7475,13 @@ fn upgrade_preserves_every_stored_value() {
     });
 
     // The upgraded code still reads the preserved instance config.
-    w.sub.set_fee_bps(&(FEE_BPS + 1));
+    // The fixture predates the fee timelock (#426), so call it with its own
+    // one-argument `set_fee_bps`.
+    w.env.invoke_contract::<()>(
+        &w.sub_id,
+        &Symbol::new(&w.env, "set_fee_bps"),
+        (FEE_BPS + 1,).into_val(&w.env),
+    );
     assert_eq!(w.sub.fee_bps(), FEE_BPS + 1);
 }
 
@@ -8077,8 +8571,16 @@ fn missing_plans_are_typed_errors_on_every_entry_point() {
             Err(Ok(Error::PlanNotFound))
         );
         assert_eq!(
-            w.sub
-                .try_subscribe_at(&user, &missing, &w.token, &0, &0, &now, &None::<Address>,),
+            w.sub.try_subscribe_at(
+                &user,
+                &missing,
+                &w.token,
+                &0,
+                &0,
+                &now,
+                &None::<u32>,
+                &None::<Address>,
+            ),
             Err(Ok(Error::PlanNotFound))
         );
         assert_eq!(
@@ -8156,9 +8658,16 @@ fn upgrade_reports_vault_failure_as_a_typed_error() {
     let dearer = w.plan_amount(PRICE * 2, MONTH);
     let user = w.subscriber(PRICE);
     let start = w.env.ledger().timestamp() + MONTH;
-    let id = w
-        .sub
-        .subscribe_at(&user, &plan_id, &w.token, &0, &0, &start, &None::<Address>);
+    let id = w.sub.subscribe_at(
+        &user,
+        &plan_id,
+        &w.token,
+        &0,
+        &0,
+        &start,
+        &None::<u32>,
+        &None::<Address>,
+    );
     w.vault.withdraw(&user, &w.token, &PRICE);
 
     assert_eq!(
@@ -8177,8 +8686,16 @@ fn extreme_schedules_return_typed_errors() {
 
     for start in [0, now - 1, now + MAX_START_OFFSET + 1, u64::MAX] {
         assert_eq!(
-            w.sub
-                .try_subscribe_at(&user, &plan_id, &w.token, &0, &0, &start, &None::<Address>),
+            w.sub.try_subscribe_at(
+                &user,
+                &plan_id,
+                &w.token,
+                &0,
+                &0,
+                &start,
+                &None::<u32>,
+                &None::<Address>
+            ),
             Err(Ok(Error::InvalidStart))
         );
     }
@@ -8219,6 +8736,7 @@ fn deterministic_random_queries_never_reach_a_host_trap() {
             &max_charges,
             &max_total,
             &start,
+            &None::<u32>,
             &None::<Address>,
         ));
         assert_typed_error(w.sub.try_charge(&w.keeper, &x));
@@ -9050,6 +9568,7 @@ fn protocol_pause_blocks_every_subscribe_entry_point() {
             &0,
             &0,
             &(now + WEEK),
+            &None::<u32>,
             &None::<Address>
         ),
         Err(Ok(Error::ProtocolPaused))
@@ -10444,7 +10963,7 @@ mod deterministic_ids {
         r.mandate_noise(noise, p1);
         let m4 =
             r.w.sub
-                .subscribe_at(&u2, &p3, &r.w.token, &0, &0, &(T0 + WEEK), &None);
+                .subscribe_at(&u2, &p3, &r.w.token, &0, &0, &(T0 + WEEK), &None, &None);
         r.mandates.push(m4);
         r.mandate_noise(noise, p1);
         let m5 =
@@ -10499,6 +11018,9 @@ mod deterministic_ids {
                 payout: None,
                 max_subscribers,
                 retry_window_ledgers: None,
+                allow_partial_charge: false,
+                trial_period_secs: 0,
+                setup_fee: 0,
             }
         }
 
@@ -10694,8 +11216,16 @@ mod deterministic_ids {
             });
             self.consumes_no_id("a backdated mandate", |r| {
                 assert_eq!(
-                    r.w.sub
-                        .try_subscribe_at(u2, &open_plan, &r.w.token, &0, &0, &(T0 - 1), &None),
+                    r.w.sub.try_subscribe_at(
+                        u2,
+                        &open_plan,
+                        &r.w.token,
+                        &0,
+                        &0,
+                        &(T0 - 1),
+                        &None,
+                        &None,
+                    ),
                     Err(Ok(Error::InvalidStart))
                 );
             });
@@ -10815,13 +11345,23 @@ mod deterministic_ids {
                     &0u32,
                     &0i128,
                     &start,
+                    &None::<u32>,
                     &None::<Address>,
                 )
                     .into_val(&r.w.env);
                 r.signed_by(&r.outsider, sub, "subscribe_at", args);
                 assert!(matches!(
                     r.w.sub
-                        .try_subscribe_at(u1, &open_plan, &r.w.token, &0, &0, &start, &None),
+                        .try_subscribe_at(
+                            u1,
+                            &open_plan,
+                            &r.w.token,
+                            &0,
+                            &0,
+                            &start,
+                            &None,
+                            &None,
+                        ),
                     Err(Err(_))
                 ));
             });
@@ -11056,7 +11596,7 @@ fn set_next_mandate_id(w: &World, next: u64) {
 #[test]
 fn maximum_amount_charge_is_safe_and_reports_max_committed_revenue() {
     let w = world();
-    w.sub.set_fee_bps(&0);
+    w.set_fee(0);
     let plan_id = w.plan_priced(i128::MAX);
     let user = Address::generate(&w.env);
     w.minter.mint(&user, &i128::MAX);
@@ -12231,4 +12771,2543 @@ fn the_notice_reports_the_discounted_amount() {
         last_event_field_i128(&w.env, "amount"),
         Some(PRICE - PRICE / 10)
     );
+}
+
+// ── #427: quote_upgrade ──────────────────────────────────────────────────
+
+#[test]
+fn quote_upgrade_matches_what_upgrade_charges() {
+    let w = world();
+    let user = w.subscriber(1_000_000);
+    let id = w
+        .sub
+        .subscribe(&user, &w.plan(), &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+    let target = w.plan_priced(25_001);
+
+    for elapsed in [0, 1, MONTH / 3] {
+        w.advance(elapsed);
+        let before = w.sub.get_mandate(&id);
+        let quote = w.sub.quote_upgrade(&id, &target);
+        assert_eq!(w.sub.get_mandate(&id), before);
+        assert_eq!(quote.new_period_amount, 25_001);
+        assert_eq!(quote.effective_at, before.next_charge);
+    }
+
+    let quote = w.sub.quote_upgrade(&id, &target);
+    assert!(quote.debit_now > 0);
+    let balance = w.vault.balance(&user, &w.token);
+    w.sub.upgrade(&user, &id, &target);
+    assert_eq!(balance - w.vault.balance(&user, &w.token), quote.debit_now);
+    let after = w.sub.get_mandate(&id);
+    assert_eq!(after.amount, quote.new_period_amount);
+    assert_eq!(after.next_charge, quote.effective_at);
+
+    // A downgrade costs nothing now.
+    assert_eq!(w.sub.quote_upgrade(&id, &w.plan()).debit_now, 0);
+}
+
+#[test]
+fn quote_upgrade_refuses_what_upgrade_refuses() {
+    let w = world();
+    let user = w.subscriber(1_000_000);
+    let plan = w.plan();
+    let id = w
+        .sub
+        .subscribe(&user, &plan, &w.token, &0, &0, &None::<Address>);
+    let target = w.plan_priced(20_000);
+
+    assert_eq!(
+        w.sub.try_quote_upgrade(&99, &target),
+        Err(Ok(Error::MandateNotFound))
+    );
+    assert_eq!(
+        w.sub.try_quote_upgrade(&id, &99),
+        Err(Ok(Error::PlanNotFound))
+    );
+    w.registry.set_plan_active(&w.merchant, &target, &false);
+    assert_eq!(
+        w.sub.try_quote_upgrade(&id, &target),
+        Err(Ok(Error::PlanInactive))
+    );
+    w.registry.set_plan_active(&w.merchant, &target, &true);
+    w.sub.set_protocol_paused(&true);
+    assert_eq!(
+        w.sub.try_quote_upgrade(&id, &target),
+        Err(Ok(Error::ProtocolPaused))
+    );
+    w.sub.set_protocol_paused(&false);
+    w.sub.cancel(&user, &id);
+    assert_eq!(
+        w.sub.try_quote_upgrade(&id, &target),
+        Err(Ok(Error::MandateNotActive))
+    );
+}
+
+// ── #428: cancelling mandates when their plan is deleted ─────────────────
+
+#[test]
+fn deleting_a_plan_cancels_its_open_mandates() {
+    let w = world();
+    let plan = w.plan();
+    let other_plan = w.plan();
+    let open = |plan: u64| {
+        let user = w.subscriber(100_000);
+        let id = w
+            .sub
+            .subscribe(&user, &plan, &w.token, &0, &0, &None::<Address>);
+        (user, id)
+    };
+    let (first_user, first) = open(plan);
+    let (second_user, second) = open(plan);
+    let (gone_user, gone) = open(plan);
+    w.sub.cancel(&gone_user, &gone);
+    // One mandate leaves the plan and one joins it.
+    let (leaver_user, leaver) = open(plan);
+    w.sub.upgrade(&leaver_user, &leaver, &other_plan);
+    let (joiner_user, joiner) = open(other_plan);
+    w.sub.upgrade(&joiner_user, &joiner, &plan);
+    w.sub.set_paused(&second_user, &second, &true);
+
+    assert_eq!(w.registry.delete_plan(&w.merchant, &plan), 0);
+    let cancelled = |mandate_id: u64, subscriber: &Address| {
+        MandateCancelled {
+            mandate_id,
+            subscriber: subscriber.clone(),
+            plan_id: plan,
+            reason: Symbol::new(&w.env, "plan_deleted"),
+        }
+        .to_xdr(&w.env, &w.sub_id)
+    };
+    let events = w.env.events().all().filter_by_contract(&w.sub_id);
+    let events = events.events();
+    for expected in [
+        cancelled(first, &first_user),
+        cancelled(second, &second_user),
+        cancelled(joiner, &joiner_user),
+    ] {
+        assert!(events.contains(&expected));
+    }
+    // The three cancellations and the revenue dropping to zero.
+    assert_eq!(events.len(), 4);
+
+    for id in [first, second, joiner] {
+        assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Cancelled);
+        assert_eq!(
+            w.sub.try_charge(&w.keeper, &id),
+            Err(Ok(Error::MandateNotActive))
+        );
+    }
+    assert_eq!(w.sub.get_mandate(&leaver).status, MandateStatus::Active);
+    w.sub.charge(&w.keeper, &leaver);
+    assert_eq!(w.sub.plan_subscriber_count(&plan), 0);
+    assert_eq!(w.sub.plan_committed_revenue(&plan, &w.token), 0);
+    assert_eq!(
+        w.sub
+            .try_subscribe(&first_user, &plan, &w.token, &0, &0, &None::<Address>),
+        Err(Ok(Error::PlanNotFound))
+    );
+}
+
+#[test]
+fn deleting_a_large_plan_finishes_page_by_page() {
+    let w = world();
+    let plan = w.plan();
+    let user = w.subscriber(1_000_000);
+    let total = MAX_PLAN_CANCEL_PAGE + 2;
+    let ids: std::vec::Vec<u64> = (0..total)
+        .map(|_| {
+            w.sub
+                .subscribe(&user, &plan, &w.token, &0, &0, &None::<Address>)
+        })
+        .collect();
+    assert_eq!(
+        w.sub.try_cancel_deleted_plan_page(&plan),
+        Err(Ok(Error::PlanNotDeleted))
+    );
+
+    assert_eq!(w.registry.delete_plan(&w.merchant, &plan), 2);
+    let last = *ids.last().unwrap();
+    // Not scanned yet, but already unchargeable.
+    assert_eq!(w.sub.get_mandate(&last).status, MandateStatus::Active);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &last),
+        Err(Ok(Error::PlanNotFound))
+    );
+
+    w.env.set_auths(&[]);
+    assert_eq!(w.sub.cancel_deleted_plan_page(&plan), 0);
+    assert_eq!(w.sub.cancel_deleted_plan_page(&plan), 0);
+    for id in ids {
+        assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Cancelled);
+    }
+    assert_eq!(w.sub.plan_subscriber_count(&plan), 0);
+}
+
+#[test]
+fn deleting_a_plan_needs_only_the_merchants_signature() {
+    let w = world();
+    let plan = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan, &w.token, &0, &0, &None::<Address>);
+
+    w.registry
+        .mock_auths(&[MockAuth {
+            address: &w.merchant,
+            invoke: &MockAuthInvoke {
+                contract: &w.registry.address,
+                fn_name: "delete_plan",
+                args: (w.merchant.clone(), plan).into_val(&w.env),
+                sub_invokes: &[],
+            },
+        }])
+        .delete_plan(&w.merchant, &plan);
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Cancelled);
+}
+
+#[test]
+fn cancel_plan_mandates_requires_registry_auth() {
+    let w = world();
+    let plan = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan, &w.token, &0, &0, &None::<Address>);
+    w.env.set_auths(&[]);
+    assert!(w
+        .sub
+        .try_cancel_plan_mandates(
+            &plan,
+            &w.merchant,
+            &soroban_sdk::vec![&w.env, w.token.clone()],
+            &MONTH
+        )
+        .is_err());
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Active);
+}
+
+// ── #429: partial charges ────────────────────────────────────────────────
+
+/// A mandate at `PRICE` whose vault holds `funding`.
+fn partial_world(funding: i128, allow: bool) -> (World<'static>, Address, u64) {
+    let w = world();
+    let plan = w.plan();
+    w.registry
+        .set_plan_partial_charge(&w.merchant, &plan, &allow);
+    let user = w.subscriber(PRICE);
+    let id = w
+        .sub
+        .subscribe(&user, &plan, &w.token, &0, &0, &None::<Address>);
+    if funding < PRICE {
+        w.vault.withdraw(&user, &w.token, &(PRICE - funding));
+    } else if funding > PRICE {
+        w.vault.deposit(&user, &w.token, &(funding - PRICE));
+    }
+    (w, user, id)
+}
+
+#[test]
+fn partial_charge_bills_what_the_vault_holds_then_the_full_price() {
+    let (w, user, id) = partial_world(4_000, true);
+
+    let result = w.sub.charge(&w.keeper, &id);
+    let event = PartialCharge {
+        mandate_id: id,
+        subscriber: user.clone(),
+        merchant: w.merchant.clone(),
+        token: w.token.clone(),
+        amount_due: PRICE,
+        amount_billed: 4_000,
+    }
+    .to_xdr(&w.env, &w.sub_id);
+    assert!(w.env.events().all().events().contains(&event));
+    assert_eq!(result.merchant_amount, 3_960);
+    assert_eq!(result.fee, 40);
+    assert_eq!(w.vault.balance(&user, &w.token), 0);
+
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(mandate.amount, PRICE);
+    assert_eq!(mandate.total_spent, 4_000);
+    assert_eq!(mandate.charges_made, 1);
+
+    // The shortfall is not carried over: next cycle is one full price.
+    w.vault.deposit(&user, &w.token, &(PRICE + 5_000));
+    w.advance(MONTH);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.vault.balance(&user, &w.token), 5_000);
+    assert_eq!(w.sub.get_mandate(&id).total_spent, 4_000 + PRICE);
+}
+
+#[test]
+fn a_covered_charge_on_a_partial_plan_is_a_normal_charge() {
+    let (w, user, id) = partial_world(PRICE + 1, true);
+    w.sub.charge(&w.keeper, &id);
+    let name = Symbol::new(&w.env, "partial_charge").to_val();
+    let name = ScVal::try_from_val(&w.env, &name).unwrap();
+    for event in w.env.events().all().events() {
+        let ContractEventBody::V0(body) = &event.body;
+        assert_ne!(body.topics.first(), Some(&name));
+    }
+    assert_eq!(w.vault.balance(&user, &w.token), 1);
+}
+
+#[test]
+fn partial_charge_is_off_by_default_and_needs_some_balance() {
+    let (w, user, id) = partial_world(4_000, false);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::VaultCallFailed))
+    );
+    assert_eq!(w.vault.balance(&user, &w.token), 4_000);
+
+    let (w, _, id) = partial_world(0, true);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::VaultCallFailed))
+    );
+    // Nothing to bill, so it is a genuine failure.
+    assert!(w.sub.flag_failed_charge(&id));
+    w.sub.mark_past_due(&id);
+}
+
+#[test]
+fn a_mandate_that_can_be_partially_charged_is_not_failed() {
+    let (w, _, id) = partial_world(4_000, true);
+    assert_eq!(
+        w.sub.try_flag_failed_charge(&id),
+        Err(Ok(Error::ChargeWouldSucceed))
+    );
+    assert_eq!(w.sub.try_mark_past_due(&id), Err(Ok(Error::NotPastDue)));
+}
+
+#[test]
+fn partial_charge_stays_within_the_spend_limit() {
+    let (w, user, id) = partial_world(PRICE, true);
+    w.vault.set_spend_limit(&user, &w.token, &2_500, &MONTH);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.vault.balance(&user, &w.token), PRICE - 2_500);
+}
+
+#[test]
+fn refunds_after_a_partial_charge_stop_at_what_the_merchant_received() {
+    let (w, _, id) = partial_world(4_000, true);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(
+        w.sub.try_refund(&w.merchant, &id, &3_961),
+        Err(Ok(Error::RefundExceedsReceived))
+    );
+    w.sub.refund(&w.merchant, &id, &3_960);
+}
+
+// ---------------------------------------------------------------- #444
+// `due_mandates` skips cancelled mandates without reading them.
+
+/// Opens `active + cancelled` mandates for one subscriber and cancels the last
+/// `cancelled` of them, alternating the subscriber's `cancel` with the
+/// merchant's `end_mandate` so both paths are covered.
+fn mixed_mandates(
+    w: &World,
+    active: u32,
+    cancelled: u32,
+) -> (std::vec::Vec<u64>, std::vec::Vec<u64>) {
+    let plan_id = w.plan();
+    let user = w.subscriber(10_000_000);
+    let mut ids = std::vec::Vec::new();
+    for _ in 0..(active + cancelled) {
+        ids.push(
+            w.sub
+                .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>),
+        );
+    }
+    let gone = ids.split_off(active as usize);
+    for (i, id) in gone.iter().enumerate() {
+        if i % 2 == 0 {
+            w.sub.cancel(&user, id);
+        } else {
+            w.sub.end_mandate(&w.merchant, id);
+        }
+    }
+    (ids, gone)
+}
+
+/// Storage entries the last top-level call read.
+fn last_call_reads(w: &World) -> u32 {
+    w.env.cost_estimate().resources().memory_read_entries
+}
+
+#[test]
+fn cancelled_mandates_never_appear_in_due_mandates() {
+    let w = world();
+    let (active, cancelled) = mixed_mandates(&w, 6, 6);
+    let due = w.sub.due_mandates(&w.merchant, &0, &50);
+
+    let due: std::vec::Vec<u64> = due.iter().collect();
+    assert_eq!(due, active);
+    for id in &cancelled {
+        assert!(!due.contains(id), "cancelled mandate {id} reported due");
+        assert_eq!(w.sub.get_mandate(id).status, MandateStatus::Cancelled);
+        // The slot is closed and the position it was found by is gone.
+        w.env.as_contract(&w.sub.address, || {
+            assert!(!w
+                .env
+                .storage()
+                .persistent()
+                .has(&DataKey::MandateMerchantSlot(*id)));
+        });
+    }
+}
+
+#[test]
+fn due_mandates_reads_at_least_ten_percent_fewer_entries_with_cancelled_mandates_skipped() {
+    const ACTIVE: u32 = 10;
+    const CANCELLED: u32 = 10;
+    let w = world();
+    mixed_mandates(&w, ACTIVE, CANCELLED);
+    let total = ACTIVE + CANCELLED;
+
+    w.env.cost_estimate().budget().reset_default();
+    let answer_after = w.sub.due_mandates(&w.merchant, &0, &total);
+    let reads_after = last_call_reads(&w);
+
+    // The same mandates as a build before #444 left them: no closed bitmask,
+    // so each cancelled mandate's slot and record are read to learn it is
+    // not due.
+    w.env.as_contract(&w.sub.address, || {
+        w.env
+            .storage()
+            .persistent()
+            .remove(&DataKey::MerchantClosedSlots(w.merchant.clone(), 0));
+    });
+    w.env.cost_estimate().budget().reset_default();
+    let answer_before = w.sub.due_mandates(&w.merchant, &0, &total);
+    let reads_before = last_call_reads(&w);
+
+    std::println!(
+        "#444 due_mandates over {ACTIVE} active + {CANCELLED} cancelled: \
+         {reads_before} storage reads before, {reads_after} after"
+    );
+    assert_eq!(
+        answer_after, answer_before,
+        "skipping must not change the answer"
+    );
+    assert!(
+        u64::from(reads_after) * 10 <= u64::from(reads_before) * 9,
+        "expected >= 10% fewer reads: {reads_before} before, {reads_after} after"
+    );
+}
+
+#[test]
+fn merchant_mandates_still_lists_cancelled_mandates() {
+    let w = world();
+    let (active, cancelled) = mixed_mandates(&w, 3, 3);
+    let listed: std::vec::Vec<u64> = w
+        .sub
+        .merchant_mandates(&w.merchant, &0, &50)
+        .iter()
+        .collect();
+    let mut all = active.clone();
+    all.extend(cancelled.iter());
+    assert_eq!(listed, all);
+    assert_eq!(w.sub.merchant_mandate_count(&w.merchant), 6);
+    assert_eq!(w.sub.extend_merchant_mandates_ttl(&w.merchant, &0, &50), 3);
+}
+
+#[test]
+fn a_mandate_opened_before_444_is_still_excluded_once_cancelled() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(1_000_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    // A build before #444 recorded no merchant position.
+    w.env.as_contract(&w.sub.address, || {
+        w.env
+            .storage()
+            .persistent()
+            .remove(&DataKey::MandateMerchantSlot(id));
+    });
+    w.sub.cancel(&user, &id);
+
+    assert!(w.sub.due_mandates(&w.merchant, &0, &50).is_empty());
+    assert_eq!(w.sub.merchant_mandates(&w.merchant, &0, &50).len(), 1);
+    // Its slot was left as the old code wrote it.
+    w.env.as_contract(&w.sub.address, || {
+        let slot: u64 = w
+            .env
+            .storage()
+            .persistent()
+            .get(&DataKey::MerchantMandate(w.merchant.clone(), 0))
+            .unwrap();
+        assert_eq!(slot, id);
+    });
+}
+
+#[test]
+fn mandates_cancelled_in_bulk_are_still_excluded_from_due_mandates() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(1_000_000);
+    for _ in 0..4 {
+        w.sub
+            .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    }
+    assert_eq!(w.sub.cancel_page(&user, &0, &10), 4);
+    assert!(w.sub.due_mandates(&w.merchant, &0, &50).is_empty());
+    assert_eq!(w.sub.merchant_mandates(&w.merchant, &0, &50).len(), 4);
+}
+
+// ---------------------------------------------------------------- #445
+// A pending ownership transfer is one storage entry, not two.
+
+fn has_key(w: &World, key: &DataKey) -> bool {
+    w.env
+        .as_contract(&w.sub.address, || w.env.storage().persistent().has(key))
+}
+
+#[test]
+fn a_pending_transfer_is_stored_as_one_entry_and_accepted_from_it() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(1_000_000);
+    let next = Address::generate(&w.env);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    w.sub.propose_mandate_owner(&user, &id, &next, &0);
+
+    let stored: PendingMandateTransfer = w.env.as_contract(&w.sub.address, || {
+        w.env
+            .storage()
+            .persistent()
+            .get(&DataKey::PendingMandateOwner(id))
+            .unwrap()
+    });
+    assert_eq!(
+        stored,
+        PendingMandateTransfer {
+            new_subscriber: next.clone(),
+            subscriber_position: 0
+        }
+    );
+    assert!(!has_key(&w, &DataKey::PendingSubscriberPosition(id)));
+
+    w.sub.accept_mandate_owner(&next, &id);
+    assert_eq!(w.sub.get_mandate(&id).subscriber, next);
+    assert!(!has_key(&w, &DataKey::PendingMandateOwner(id)));
+}
+
+#[test]
+fn a_transfer_proposed_before_445_is_still_accepted_and_fully_removed() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(1_000_000);
+    let next = Address::generate(&w.env);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    // The two-entry form a build before #445 wrote.
+    w.env.as_contract(&w.sub.address, || {
+        let p = w.env.storage().persistent();
+        p.set(&DataKey::PendingMandateOwner(id), &next);
+        p.set(&DataKey::PendingSubscriberPosition(id), &0u32);
+    });
+
+    assert_eq!(
+        w.sub
+            .try_accept_mandate_owner(&Address::generate(&w.env), &id),
+        Err(Ok(Error::NotProposedOwner))
+    );
+    w.sub.accept_mandate_owner(&next, &id);
+    assert_eq!(w.sub.get_mandate(&id).subscriber, next);
+    assert!(!has_key(&w, &DataKey::PendingMandateOwner(id)));
+    assert!(!has_key(&w, &DataKey::PendingSubscriberPosition(id)));
+}
+
+#[test]
+fn a_packed_proposal_follows_its_mandate_when_the_index_is_reshuffled() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(1_000_000);
+    let first_owner = Address::generate(&w.env);
+    let second_owner = Address::generate(&w.env);
+    let a = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let b = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    // B sits at position 1; moving A out swaps B into position 0.
+    w.sub.propose_mandate_owner(&user, &b, &second_owner, &1);
+    w.sub.propose_mandate_owner(&user, &a, &first_owner, &0);
+    w.sub.accept_mandate_owner(&first_owner, &a);
+
+    let stored: PendingMandateTransfer = w.env.as_contract(&w.sub.address, || {
+        w.env
+            .storage()
+            .persistent()
+            .get(&DataKey::PendingMandateOwner(b))
+            .unwrap()
+    });
+    assert_eq!(stored.subscriber_position, 0);
+    w.sub.accept_mandate_owner(&second_owner, &b);
+    assert_eq!(w.sub.get_mandate(&b).subscriber, second_owner);
+    assert_eq!(w.sub.subscriber_mandate_count(&user), 0);
+}
+
+#[test]
+fn deleting_a_mandate_removes_a_proposal_in_either_form() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(1_000_000);
+    let packed = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let legacy = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let next = Address::generate(&w.env);
+    w.sub.propose_mandate_owner(&user, &packed, &next, &0);
+    w.env.as_contract(&w.sub.address, || {
+        let p = w.env.storage().persistent();
+        p.set(&DataKey::PendingMandateOwner(legacy), &next);
+        p.set(&DataKey::PendingSubscriberPosition(legacy), &1u32);
+    });
+    for id in [packed, legacy] {
+        w.sub.cancel(&user, &id);
+        w.sub.delete_mandate(&user, &id);
+        assert!(!has_key(&w, &DataKey::PendingMandateOwner(id)));
+        assert!(!has_key(&w, &DataKey::PendingSubscriberPosition(id)));
+        assert!(!has_key(&w, &DataKey::MandateMerchantSlot(id)));
+    }
+}
+
+#[test]
+fn accepting_a_packed_proposal_touches_fewer_entries_than_the_two_entry_form() {
+    // Two identical worlds; the only difference is how the proposal is stored.
+    let accept_cost = |packed: bool| {
+        let w = world();
+        let plan_id = w.plan();
+        let user = w.subscriber(1_000_000);
+        let next = Address::generate(&w.env);
+        let id = w
+            .sub
+            .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+        if packed {
+            w.sub.propose_mandate_owner(&user, &id, &next, &0);
+        } else {
+            w.env.as_contract(&w.sub.address, || {
+                let p = w.env.storage().persistent();
+                p.set(&DataKey::PendingMandateOwner(id), &next);
+                p.set(&DataKey::PendingSubscriberPosition(id), &0u32);
+            });
+        }
+        w.env.cost_estimate().budget().reset_default();
+        w.sub.accept_mandate_owner(&next, &id);
+        let r = w.env.cost_estimate().resources();
+        (r.memory_read_entries, r.write_entries)
+    };
+    let (legacy_reads, legacy_writes) = accept_cost(false);
+    let (packed_reads, packed_writes) = accept_cost(true);
+    std::println!(
+        "#445 accept_mandate_owner: two-entry proposal {legacy_reads} reads / \
+         {legacy_writes} writes, packed {packed_reads} reads / {packed_writes} writes"
+    );
+    assert_eq!(packed_reads + 1, legacy_reads);
+    assert_eq!(packed_writes + 1, legacy_writes);
+}
+
+#[test]
+fn cancelled_slots_keep_the_bare_id_older_code_reads() {
+    let w = world();
+    let (_, cancelled) = mixed_mandates(&w, 2, 2);
+    w.env.as_contract(&w.sub.address, || {
+        let p = w.env.storage().persistent();
+        for (position, id) in (2u32..).zip(cancelled.iter()) {
+            let slot: u64 = p
+                .get(&DataKey::MerchantMandate(w.merchant.clone(), position))
+                .unwrap();
+            assert_eq!(slot, *id);
+        }
+        let mask: u64 = p
+            .get(&DataKey::MerchantClosedSlots(w.merchant.clone(), 0))
+            .unwrap();
+        assert_eq!(mask, 0b1100);
+    });
+}
+
+#[test]
+fn closed_positions_are_skipped_across_a_bitmask_word_boundary() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000_000);
+    let mut ids = std::vec::Vec::new();
+    for _ in 0..90 {
+        ids.push(
+            w.sub
+                .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>),
+        );
+    }
+    // Positions 63 and 64 sit in different words.
+    for position in [10usize, 63, 64, 80] {
+        w.sub.cancel(&user, &ids[position]);
+    }
+    let due: std::vec::Vec<u64> = w.sub.due_mandates(&w.merchant, &40, &50).iter().collect();
+    let expected: std::vec::Vec<u64> = (40..90)
+        .filter(|p| ![63usize, 64, 80].contains(p))
+        .map(|p| ids[p])
+        .collect();
+    assert_eq!(due, expected);
+    assert_eq!(w.sub.merchant_mandates(&w.merchant, &40, &50).len(), 50);
+}
+
+// ---------------------------------------------------------------- #423-#426
+
+#[test]
+fn version_is_the_crate_name_and_semver() {
+    let w = world();
+    assert_eq!(
+        w.sub.version(),
+        String::from_str(
+            &w.env,
+            concat!("payflow-subscription@", env!("CARGO_PKG_VERSION"))
+        )
+    );
+}
+
+impl World<'_> {
+    fn open(&self, plan_id: u64, user: &Address) -> u64 {
+        self.sub
+            .subscribe(user, &plan_id, &self.token, &0, &0, &None::<Address>)
+    }
+
+    fn appoint_operator(&self) -> Address {
+        let operator = Address::generate(&self.env);
+        self.sub.set_operator(&self.sub.admin(), &operator);
+        operator
+    }
+
+    fn event_names(&self) -> std::vec::Vec<std::string::String> {
+        self.env
+            .events()
+            .all()
+            .filter_by_contract(&self.sub_id)
+            .events()
+            .iter()
+            .map(|event| {
+                let ContractEventBody::V0(body) = &event.body;
+                match &body.topics[0] {
+                    ScVal::Symbol(name) => name.to_utf8_string_lossy(),
+                    other => panic!("unexpected topic {other:?}"),
+                }
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn set_max_charges_requires_subscriber_auth() {
+    let w = world();
+    let user = w.subscriber(100_000);
+    let id = w.open(w.plan(), &user);
+
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_set_max_charges(&user, &id, &2).is_err());
+    assert_eq!(w.sub.get_mandate(&id).max_charges, 0);
+}
+
+#[test]
+fn set_operator_requires_admin_auth() {
+    let w = world();
+    let admin = w.sub.admin();
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_set_operator(&admin, &w.keeper).is_err());
+    assert_eq!(w.sub.operator(), None);
+}
+
+#[test]
+fn remove_operator_requires_admin_auth() {
+    let w = world();
+    let admin = w.sub.admin();
+    let operator = w.appoint_operator();
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_remove_operator(&admin).is_err());
+    assert_eq!(w.sub.operator(), Some(operator));
+}
+
+#[test]
+fn charge_batch_requires_operator_auth() {
+    let w = world();
+    let id = w.open(w.plan(), &w.subscriber(100_000));
+    let operator = w.appoint_operator();
+    w.env.set_auths(&[]);
+    assert!(w
+        .sub
+        .try_charge_batch(&operator, &soroban_sdk::vec![&w.env, id])
+        .is_err());
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 0);
+}
+
+#[test]
+fn set_charge_batch_limit_requires_operator_auth() {
+    let w = world();
+    let operator = w.appoint_operator();
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_set_charge_batch_limit(&operator, &2).is_err());
+    assert_eq!(w.sub.charge_batch_limit(), DEFAULT_CHARGE_BATCH);
+}
+
+#[test]
+fn pause_protocol_requires_admin_auth() {
+    let w = world();
+    let admin = w.sub.admin();
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_pause_protocol(&admin).is_err());
+    assert!(!w.sub.mandate_creation_paused());
+}
+
+#[test]
+fn unpause_protocol_requires_admin_auth() {
+    let w = world();
+    let admin = w.sub.admin();
+    w.sub.pause_protocol(&admin);
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_unpause_protocol(&admin).is_err());
+    assert!(w.sub.mandate_creation_paused());
+}
+
+#[test]
+fn the_operator_cannot_use_admin_entry_points() {
+    let w = world();
+    let operator = w.appoint_operator();
+    assert_eq!(
+        w.sub.try_set_fee_bps(&operator, &0, &u64::MAX),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        w.sub.try_pause_protocol(&operator),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        w.sub.try_unpause_protocol(&operator),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        w.sub.try_set_operator(&operator, &operator),
+        Err(Ok(Error::NotAdmin))
+    );
+    assert_eq!(
+        w.sub.try_remove_operator(&operator),
+        Err(Ok(Error::NotAdmin))
+    );
+}
+
+#[test]
+fn the_admin_cannot_use_operator_entry_points() {
+    let w = world();
+    let admin = w.sub.admin();
+    let batch = soroban_sdk::vec![&w.env, 1u64];
+    // With no operator configured, and with another address holding the role.
+    for _ in 0..2 {
+        assert_eq!(
+            w.sub.try_charge_batch(&admin, &batch),
+            Err(Ok(Error::NotOperator))
+        );
+        assert_eq!(
+            w.sub.try_set_charge_batch_limit(&admin, &2),
+            Err(Ok(Error::NotOperator))
+        );
+        w.appoint_operator();
+    }
+}
+
+#[test]
+fn a_replaced_or_removed_operator_loses_the_role() {
+    let w = world();
+    let admin = w.sub.admin();
+    let first = w.appoint_operator();
+    let second = w.appoint_operator();
+    assert_eq!(
+        w.sub.try_set_charge_batch_limit(&first, &2),
+        Err(Ok(Error::NotOperator))
+    );
+    w.sub.set_charge_batch_limit(&second, &2);
+    w.sub.remove_operator(&admin);
+    assert_eq!(w.event_names(), ["operator_changed"]);
+    assert_eq!(w.sub.operator(), None);
+    assert_eq!(
+        w.sub.try_set_charge_batch_limit(&second, &3),
+        Err(Ok(Error::NotOperator))
+    );
+    w.sub.remove_operator(&admin);
+    assert!(w.event_names().is_empty());
+}
+
+#[test]
+fn charge_batch_settles_due_mandates_and_reports_the_rest() {
+    let w = world();
+    let plan_id = w.plan_with_keeper(KEEPER_BPS);
+    let operator = w.appoint_operator();
+    let first = w.open(plan_id, &w.subscriber(100_000));
+    let broke_user = w.subscriber(PRICE);
+    let broke = w.open(plan_id, &broke_user);
+    w.vault.withdraw(&broke_user, &w.token, &PRICE);
+    let last = w.open(plan_id, &w.subscriber(100_000));
+
+    w.sub.set_charge_batch_limit(&operator, &MAX_CHARGE_BATCH);
+    let results = w.sub.charge_batch(
+        &operator,
+        &soroban_sdk::vec![&w.env, first, broke, first, last],
+    );
+
+    let codes: std::vec::Vec<(u64, bool, u32)> = results
+        .iter()
+        .map(|r| (r.mandate_id, r.charged, r.error_code))
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            (first, true, 0),
+            (broke, false, Error::VaultCallFailed as u32),
+            (first, false, Error::NotDue as u32),
+            (last, true, 0),
+        ]
+    );
+    assert_eq!(w.sub.get_mandate(&first).charges_made, 1);
+    assert_eq!(w.sub.get_mandate(&broke).charges_made, 0);
+    assert_eq!(w.sub.get_mandate(&last).charges_made, 1);
+    let missing = w
+        .sub
+        .charge_batch(&operator, &soroban_sdk::vec![&w.env, 999]);
+    assert_eq!(
+        missing.get_unchecked(0).error_code,
+        Error::MandateNotFound as u32
+    );
+    // The operator is the keeper, so both tips are its own.
+    let fee = PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR;
+    let tip = (PRICE - fee) * i128::from(KEEPER_BPS) / BPS_DENOMINATOR;
+    assert_eq!(w.token_client.balance(&operator), 2 * tip);
+    assert_eq!(w.token_client.balance(&w.fee_to), 2 * fee);
+}
+
+#[test]
+fn charge_batch_enforces_its_size_limit_and_the_full_pause() {
+    let w = world();
+    let operator = w.appoint_operator();
+    let batch = |n: u32| {
+        let mut ids = soroban_sdk::Vec::<u64>::new(&w.env);
+        for id in 0..n {
+            ids.push_back(u64::from(id) + 1);
+        }
+        ids
+    };
+    let invalid = Err(Ok(Error::InvalidBatchSize));
+    assert_eq!(w.sub.try_charge_batch(&operator, &batch(0)), invalid);
+    assert_eq!(
+        w.sub
+            .try_charge_batch(&operator, &batch(DEFAULT_CHARGE_BATCH + 1)),
+        invalid
+    );
+    w.sub.set_charge_batch_limit(&operator, &MAX_CHARGE_BATCH);
+    assert_eq!(
+        w.sub
+            .charge_batch(&operator, &batch(MAX_CHARGE_BATCH))
+            .len(),
+        MAX_CHARGE_BATCH
+    );
+    for limit in [0, MAX_CHARGE_BATCH + 1] {
+        assert_eq!(
+            w.sub.try_set_charge_batch_limit(&operator, &limit),
+            Err(Ok(Error::InvalidBatchSize))
+        );
+    }
+    w.sub.set_protocol_paused(&true);
+    assert_eq!(
+        w.sub.try_charge_batch(&operator, &batch(1)),
+        Err(Ok(Error::ProtocolPaused))
+    );
+}
+
+/// The test host enforces mainnet's per-transaction limits, so these fail if a
+/// batch outgrows them. `reset_unlimited` clears only the host's own running
+/// budget, which the setup calls would otherwise use up.
+#[test]
+fn a_full_charge_batch_fits_in_one_transaction() {
+    let w = world();
+    let plan_id = w.plan_with_keeper(KEEPER_BPS);
+    let operator = w.appoint_operator();
+    w.sub.set_charge_batch_limit(&operator, &MAX_CHARGE_BATCH);
+    w.env.cost_estimate().budget().reset_unlimited();
+    let mut ids = soroban_sdk::Vec::<u64>::new(&w.env);
+    for _ in 0..MAX_CHARGE_BATCH {
+        ids.push_back(w.open(plan_id, &w.subscriber(100_000)));
+    }
+    w.env.cost_estimate().budget().reset_unlimited();
+    let results = w.sub.charge_batch(&operator, &ids);
+    assert!(results.iter().all(|r| r.charged));
+}
+
+#[test]
+fn a_default_charge_batch_fits_when_every_charge_refers_and_completes() {
+    let w = world();
+    let plan_id = w.plan_full(KEEPER_BPS, REFERRAL_BPS, None);
+    let operator = w.appoint_operator();
+    w.env.cost_estimate().budget().reset_unlimited();
+    let mut ids = soroban_sdk::Vec::<u64>::new(&w.env);
+    for _ in 0..DEFAULT_CHARGE_BATCH {
+        let referrer = Address::generate(&w.env);
+        ids.push_back(w.sub.subscribe(
+            &w.subscriber(100_000),
+            &plan_id,
+            &w.token,
+            &1,
+            &0,
+            &Some(referrer),
+        ));
+    }
+    w.env.cost_estimate().budget().reset_unlimited();
+    let results = w.sub.charge_batch(&operator, &ids);
+    assert!(results.iter().all(|r| r.charged));
+    for id in ids.iter() {
+        assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Completed);
+    }
+}
+
+#[test]
+fn pause_protocol_blocks_every_way_to_create_a_mandate() {
+    let w = world();
+    let admin = w.sub.admin();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let none = None::<Address>;
+
+    w.sub.pause_protocol(&admin);
+    assert_eq!(w.event_names(), ["protocol_paused"]);
+    assert!(w.sub.mandate_creation_paused());
+    assert!(!w.sub.protocol_paused());
+
+    let paused = Err(Ok(Error::ProtocolPaused));
+    let start = w.env.ledger().timestamp() + 1;
+    assert_eq!(
+        w.sub
+            .try_subscribe(&user, &plan_id, &w.token, &0, &0, &none),
+        paused
+    );
+    assert_eq!(
+        w.sub
+            .try_subscribe_with_id(&user, &plan_id, &w.token, &7, &0, &0, &none),
+        paused
+    );
+    assert_eq!(
+        w.sub
+            .try_subscribe_at(&user, &plan_id, &w.token, &0, &0, &start, &None, &none),
+        paused
+    );
+    assert_eq!(
+        w.sub
+            .try_subscribe_with_deposit(&user, &plan_id, &w.token, &0, &0, &1_000, &none),
+        paused
+    );
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000);
+
+    // Pausing again changes nothing and emits nothing.
+    w.sub.pause_protocol(&admin);
+    assert!(w.event_names().is_empty());
+
+    w.sub.unpause_protocol(&admin);
+    assert_eq!(w.event_names(), ["protocol_unpaused"]);
+    w.open(plan_id, &user);
+}
+
+#[test]
+fn existing_mandates_can_be_charged_and_cancelled_while_creation_is_paused() {
+    let w = world();
+    let user = w.subscriber(100_000);
+    let id = w.open(w.plan(), &user);
+    w.sub.pause_protocol(&w.sub.admin());
+
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+    w.sub.cancel(&user, &id);
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Cancelled);
+}
+
+#[test]
+fn the_two_protocol_pauses_are_independent() {
+    let w = world();
+    let admin = w.sub.admin();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    w.sub.pause_protocol(&admin);
+    w.sub.set_protocol_paused(&true);
+
+    w.sub.unpause_protocol(&admin);
+    assert!(w
+        .sub
+        .try_subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>)
+        .is_err());
+    w.sub.set_protocol_paused(&false);
+    w.open(plan_id, &user);
+}
+
+const FEE_DELAY: u32 = 100;
+
+#[test]
+fn a_fee_change_waits_for_its_effective_ledger() {
+    let w = world_with_fee_delay(FEE_DELAY);
+    let plan_id = w.plan();
+    let start = w.env.ledger().sequence();
+    let effective_at = u64::from(start + FEE_DELAY);
+    assert_eq!(w.sub.min_fee_delay(), FEE_DELAY);
+
+    w.sub.set_fee_bps(&w.sub.admin(), &500, &effective_at);
+    assert_eq!(w.event_names(), ["fee_pending"]);
+    assert_eq!(
+        w.sub.pending_fee(),
+        Some(PendingFee {
+            fee_bps: 500,
+            effective_at
+        })
+    );
+
+    // One ledger early: the old fee applies, to new mandates and charges.
+    w.env.ledger().set_sequence_number(start + FEE_DELAY - 1);
+    assert_eq!(w.sub.fee_bps(), FEE_BPS);
+    assert_eq!(w.sub.try_activate_fee(), Err(Ok(Error::FeeNotEffective)));
+    let old = w.open(plan_id, &w.subscriber(100_000));
+    w.sub.charge(&w.keeper, &old);
+    assert_eq!(w.token_client.balance(&w.fee_to), 100);
+
+    // On the ledger: the view reports it and the next mandate activates it.
+    w.env.ledger().set_sequence_number(start + FEE_DELAY);
+    assert_eq!(w.sub.fee_bps(), 500);
+    let user = w.subscriber(100_000);
+    let new = w.open(plan_id, &user);
+    assert_eq!(w.event_names()[0], "fee_activated");
+    assert_eq!(w.sub.pending_fee(), None);
+    w.sub.charge(&w.keeper, &new);
+    assert_eq!(w.token_client.balance(&w.fee_to), 100 + 500);
+
+    // The earlier mandate keeps its own fee.
+    assert_eq!(w.sub.get_mandate(&old).fee_bps, FEE_BPS);
+}
+
+#[test]
+fn a_fee_change_sooner_than_the_minimum_delay_is_rejected() {
+    let w = world_with_fee_delay(FEE_DELAY);
+    let earliest = u64::from(w.env.ledger().sequence() + FEE_DELAY);
+    let admin = w.sub.admin();
+    assert_eq!(
+        w.sub.try_set_fee_bps(&admin, &0, &(earliest - 1)),
+        Err(Ok(Error::FeeDelayTooShort))
+    );
+    assert_eq!(w.sub.pending_fee(), None);
+    assert_eq!(w.sub.try_activate_fee(), Err(Ok(Error::NoPendingFee)));
+    w.sub.set_fee_bps(&admin, &0, &earliest);
+}
+
+#[test]
+fn a_new_schedule_replaces_a_waiting_fee_but_not_an_effective_one() {
+    let w = world_with_fee_delay(FEE_DELAY);
+    let admin = w.sub.admin();
+    let start = w.env.ledger().sequence();
+    w.sub
+        .set_fee_bps(&admin, &500, &u64::from(start + FEE_DELAY));
+    w.sub
+        .set_fee_bps(&admin, &300, &u64::from(start + FEE_DELAY));
+    assert_eq!(w.event_names(), ["fee_pending"]);
+
+    // 300 took effect without being activated; scheduling 0 must not lose it.
+    w.env.ledger().set_sequence_number(start + FEE_DELAY);
+    w.sub
+        .set_fee_bps(&admin, &0, &u64::from(start + 2 * FEE_DELAY));
+    assert_eq!(w.event_names(), ["fee_activated", "fee_pending"]);
+    assert_eq!(w.sub.fee_bps(), 300);
+
+    w.env.ledger().set_sequence_number(start + 2 * FEE_DELAY);
+    assert_eq!(w.sub.activate_fee(), 0);
+    assert_eq!(w.event_names(), ["fee_activated"]);
+}
+
+#[test]
+fn a_contract_upgraded_from_before_the_timelock_uses_the_default_delay() {
+    let w = world();
+    w.env.as_contract(&w.sub_id, || {
+        w.env.storage().instance().remove(&DataKey::MinFeeDelay);
+    });
+    assert_eq!(w.sub.min_fee_delay(), 51_840);
+}
+
+#[test]
+fn due_mandates_and_is_due_agree_across_states() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    // Happy path: a fresh mandate is due and listed.
+    assert!(w.sub.is_due(&id));
+    assert!(w.sub.due_mandates(&w.merchant, &0, &u32::MAX).contains(id));
+
+    // Cancelled mandates are neither due nor listed.
+    w.sub.cancel(&user, &id);
+    assert!(!w.sub.is_due(&id));
+    assert!(!w.sub.due_mandates(&w.merchant, &0, &u32::MAX).contains(id));
+
+    // A second mandate reaches its cap and completes: not due, not listed.
+    let id2 = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &1, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id2);
+    assert!(!w.sub.is_due(&id2));
+    assert!(!w.sub.due_mandates(&w.merchant, &0, &u32::MAX).contains(id2));
+}
+
+// ---------------------------------------------------------------------------
+// #196: a pause that spans several due dates skips those periods
+// ---------------------------------------------------------------------------
+
+#[test]
+fn long_scheduled_pause_skips_due_periods_without_back_billing() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(200_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    // Settle the first period on schedule.
+    w.sub.charge(&w.keeper, &id);
+    let after_first = w.sub.get_mandate(&id);
+    assert_eq!(after_first.charges_made, 1);
+    assert_eq!(after_first.next_charge, 1_000_000 + MONTH);
+    let merchant_after_first = w.token_client.balance(&w.merchant);
+
+    // Pause across five due dates. The next charge is pushed to the resume
+    // date, not left at the first skipped due date.
+    let resume_at = w.env.ledger().timestamp() + 5 * MONTH + 3 * 86_400;
+    w.sub.pause_until(&user, &id, &resume_at);
+    let paused = w.sub.get_mandate(&id);
+    assert_eq!(paused.status, MandateStatus::Paused);
+    assert_eq!(paused.paused_until, resume_at);
+    assert_eq!(paused.next_charge, resume_at);
+
+    // Each skipped due date is rejected while the pause holds.
+    for _ in 0..5 {
+        w.advance(MONTH);
+        assert_eq!(
+            w.sub.try_charge(&w.keeper, &id),
+            Err(Ok(Error::MandateNotActive))
+        );
+    }
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+    assert!(!w.sub.is_due(&id));
+
+    // At the resume date exactly one period is billed. The five skipped
+    // periods are neither charged now nor queued for later.
+    w.env.ledger().set_timestamp(resume_at);
+    assert!(w.sub.is_due(&id));
+    w.sub.charge(&w.keeper, &id);
+
+    let after_resume = w.sub.get_mandate(&id);
+    assert_eq!(after_resume.status, MandateStatus::Active);
+    assert_eq!(after_resume.paused_until, 0);
+    assert_eq!(after_resume.charges_made, 2);
+    assert_eq!(after_resume.total_spent, 2 * PRICE);
+    assert_eq!(after_resume.next_charge, resume_at + MONTH);
+
+    let expected_fee = PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR;
+    assert_eq!(
+        w.token_client.balance(&w.merchant),
+        merchant_after_first + (PRICE - expected_fee)
+    );
+    assert_eq!(w.token_client.balance(&w.fee_to), 2 * expected_fee);
+
+    // No immediate backlog: the next charge is a full period away.
+    assert!(!w.sub.is_due(&id));
+    assert_eq!(w.sub.try_charge(&w.keeper, &id), Err(Ok(Error::NotDue)));
+    w.advance(MONTH);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 3);
+}
+
+#[test]
+fn manual_pause_spanning_several_due_dates_back_bills_none() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(200_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+    let first_next = w.sub.get_mandate(&id).next_charge;
+
+    w.sub.set_paused(&user, &id, &true);
+    // Four due dates pass while billing is paused.
+    w.advance(4 * MONTH);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::MandateNotActive))
+    );
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+
+    w.sub.set_paused(&user, &id, &false);
+    let resumed = w.sub.get_mandate(&id);
+    assert_eq!(resumed.status, MandateStatus::Active);
+    // The old due date is kept, so one charge is immediately due.
+    assert_eq!(resumed.next_charge, first_next);
+    assert!(w.sub.is_due(&id));
+
+    w.sub.charge(&w.keeper, &id);
+    let after_charge = w.sub.get_mandate(&id);
+    assert_eq!(after_charge.charges_made, 2, "only one period is billed");
+    assert_eq!(after_charge.total_spent, 2 * PRICE);
+    assert_eq!(after_charge.next_charge, w.env.ledger().timestamp() + MONTH);
+    assert_eq!(w.sub.try_charge(&w.keeper, &id), Err(Ok(Error::NotDue)));
+
+    w.advance(MONTH);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 3);
+}
+
+#[test]
+fn long_pause_requires_subscriber_authorization_on_pause_and_resume() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let attacker = Address::generate(&w.env);
+    let until = w.env.ledger().timestamp() + 3 * MONTH;
+
+    // A wrong signer cannot start a scheduled pause.
+    w.env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "pause_until",
+            args: (&user, &id, &until).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(w.sub.try_pause_until(&user, &id, &until).is_err());
+    w.env.mock_all_auths();
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Active);
+
+    // Pause properly, then a wrong signer cannot resume either.
+    w.sub.pause_until(&user, &id, &until);
+    w.env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "set_paused",
+            args: (&user, &id, &false).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(w.sub.try_set_paused(&user, &id, &false).is_err());
+    w.env.mock_all_auths();
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Paused);
+
+    // A non-subscriber also cannot resume, and charging while paused fails.
+    assert_eq!(
+        w.sub.try_set_paused(&attacker, &id, &false),
+        Err(Ok(Error::NotSubscriber))
+    );
+    w.advance(2 * MONTH);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::MandateNotActive))
+    );
+    w.advance(MONTH);
+    w.sub.set_paused(&user, &id, &false);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+}
+
+// ---------------------------------------------------------------------------
+// #197: upgrade and cancel in the same period
+// ---------------------------------------------------------------------------
+
+#[test]
+fn upgrade_then_cancel_in_same_period_settles_proration_and_final_state() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    w.sub.charge(&w.keeper, &id);
+    let next_charge = w.sub.get_mandate(&id).next_charge;
+    w.advance(MONTH / 2);
+
+    let dearer = w.plan_amount(PRICE * 2, MONTH);
+    w.sub.upgrade(&user, &id, &dearer);
+
+    // Half a period remains, so 5_000 is prorated, with 50 protocol fee.
+    let after_upgrade = w.sub.get_mandate(&id);
+    assert_eq!(after_upgrade.plan_id, dearer);
+    assert_eq!(after_upgrade.amount, PRICE * 2);
+    assert_eq!(after_upgrade.next_charge, next_charge);
+    assert_eq!(after_upgrade.status, MandateStatus::Active);
+    // `total_spent` tracks settled charges and extra charges only; the
+    // prorated upgrade difference is settled separately.
+    assert_eq!(after_upgrade.total_spent, PRICE);
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000 - PRICE - 5_000);
+    assert_eq!(w.token_client.balance(&w.merchant), 9_900 + 4_950);
+    assert_eq!(w.token_client.balance(&w.fee_to), 100 + 50);
+
+    let merchant_before_cancel = w.token_client.balance(&w.merchant);
+    let fee_before_cancel = w.token_client.balance(&w.fee_to);
+    let vault_before_cancel = w.vault.balance(&user, &w.token);
+
+    // Cancel in the same period. Cancellation must not refund or debit the
+    // prorated upgrade, and must keep the upgraded mandate terms.
+    w.sub.cancel(&user, &id);
+    let cancelled = w.sub.get_mandate(&id);
+    assert_eq!(cancelled.status, MandateStatus::Cancelled);
+    assert_eq!(cancelled.plan_id, dearer);
+    assert_eq!(cancelled.amount, PRICE * 2);
+    assert_eq!(cancelled.next_charge, next_charge);
+    assert_eq!(cancelled.total_spent, PRICE);
+    assert_eq!(w.token_client.balance(&w.merchant), merchant_before_cancel);
+    assert_eq!(w.token_client.balance(&w.fee_to), fee_before_cancel);
+    assert_eq!(w.vault.balance(&user, &w.token), vault_before_cancel);
+
+    // The seat was moved to the new plan by the upgrade, then released by
+    // the cancellation.
+    assert_eq!(w.sub.plan_subscriber_count(&plan_id), 0);
+    assert_eq!(w.sub.plan_subscriber_count(&dearer), 0);
+
+    // Neither a later charge nor a second cancel or upgrade can act on it.
+    w.advance(MONTH);
+    assert_eq!(
+        w.sub.try_charge(&w.keeper, &id),
+        Err(Ok(Error::MandateNotActive))
+    );
+    assert_eq!(
+        w.sub.try_cancel(&user, &id),
+        Err(Ok(Error::MandateNotActive))
+    );
+    assert_eq!(
+        w.sub.try_upgrade(&user, &id, &plan_id),
+        Err(Ok(Error::MandateNotActive))
+    );
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+}
+
+#[test]
+fn upgrade_then_cancel_rejects_unauthorized_callers_and_failed_upgrade() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(PRICE);
+    let attacker = Address::generate(&w.env);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+    w.advance(MONTH / 2);
+    let dearer = w.plan_amount(PRICE * 2, MONTH);
+
+    // A non-subscriber cannot upgrade.
+    assert_eq!(
+        w.sub.try_upgrade(&attacker, &id, &dearer),
+        Err(Ok(Error::NotSubscriber))
+    );
+    // A wrong signer cannot upgrade on the subscriber's behalf.
+    w.env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "upgrade",
+            args: (&user, &id, &dearer).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(w.sub.try_upgrade(&user, &id, &dearer).is_err());
+    w.env.mock_all_auths();
+
+    // The vault is empty after the first charge, so the prorated upgrade
+    // fails cleanly and leaves the original terms untouched.
+    assert_eq!(
+        w.sub.try_upgrade(&user, &id, &dearer),
+        Err(Ok(Error::VaultCallFailed))
+    );
+    let failed = w.sub.get_mandate(&id);
+    assert_eq!(failed.plan_id, plan_id);
+    assert_eq!(failed.amount, PRICE);
+    assert_eq!(failed.status, MandateStatus::Active);
+    assert_eq!(failed.total_spent, PRICE);
+
+    // Cancellation still requires the subscriber: wrong signer and stranger
+    // are rejected, and the mandate remains active for the real subscriber.
+    w.env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "cancel",
+            args: (&user, &id).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(w.sub.try_cancel(&user, &id).is_err());
+    w.env.mock_all_auths();
+    assert_eq!(
+        w.sub.try_cancel(&attacker, &id),
+        Err(Ok(Error::NotSubscriber))
+    );
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Active);
+    w.sub.cancel(&user, &id);
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Cancelled);
+}
+
+// ---------------------------------------------------------------------------
+// #198: only the proposed owner can accept; stale proposals cannot
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mandate_owner_transfer_rejects_unauthorized_and_stale_accepts() {
+    let w = world();
+    let plan_id = w.plan();
+    let owner = w.subscriber(100_000);
+    let first_owner = w.subscriber(100_000);
+    let second_owner = w.subscriber(100_000);
+    let stranger = Address::generate(&w.env);
+    let id = w
+        .sub
+        .subscribe(&owner, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    w.sub.propose_mandate_owner(&owner, &id, &first_owner, &0);
+
+    // Only the proposed new owner may accept: a stranger and the current
+    // owner are both rejected, and the proposal remains pending.
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&stranger, &id),
+        Err(Ok(Error::NotProposedOwner))
+    );
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&owner, &id),
+        Err(Ok(Error::NotProposedOwner))
+    );
+    assert_eq!(w.sub.get_mandate(&id).subscriber, owner);
+
+    // Even a call with the right address must carry the new owner's signature.
+    w.env.mock_auths(&[MockAuth {
+        address: &stranger,
+        invoke: &MockAuthInvoke {
+            contract: &w.sub.address,
+            fn_name: "accept_mandate_owner",
+            args: (&first_owner, &id).into_val(&w.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(w.sub.try_accept_mandate_owner(&first_owner, &id).is_err());
+    w.env.mock_all_auths();
+    assert_eq!(w.sub.get_mandate(&id).subscriber, owner);
+
+    // Replace the proposal with a different owner.
+    w.sub.propose_mandate_owner(&owner, &id, &second_owner, &0);
+
+    // The replaced (stale) proposal can no longer be accepted.
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&first_owner, &id),
+        Err(Ok(Error::NotProposedOwner))
+    );
+    assert_eq!(w.sub.get_mandate(&id).subscriber, owner);
+
+    // The current proposal is accepted once, by the proposed owner.
+    w.sub.accept_mandate_owner(&second_owner, &id);
+    assert_eq!(w.sub.get_mandate(&id).subscriber, second_owner);
+    assert_eq!(w.sub.subscriber_mandate_count(&owner), 0);
+    assert_eq!(
+        w.sub.subscriber_mandates(&second_owner, &0, &50),
+        soroban_sdk::vec![&w.env, id]
+    );
+
+    // After acceptance there is no proposal left for either old candidate.
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&first_owner, &id),
+        Err(Ok(Error::NoPendingTransfer))
+    );
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&second_owner, &id),
+        Err(Ok(Error::NoPendingTransfer))
+    );
+}
+
+#[test]
+fn mandate_owner_transfer_accept_rejects_missing_proposal_and_cancelled_mandate() {
+    let w = world();
+    let plan_id = w.plan();
+    let owner = w.subscriber(100_000);
+    let next_owner = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&owner, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    // No proposal exists yet.
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&next_owner, &id),
+        Err(Ok(Error::NoPendingTransfer))
+    );
+
+    w.sub.propose_mandate_owner(&owner, &id, &next_owner, &0);
+    // A cancelled mandate cannot complete the transfer.
+    w.sub.cancel(&owner, &id);
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&next_owner, &id),
+        Err(Ok(Error::MandateNotActive))
+    );
+    assert_eq!(w.sub.get_mandate(&id).subscriber, owner);
+    // Nor can a new proposal be started on a terminal mandate.
+    assert_eq!(
+        w.sub
+            .try_propose_mandate_owner(&owner, &id, &next_owner, &0),
+        Err(Ok(Error::MandateNotActive))
+    );
+}
+
+// ---------------------------------------------------------------------------
+// #199: fee rounding never exceeds the charge amount
+// ---------------------------------------------------------------------------
+
+#[test]
+fn property_fee_split_conserves_every_stroop_for_all_fee_rates_and_amounts() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let mut mandate = w.sub.get_mandate(&id);
+    // Isolate the protocol fee from tip and referral, so fee + merchant
+    // amount must equal the gross charge exactly.
+    mandate.keeper_bps = 0;
+    mandate.referrer = None;
+    mandate.referral_bps = 0;
+
+    let mut amounts: std::vec::Vec<i128> = std::vec![
+        1,
+        2,
+        99,
+        100,
+        101,
+        999,
+        1_000,
+        1_001,
+        9_999,
+        10_000,
+        10_001,
+        99_999,
+        100_000,
+        1_000_000,
+        1_000_001,
+        i128::from(u32::MAX),
+        1_000_000_000_000_000_000_i128,
+    ];
+    // Deterministic pseudo-random amounts, so the test is repeatable.
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    for _ in 0..300 {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        amounts.push(i128::from((state >> 1) % 10_000_000_000) + 1);
+    }
+
+    for fee_bps in 0..=MAX_FEE_BPS {
+        mandate.fee_bps = fee_bps;
+        for &amount in &amounts {
+            let (fee, tip, referral, merchant_amount) =
+                super::charge::split_amount(&mandate, amount).unwrap();
+            let expected_fee = amount * i128::from(fee_bps) / BPS_DENOMINATOR;
+
+            assert_eq!(
+                fee, expected_fee,
+                "fee rounding at {fee_bps} bps on {amount}"
+            );
+            assert!(fee >= 0, "fee must never be negative");
+            assert!(
+                fee <= amount,
+                "fee {fee} exceeds gross charge {amount} at {fee_bps} bps"
+            );
+            assert_eq!(tip, 0);
+            assert_eq!(referral, 0);
+            assert!(
+                merchant_amount >= 0,
+                "merchant amount must never be negative"
+            );
+            assert_eq!(
+                fee + merchant_amount,
+                amount,
+                "fee {fee} + merchant {merchant_amount} must equal gross {amount} at {fee_bps} bps"
+            );
+        }
+    }
+}
+
+#[test]
+fn property_full_charge_split_conserves_gross_with_tip_and_referral() {
+    let w = world();
+    let referrer = Address::generate(&w.env);
+    let plan_id = w.plan_full(KEEPER_BPS, REFERRAL_BPS, None);
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &Some(referrer));
+    let mut mandate = w.sub.get_mandate(&id);
+
+    for fee_bps in [0u32, 1, 3, 99, 100, 333, 777, 999, MAX_FEE_BPS] {
+        mandate.fee_bps = fee_bps;
+        for amount in [100_i128, 101, 999, 10_003, 99_999, 1_000_000] {
+            let (fee, tip, referral, merchant_amount) =
+                super::charge::split_amount(&mandate, amount).unwrap();
+            assert!(fee >= 0 && tip >= 0 && referral >= 0 && merchant_amount >= 0);
+            assert_eq!(
+                fee + tip + referral + merchant_amount,
+                amount,
+                "split must conserve gross {amount} at {fee_bps} bps"
+            );
+            assert!(fee <= amount);
+        }
+    }
+}
+
+#[test]
+fn charge_fee_never_exceeds_gross_at_rounding_boundaries() {
+    // A fee above the hard ceiling is rejected, so the split can never take
+    // more than the hard cap allows.
+    let reject = world();
+    assert_eq!(
+        reject
+            .sub
+            .try_set_fee_bps(&reject.sub.admin(), &(MAX_FEE_BPS + 1), &u64::MAX),
+        Err(Ok(Error::FeeTooHigh))
+    );
+
+    let fee_rates = [0u32, 1, 333, 999, MAX_FEE_BPS];
+    let amounts = [100_i128, 101, 999, 10_003];
+    for fee_bps in fee_rates {
+        for amount in amounts {
+            let w = world();
+            w.set_fee(fee_bps);
+            let plan_id = w.plan_amount(amount, MONTH);
+            let user = w.subscriber(amount);
+            let id = w
+                .sub
+                .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+            let result = w.sub.charge(&w.keeper, &id);
+            let expected_fee = amount * i128::from(fee_bps) / BPS_DENOMINATOR;
+
+            assert_eq!(result.fee, expected_fee);
+            assert!(result.fee >= 0 && result.fee <= amount);
+            assert_eq!(
+                result.fee + result.merchant_amount,
+                amount,
+                "result split at {fee_bps} bps on {amount}"
+            );
+            assert_eq!(w.token_client.balance(&w.merchant), result.merchant_amount);
+            assert_eq!(w.token_client.balance(&w.fee_to), result.fee);
+            assert_eq!(w.vault.balance(&user, &w.token), 0);
+        }
+    }
+}
+
+// ── #479: plan expiry by ledger ────────────────────────────────────────────
+
+#[test]
+fn subscribe_is_rejected_once_the_plan_expiry_ledger_is_reached() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let expiry = w.env.ledger().sequence() + 10;
+    w.registry
+        .set_plan_expiry(&w.merchant, &plan_id, &Some(expiry));
+
+    // One ledger before the expiry the plan is still open.
+    w.env.ledger().set_sequence_number(expiry - 1);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    // At the expiry itself it accepts no one new, and the rejected
+    // subscribe opens nothing.
+    w.env.ledger().set_sequence_number(expiry);
+    let late = w.subscriber(100_000);
+    assert_eq!(
+        w.sub
+            .try_subscribe(&late, &plan_id, &w.token, &0, &0, &None::<Address>,),
+        Err(Ok(Error::PlanExpired))
+    );
+    assert_eq!(w.sub.subscriber_mandate_count(&late), 0);
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Active);
+}
+
+#[test]
+fn a_mandate_opened_before_plan_expiry_keeps_charging_after_it() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let expiry = w.env.ledger().sequence() + 10;
+    w.registry
+        .set_plan_expiry(&w.merchant, &plan_id, &Some(expiry));
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+
+    // Past the expiry, and a period later: the existing mandate bills as
+    // usual even though the plan takes no new subscribers.
+    w.env.ledger().set_sequence_number(expiry + 1_000);
+    w.advance(MONTH);
+    w.sub.charge(&w.keeper, &id);
+    assert_eq!(w.sub.get_mandate(&id).charges_made, 1);
+    assert_eq!(
+        w.token_client.balance(&w.merchant),
+        PRICE - PRICE * i128::from(FEE_BPS) / BPS_DENOMINATOR
+    );
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000 - PRICE);
+}
+
+#[test]
+fn clearing_a_plan_expiry_lets_subscribers_back_in() {
+    let w = world();
+    let plan_id = w.plan();
+    let expiry = w.env.ledger().sequence() + 10;
+    w.registry
+        .set_plan_expiry(&w.merchant, &plan_id, &Some(expiry));
+    w.env.ledger().set_sequence_number(expiry);
+
+    let user = w.subscriber(100_000);
+    assert_eq!(
+        w.sub
+            .try_subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>,),
+        Err(Ok(Error::PlanExpired))
+    );
+
+    w.registry.set_plan_expiry(&w.merchant, &plan_id, &None);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    assert_eq!(w.sub.get_mandate(&id).plan_id, plan_id);
+}
+
+// Per-plan trial and setup fee configuration (#217).
+
+#[test]
+fn trial_delays_first_charge_and_setup_fee_bills_once() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_trial_period(&w.merchant, &plan_id, &WEEK);
+    w.registry.set_plan_setup_fee(&w.merchant, &plan_id, &5_000);
+    let user = w.subscriber(100_000);
+    let now = w.env.ledger().timestamp();
+
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(w.sub.mandate_trial_period(&id), WEEK);
+    assert_eq!(w.sub.mandate_setup_fee(&id), 5_000);
+    assert_eq!(mandate.next_charge, now + WEEK);
+
+    // Changing the plan after sign-up affects only new mandates.
+    w.registry
+        .set_plan_trial_period(&w.merchant, &plan_id, &(WEEK * 2));
+    w.registry.set_plan_setup_fee(&w.merchant, &plan_id, &9_000);
+    let unchanged = w.sub.get_mandate(&id);
+    assert_eq!(w.sub.mandate_trial_period(&id), WEEK);
+    assert_eq!(w.sub.mandate_setup_fee(&id), 5_000);
+    assert_eq!(unchanged.next_charge, now + WEEK);
+
+    let quote = w.sub.quote_charge(&id);
+    assert_eq!(quote.amount, PRICE + 5_000);
+    assert!(!quote.chargeable);
+
+    // Nothing is due during the trial.
+    assert_eq!(w.sub.try_charge(&w.keeper, &id), Err(Ok(Error::NotDue)));
+
+    w.env.ledger().set_timestamp(now + WEEK);
+    let first = w.sub.charge(&w.keeper, &id);
+    assert_eq!(first.merchant_amount + first.fee, PRICE + 5_000);
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(w.sub.mandate_setup_fee(&id), 0);
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000 - PRICE - 5_000);
+
+    // The setup fee is not charged a second time; the next cycle is the
+    // normal price only.
+    assert_eq!(w.sub.quote_charge(&id).amount, PRICE);
+    w.env.ledger().set_timestamp(mandate.next_charge);
+    let second = w.sub.charge(&w.keeper, &id);
+    assert_eq!(second.merchant_amount + second.fee, PRICE);
+    assert_eq!(
+        w.vault.balance(&user, &w.token),
+        100_000 - PRICE * 2 - 5_000
+    );
+}
+
+#[test]
+fn setup_fee_only_is_due_on_the_first_charge() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry.set_plan_setup_fee(&w.merchant, &plan_id, &2_500);
+    let user = w.subscriber(100_000);
+    let now = w.env.ledger().timestamp();
+
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(w.sub.mandate_trial_period(&id), 0);
+    assert_eq!(mandate.next_charge, now);
+    assert_eq!(w.sub.quote_charge(&id).amount, PRICE + 2_500);
+
+    let first = w.sub.charge(&w.keeper, &id);
+    assert_eq!(first.merchant_amount + first.fee, PRICE + 2_500);
+    assert_eq!(w.sub.mandate_setup_fee(&id), 0);
+}
+
+#[test]
+fn trial_and_setup_fee_default_to_zero() {
+    let w = world();
+    let plan_id = w.plan();
+    assert_eq!(w.registry.plan_trial_period(&plan_id), 0);
+    assert_eq!(w.registry.plan_setup_fee(&plan_id), 0);
+
+    let user = w.subscriber(100_000);
+    let now = w.env.ledger().timestamp();
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(w.sub.mandate_trial_period(&id), 0);
+    assert_eq!(w.sub.mandate_setup_fee(&id), 0);
+    assert_eq!(mandate.next_charge, now);
+}
+
+#[test]
+fn trial_length_that_overflows_the_schedule_is_rejected() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_trial_period(&w.merchant, &plan_id, &u64::MAX);
+    let user = w.subscriber(100_000);
+    let now = w.env.ledger().timestamp();
+
+    assert_eq!(
+        w.sub.try_subscribe_at(
+            &user,
+            &plan_id,
+            &w.token,
+            &0,
+            &0,
+            &now,
+            &None::<u32>,
+            &None::<Address>
+        ),
+        Err(Ok(Error::ScheduleOverflow))
+    );
+    assert_eq!(w.sub.subscriber_mandate_count(&user), 0);
+}
+
+// Merchant-set seat cap (#214): `set_plan_max_subscribers` on the registry,
+// enforced here at sign-up.
+
+#[test]
+fn raising_or_removing_the_seat_cap_reopens_a_full_plan() {
+    let w = world();
+    let plan_id = w.plan_with_cap(1);
+    let user = w.subscriber(100_000);
+    let subscribe = || {
+        w.sub
+            .try_subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>)
+    };
+    assert!(subscribe().is_ok());
+    assert_eq!(subscribe(), Err(Ok(Error::PlanFull)));
+
+    // One more seat admits exactly one more mandate.
+    w.registry
+        .set_plan_max_subscribers(&w.merchant, &plan_id, &2);
+    assert!(subscribe().is_ok());
+    assert_eq!(subscribe(), Err(Ok(Error::PlanFull)));
+
+    w.registry
+        .set_plan_max_subscribers(&w.merchant, &plan_id, &0);
+    assert!(subscribe().is_ok());
+    assert_eq!(w.sub.plan_subscriber_count(&plan_id), 3);
+}
+
+#[test]
+fn a_cap_below_the_open_count_closes_no_mandate_and_admits_nobody() {
+    let w = world();
+    // Uncapped at first: mandates opened before the cap count against it.
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let open = || {
+        w.sub
+            .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>)
+    };
+    let ids = [open(), open(), open()];
+    w.registry
+        .set_plan_max_subscribers(&w.merchant, &plan_id, &2);
+
+    // All three stay open and keep billing.
+    for id in ids {
+        w.sub.charge(&w.keeper, &id);
+        let mandate = w.sub.get_mandate(&id);
+        assert_eq!(mandate.status, MandateStatus::Active);
+        assert_eq!(mandate.charges_made, 1);
+    }
+
+    // Three open, then two: still at or over the cap of two.
+    let newcomer = w.subscriber(100_000);
+    for expected_open in [3, 2] {
+        assert_eq!(w.sub.plan_subscriber_count(&plan_id), expected_open);
+        assert_eq!(
+            w.sub
+                .try_subscribe(&newcomer, &plan_id, &w.token, &0, &0, &None::<Address>),
+            Err(Ok(Error::PlanFull))
+        );
+        w.sub.cancel(&user, &ids[expected_open as usize - 1]);
+    }
+
+    // One open: the freed seat is usable.
+    w.sub
+        .subscribe(&newcomer, &plan_id, &w.token, &0, &0, &None::<Address>);
+    assert_eq!(w.sub.plan_subscriber_count(&plan_id), 2);
+}
+
+#[test]
+fn every_way_onto_a_full_plan_is_refused_and_moves_nothing() {
+    let w = world();
+    let plan_id = w.plan();
+    let other_plan = w.plan();
+    let user = w.subscriber(100_000);
+    w.sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let elsewhere = w
+        .sub
+        .subscribe(&user, &other_plan, &w.token, &0, &0, &None::<Address>);
+    w.registry
+        .set_plan_max_subscribers(&w.merchant, &plan_id, &1);
+
+    let none = None::<Address>;
+    let full = Err(Ok(Error::PlanFull));
+    let start = w.env.ledger().timestamp() + 60;
+    let wallet = w.token_client.balance(&user);
+    assert_eq!(
+        w.sub
+            .try_subscribe(&user, &plan_id, &w.token, &0, &0, &none),
+        full
+    );
+    assert_eq!(
+        w.sub.try_subscribe_at(
+            &user,
+            &plan_id,
+            &w.token,
+            &0,
+            &0,
+            &start,
+            &None::<u32>,
+            &none
+        ),
+        full
+    );
+    assert_eq!(
+        w.sub
+            .try_subscribe_with_id(&user, &plan_id, &w.token, &77, &0, &0, &none),
+        full
+    );
+    // The deposit made earlier in the same call is rolled back with it.
+    assert_eq!(
+        w.sub
+            .try_subscribe_with_deposit(&user, &plan_id, &w.token, &0, &0, &40_000, &none),
+        full
+    );
+    assert_eq!(
+        w.sub.try_upgrade(&user, &elsewhere, &plan_id),
+        Err(Ok(Error::PlanFull))
+    );
+
+    assert_eq!(w.sub.plan_subscriber_count(&plan_id), 1);
+    assert_eq!(w.sub.subscriber_mandate_count(&user), 2);
+    assert_eq!(w.sub.get_mandate(&elsewhere).plan_id, other_plan);
+    assert_eq!(w.vault.balance(&user, &w.token), 100_000);
+    assert_eq!(w.token_client.balance(&user), wallet);
+}
+
+// ---------------------------------------------------------------- #471
+// Single-call mandate transfer, signed by both subscribers.
+
+#[test]
+fn transfer_mandate_changes_only_the_owner_and_future_charges_follow() {
+    let w = world();
+    let plan_id = w.plan();
+    let old = w.subscriber(100_000);
+    let new = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&old, &plan_id, &w.token, &3, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+    w.advance(MONTH);
+    let before = w.sub.get_mandate(&id);
+
+    w.sub.transfer_mandate(&old, &new, &id, &0);
+
+    let mut expected = before;
+    expected.subscriber = new.clone();
+    let updated = MandateUpdated {
+        mandate_id: id,
+        mandate: expected.clone(),
+    };
+    let transferred = MandateTransferred {
+        mandate_id: id,
+        old_subscriber: old.clone(),
+        new_subscriber: new.clone(),
+    };
+    assert_eq!(
+        w.env.events().all().events(),
+        [
+            updated.to_xdr(&w.env, &w.sub_id),
+            transferred.to_xdr(&w.env, &w.sub_id)
+        ]
+    );
+    // The history (charges made, total spent, dates) is the same record.
+    assert_eq!(w.sub.get_mandate(&id), expected);
+    assert_eq!(expected.charges_made, 1);
+    assert_eq!(expected.total_spent, PRICE);
+
+    assert_eq!(w.sub.subscriber_mandate_count(&old), 0);
+    assert_eq!(
+        w.sub.subscriber_mandates(&new, &0, &50),
+        soroban_sdk::vec![&w.env, id]
+    );
+    assert_eq!(
+        w.sub.merchant_mandates(&w.merchant, &0, &50),
+        soroban_sdk::vec![&w.env, id]
+    );
+    assert_eq!(w.sub.plan_subscriber_count(&plan_id), 1);
+
+    // The new owner inherits the two remaining charges, and no more.
+    w.sub.charge(&w.keeper, &id);
+    w.advance(MONTH);
+    assert!(w.sub.charge(&w.keeper, &id).completed);
+    assert_eq!(w.vault.balance(&old, &w.token), 100_000 - PRICE);
+    assert_eq!(w.vault.balance(&new, &w.token), 100_000 - 2 * PRICE);
+}
+
+#[test]
+fn transfer_mandate_requires_both_subscribers_auth() {
+    let w = world();
+    let plan_id = w.plan();
+    let old = w.subscriber(100_000);
+    let new = w.subscriber(100_000);
+    let id = w.open(plan_id, &old);
+
+    let args: soroban_sdk::Vec<soroban_sdk::Val> = (&old, &new, id, 0u32).into_val(&w.env);
+    let invoke = MockAuthInvoke {
+        contract: &w.sub_id,
+        fn_name: "transfer_mandate",
+        args,
+        sub_invokes: &[],
+    };
+    for signer in [&old, &new] {
+        w.env.mock_auths(&[MockAuth {
+            address: signer,
+            invoke: &invoke,
+        }]);
+        assert!(w.sub.try_transfer_mandate(&old, &new, &id, &0).is_err());
+        assert_eq!(w.sub.get_mandate(&id).subscriber, old);
+    }
+    w.env.mock_auths(&[
+        MockAuth {
+            address: &old,
+            invoke: &invoke,
+        },
+        MockAuth {
+            address: &new,
+            invoke: &invoke,
+        },
+    ]);
+    w.sub.transfer_mandate(&old, &new, &id, &0);
+    assert_eq!(w.sub.get_mandate(&id).subscriber, new);
+}
+
+#[test]
+fn transfer_mandate_rejects_each_invalid_request() {
+    let w = world();
+    let plan_id = w.plan();
+    let old = w.subscriber(100_000);
+    let new = w.subscriber(100_000);
+    let id = w.open(plan_id, &old);
+
+    assert_eq!(
+        w.sub.try_transfer_mandate(&old, &old, &id, &0),
+        Err(Ok(Error::SameSubscriber))
+    );
+    assert_eq!(
+        w.sub.try_transfer_mandate(&old, &new, &(id + 1), &0),
+        Err(Ok(Error::MandateNotFound))
+    );
+    assert_eq!(
+        w.sub
+            .try_transfer_mandate(&new, &w.subscriber(PRICE), &id, &0),
+        Err(Ok(Error::NotSubscriber))
+    );
+    assert_eq!(
+        w.sub.try_transfer_mandate(&old, &new, &id, &1),
+        Err(Ok(Error::InvalidSubscriberIndex))
+    );
+    w.sub.cancel(&old, &id);
+    assert_eq!(
+        w.sub.try_transfer_mandate(&old, &new, &id, &0),
+        Err(Ok(Error::MandateNotActive))
+    );
+    assert_eq!(w.sub.get_mandate(&id).subscriber, old);
+}
+
+#[test]
+fn a_paused_mandate_stays_paused_when_transferred() {
+    let w = world();
+    let old = w.subscriber(100_000);
+    let new = w.subscriber(100_000);
+    let id = w.open(w.plan(), &old);
+    w.sub.set_paused(&old, &id, &true);
+
+    w.sub.transfer_mandate(&old, &new, &id, &0);
+
+    assert_eq!(w.sub.get_mandate(&id).status, MandateStatus::Paused);
+    w.sub.set_paused(&new, &id, &false);
+    w.sub.charge(&w.keeper, &id);
+}
+
+#[test]
+fn transfer_mandate_discards_an_earlier_proposal() {
+    let w = world();
+    let old = w.subscriber(100_000);
+    let new = w.subscriber(100_000);
+    let third = w.subscriber(100_000);
+    let id = w.open(w.plan(), &old);
+    w.sub.propose_mandate_owner(&old, &id, &third, &0);
+
+    w.sub.transfer_mandate(&old, &new, &id, &0);
+
+    // Otherwise `third` could take the mandate without `new` agreeing.
+    assert_eq!(
+        w.sub.try_accept_mandate_owner(&third, &id),
+        Err(Ok(Error::NoPendingTransfer))
+    );
+    assert_eq!(w.sub.get_mandate(&id).subscriber, new);
+}
+
+#[test]
+fn neither_transfer_path_carries_over_a_one_off_authorization() {
+    for direct in [true, false] {
+        let w = world();
+        let old = w.subscriber(100_000);
+        let new = w.subscriber(100_000);
+        let id = w.open(w.plan(), &old);
+        w.sub.set_extra_charge_cap(&old, &id, &50_000);
+
+        if direct {
+            w.sub.transfer_mandate(&old, &new, &id, &0);
+        } else {
+            w.sub.propose_mandate_owner(&old, &id, &new, &0);
+            w.sub.accept_mandate_owner(&new, &id);
+        }
+
+        assert_eq!(
+            w.sub.try_charge_extra(&w.keeper, &id, &50_000),
+            Err(Ok(Error::ExtraChargeNotAuthorized))
+        );
+        assert_eq!(w.vault.balance(&new, &w.token), 100_000);
+        // It was never used, so the new subscriber can still grant their own.
+        w.sub.set_extra_charge_cap(&new, &id, &1_000);
+        w.sub.charge_extra(&w.keeper, &id, &1_000);
+    }
+}
+
+// ---------------------------------------------------------------- #473
+// Bulk subscription: many subscribers, one plan, one transaction.
+
+fn subscribers(w: &World, count: u32, funding: i128) -> soroban_sdk::Vec<Address> {
+    let mut list = soroban_sdk::Vec::new(&w.env);
+    for _ in 0..count {
+        list.push_back(w.subscriber(funding));
+    }
+    list
+}
+
+#[test]
+fn subscribe_batch_opens_the_mandates_subscribe_would_have() {
+    let w = world();
+    let plan_id = w.plan_full(KEEPER_BPS, REFERRAL_BPS, None);
+    let referrer = Some(Address::generate(&w.env));
+    let users = subscribers(&w, 3, 100_000);
+    let single_user = w.subscriber(100_000);
+    let single = w
+        .sub
+        .subscribe(&single_user, &plan_id, &w.token, &5, &90_000, &referrer);
+
+    let ids = w
+        .sub
+        .subscribe_batch(&users, &plan_id, &w.token, &5, &90_000, &referrer);
+    // One pair of events per mandate, then a single revenue refresh.
+    assert_eq!(
+        w.event_names(),
+        [
+            "mandate_updated",
+            "subscribed",
+            "mandate_updated",
+            "subscribed",
+            "mandate_updated",
+            "subscribed",
+            "committed_revenue_changed",
+        ]
+    );
+
+    assert_eq!(
+        ids,
+        soroban_sdk::vec![&w.env, single + 1, single + 2, single + 3]
+    );
+    for (id, user) in ids.iter().zip(users.iter()) {
+        let mut expected = w.sub.get_mandate(&single);
+        expected.id = id;
+        expected.subscriber = user.clone();
+        assert_eq!(w.sub.get_mandate(&id), expected);
+        assert_eq!(
+            w.sub.subscriber_mandates(&user, &0, &50),
+            soroban_sdk::vec![&w.env, id]
+        );
+    }
+    assert_eq!(w.sub.merchant_mandate_count(&w.merchant), 4);
+    assert_eq!(w.sub.plan_mandate_count(&plan_id), 4);
+    assert_eq!(w.sub.plan_subscriber_count(&plan_id), 4);
+    assert_eq!(w.sub.plan_committed_revenue(&plan_id, &w.token), 4 * PRICE);
+    assert_eq!(w.sub.next_mandate_id(), single + 4);
+
+    for (id, user) in ids.iter().zip(users.iter()) {
+        w.sub.charge(&w.keeper, &id);
+        assert_eq!(w.vault.balance(&user, &w.token), 100_000 - PRICE);
+    }
+}
+
+#[test]
+fn subscribe_batch_creates_nothing_when_one_subscriber_fails() {
+    let w = world();
+    let plan_id = w.plan();
+    let mut users = subscribers(&w, 2, 100_000);
+    users.push_back(w.subscriber(PRICE - 1));
+
+    assert_eq!(
+        w.sub
+            .try_subscribe_batch(&users, &plan_id, &w.token, &0, &0, &None),
+        Err(Ok(Error::InsufficientBalance))
+    );
+    assert!(w.env.events().all().events().is_empty());
+    for user in users.iter() {
+        assert_eq!(w.sub.subscriber_mandate_count(&user), 0);
+    }
+    assert_eq!(w.sub.plan_mandate_count(&plan_id), 0);
+    assert_eq!(w.sub.plan_subscriber_count(&plan_id), 0);
+    assert_eq!(w.sub.next_mandate_id(), 1);
+
+    // A seat cap that only part of the batch fits under fails it all too.
+    let capped = w.plan_with_cap(1);
+    let users = subscribers(&w, 2, 100_000);
+    assert_eq!(
+        w.sub
+            .try_subscribe_batch(&users, &capped, &w.token, &0, &0, &None),
+        Err(Ok(Error::PlanFull))
+    );
+    assert_eq!(w.sub.plan_subscriber_count(&capped), 0);
+}
+
+#[test]
+fn subscribe_batch_rejects_empty_oversized_and_duplicate_lists() {
+    let w = world();
+    let plan_id = w.plan();
+    let attempt = |users: &soroban_sdk::Vec<Address>| {
+        w.sub
+            .try_subscribe_batch(users, &plan_id, &w.token, &0, &0, &None)
+    };
+
+    assert_eq!(
+        attempt(&soroban_sdk::Vec::new(&w.env)),
+        Err(Ok(Error::EmptyBatch))
+    );
+    assert_eq!(
+        attempt(&subscribers(&w, MAX_SUBSCRIBE_BATCH + 1, PRICE)),
+        Err(Ok(Error::BatchTooLarge))
+    );
+    let mut users = subscribers(&w, 2, 100_000);
+    users.push_back(users.get_unchecked(0));
+    assert_eq!(attempt(&users), Err(Ok(Error::DuplicateSubscriber)));
+    assert_eq!(w.sub.plan_mandate_count(&plan_id), 0);
+}
+
+#[test]
+fn subscribe_batch_is_refused_while_creation_is_paused() {
+    let w = world();
+    let plan_id = w.plan();
+    w.sub.pause_protocol(&w.sub.admin());
+    assert_eq!(
+        w.sub.try_subscribe_batch(
+            &subscribers(&w, 2, PRICE),
+            &plan_id,
+            &w.token,
+            &0,
+            &0,
+            &None
+        ),
+        Err(Ok(Error::ProtocolPaused))
+    );
+}
+
+#[test]
+fn subscribe_batch_requires_every_subscribers_auth() {
+    let w = world();
+    let plan_id = w.plan();
+    let users = subscribers(&w, 2, 100_000);
+    let first = users.get_unchecked(0);
+    let second = users.get_unchecked(1);
+
+    let args: soroban_sdk::Vec<soroban_sdk::Val> =
+        (&users, plan_id, &w.token, 0u32, 0i128, None::<Address>).into_val(&w.env);
+    let invoke = MockAuthInvoke {
+        contract: &w.sub_id,
+        fn_name: "subscribe_batch",
+        args,
+        sub_invokes: &[],
+    };
+    // One signature does not cover the other subscriber.
+    for signer in [&first, &second] {
+        w.env.mock_auths(&[MockAuth {
+            address: signer,
+            invoke: &invoke,
+        }]);
+        assert!(w
+            .sub
+            .try_subscribe_batch(&users, &plan_id, &w.token, &0, &0, &None)
+            .is_err());
+        assert_eq!(w.sub.plan_mandate_count(&plan_id), 0);
+    }
+    w.env.mock_auths(&[
+        MockAuth {
+            address: &first,
+            invoke: &invoke,
+        },
+        MockAuth {
+            address: &second,
+            invoke: &invoke,
+        },
+    ]);
+    let ids = w
+        .sub
+        .subscribe_batch(&users, &plan_id, &w.token, &0, &0, &None);
+    assert_eq!(ids.len(), 2);
+}
+
+impl World<'_> {
+    /// A plan whose mandates cost the most to open and to charge: the longest
+    /// name, a keeper tip, a referral share, a grace period and a retry window.
+    fn costliest_plan(&self) -> u64 {
+        let plan_id = self.registry.create_plan(
+            &self.merchant,
+            &soroban_sdk::vec![&self.env, self.token.clone()],
+            &PRICE,
+            &MONTH,
+            &String::from_str(&self.env, &"x".repeat(64)),
+            &String::from_str(&self.env, ""),
+            &KEEPER_BPS,
+            &Symbol::new(&self.env, ""),
+            &String::from_str(&self.env, ""),
+            &0u64,
+            &REFERRAL_BPS,
+            &None::<Address>,
+            &0u32,
+            &Some(100u32),
+        );
+        self.registry
+            .set_plan_grace_period(&self.merchant, &plan_id, &WEEK);
+        plan_id
+    }
+}
+
+/// The largest batch at its most expensive: the costliest plan, already full
+/// of mandates, and a referrer. The test host enforces mainnet's
+/// per-transaction limits, as for `a_full_charge_batch_fits_in_one_transaction`.
+#[test]
+fn a_full_subscribe_batch_fits_in_one_transaction() {
+    let w = world();
+    let plan_id = w.costliest_plan();
+    // Fill the page the committed-revenue refresh scans, which every sign-up
+    // on a popular plan pays for.
+    w.env.cost_estimate().budget().reset_unlimited();
+    for _ in 0..MAX_PAGE {
+        w.open(plan_id, &w.subscriber(PRICE));
+    }
+    w.env.cost_estimate().budget().reset_unlimited();
+    let users = subscribers(&w, MAX_SUBSCRIBE_BATCH, 100_000);
+    w.env.cost_estimate().budget().reset_unlimited();
+    let referrer = Some(Address::generate(&w.env));
+    let ids = w
+        .sub
+        .subscribe_batch(&users, &plan_id, &w.token, &0, &0, &referrer);
+    assert_eq!(ids.len(), MAX_SUBSCRIBE_BATCH);
+}
+
+// ---------------------------------------------------------------- #472
+// The vault's low-balance alert, seen through a real charge.
+
+#[test]
+fn a_charge_reports_a_low_vault_balance() {
+    let w = world();
+    let user = w.subscriber(2 * PRICE);
+    let id = w.open(w.plan(), &user);
+    w.vault
+        .set_low_balance_threshold(&user, &w.token, &(2 * PRICE));
+
+    w.sub.charge(&w.keeper, &id);
+
+    let low = payflow_vault::LowBalance {
+        user,
+        token: w.token.clone(),
+        deficit: PRICE,
+    }
+    .to_xdr(&w.env, &w.vault.address);
+    let events = w.env.events().all();
+    assert_eq!(events.events().iter().filter(|e| **e == low).count(), 1);
+}
+
+/// `a_default_charge_batch_fits_when_every_charge_refers_and_completes`, plus a
+/// low-balance alert on every charge and the longest plan name: the default
+/// batch size must stay safe whatever thresholds subscribers set.
+#[test]
+fn a_default_charge_batch_still_fits_when_every_charge_also_alerts() {
+    let w = world();
+    let plan_id = w.costliest_plan();
+    let operator = w.appoint_operator();
+    w.env.cost_estimate().budget().reset_unlimited();
+    let mut ids = soroban_sdk::Vec::<u64>::new(&w.env);
+    for _ in 0..DEFAULT_CHARGE_BATCH {
+        let user = w.subscriber(100_000);
+        w.vault.set_low_balance_threshold(&user, &w.token, &100_000);
+        let referrer = Some(Address::generate(&w.env));
+        ids.push_back(
+            w.sub
+                .subscribe(&user, &plan_id, &w.token, &1, &0, &referrer),
+        );
+    }
+    w.env.cost_estimate().budget().reset_unlimited();
+    let results = w.sub.charge_batch(&operator, &ids);
+    assert!(results.iter().all(|r| r.charged));
 }

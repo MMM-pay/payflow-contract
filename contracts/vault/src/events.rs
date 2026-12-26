@@ -1,6 +1,6 @@
 //! Events emitted by the vault contract.
 
-use soroban_sdk::{contractevent, Address, BytesN};
+use soroban_sdk::{contractevent, Address, BytesN, Vec};
 
 /// Emitted when a subscriber funds their vault balance.
 #[contractevent]
@@ -16,6 +16,18 @@ pub struct Deposit {
     pub amount: i128,
     /// Updated spendable balance of the subscriber for this token.
     pub balance: i128,
+}
+
+/// Emitted when the admin replaces the vault's token allowlist (#421). An
+/// empty `tokens` list means every token is allowed.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TokenAllowlistUpdated {
+    /// Admin that updated the allowlist.
+    #[topic]
+    pub admin: Address,
+    /// Complete list of approved token addresses. Empty allows every token.
+    pub tokens: Vec<Address>,
 }
 
 /// Emitted when a subscriber's designated operator (for example a custody
@@ -179,4 +191,144 @@ pub struct EmergencyWithdraw {
     pub subscriber: Address,
     /// Sum of released reserves across all mandates for the token.
     pub amount: i128,
+}
+
+/// Emitted when a subscriber designates, replaces or removes the co-signer
+/// whose signature their large withdrawals need (#433).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WithdrawalCosignerSet {
+    /// Subscriber whose withdrawals the co-signer guards.
+    #[topic]
+    pub subscriber: Address,
+    /// The new co-signer; `None` means the co-signer was removed.
+    pub cosigner: Option<Address>,
+}
+
+/// Emitted when the admin changes the amount above which a withdrawal needs
+/// the subscriber's co-signer (#433).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LargeWithdrawalThresholdSet {
+    /// Admin that changed the threshold.
+    #[topic]
+    pub admin: Address,
+    /// The new threshold in each token's smallest unit; 0 disables it.
+    pub threshold: i128,
+}
+
+/// Emitted when an owner moves funds between two vault contracts that share
+/// the same admin/owner (#485). The move is one atomic operation authorized
+/// once by `user`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VaultTransfer {
+    /// Owner whose balance moved; also the account that authorized the call.
+    #[topic]
+    pub user: Address,
+    /// Token contract address of the transferred asset.
+    #[topic]
+    pub token: Address,
+    /// Vault contract the funds came from.
+    #[topic]
+    pub from_vault: Address,
+    /// Vault contract that received and credited the funds.
+    #[topic]
+    pub to_vault: Address,
+    /// Amount of tokens moved.
+    pub amount: i128,
+    /// Remaining balance of `user` in the source vault.
+    pub from_balance: i128,
+    /// Updated balance of `user` in the destination vault.
+    pub to_balance: i128,
+}
+
+/// Emitted alongside `Withdraw` when a subscriber takes their full balance
+/// back within the cooldown that follows a deposit (#430).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CooldownWithdrawal {
+    /// Account that withdrew the funds.
+    #[topic]
+    pub user: Address,
+    /// Token contract address of the withdrawn asset.
+    #[topic]
+    pub token: Address,
+    /// Amount returned: the full balance, with no fee taken.
+    pub amount: i128,
+    /// Part of `amount` that was reserved for mandates and got released.
+    pub released_reserves: i128,
+    /// Ledger sequence at which the cooldown would have ended.
+    pub cooldown_ends_at: u32,
+}
+
+/// Emitted when the admin changes how often balance snapshots are taken
+/// (#481). 0 disables snapshots; snapshots already taken stay readable
+/// until they expire.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SnapshotIntervalSet {
+    /// Admin that changed the setting.
+    #[topic]
+    pub admin: Address,
+    /// New minimum ledgers between snapshots of one (user, token) balance.
+    pub interval_ledgers: u32,
+}
+
+/// Emitted when the admin activates the emergency pause (#204). While paused,
+/// debits are blocked but subscriber withdrawals stay allowed.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PausedEvent {
+    /// Admin that activated the pause.
+    #[topic]
+    pub admin: Address,
+}
+
+/// Emitted when the admin deactivates the emergency pause (#204), re-enabling
+/// debits.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnpausedEvent {
+    /// Admin that deactivated the pause.
+    #[topic]
+    pub admin: Address,
+}
+
+/// Emitted when a subscriber sets, changes or removes the balance below which
+/// their charges raise a [`LowBalance`] alert (#472).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LowBalanceThresholdSet {
+    /// Subscriber whose threshold changed.
+    #[topic]
+    pub user: Address,
+    /// Token the threshold applies to.
+    #[topic]
+    pub token: Address,
+    /// New threshold, in the token's smallest unit. 0 disables the alert.
+    pub threshold: i128,
+}
+
+/// Emitted after a charge that leaves a subscriber's balance below the
+/// threshold they set (#472), so a keeper or frontend can prompt a deposit.
+///
+/// Emitted once per charge, after its `Debit` events, and again on every later
+/// charge that still leaves the balance below the threshold. Withdrawals never
+/// emit it.
+///
+/// Carries only the deficit, to leave room for a full `charge_batch` under the
+/// network's per-transaction event limit. The balance is in the `Debit` just
+/// before it, and the threshold is that balance plus `deficit`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LowBalance {
+    /// Subscriber whose balance is low.
+    #[topic]
+    pub user: Address,
+    /// Token the balance is held in.
+    #[topic]
+    pub token: Address,
+    /// Deposit needed to reach the threshold again: `threshold - balance`.
+    pub deficit: i128,
 }

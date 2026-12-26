@@ -19,6 +19,28 @@ pub struct ChargeResult {
     pub completed: bool,
 }
 
+/// Outcome of one mandate in a `charge_batch` call (#424).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchChargeResult {
+    /// Mandate this outcome is for.
+    pub mandate_id: u64,
+    /// Whether the mandate was charged.
+    pub charged: bool,
+    /// The `Error` code that stopped the charge, or 0 if it succeeded.
+    pub error_code: u32,
+}
+
+/// A fee change waiting for its effective ledger (#426).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingFee {
+    /// Protocol fee in basis points that will apply.
+    pub fee_bps: u32,
+    /// First ledger sequence at which it applies.
+    pub effective_at: u64,
+}
+
 pub use payflow_shared::ContractHealth;
 /// The registry's `Plan`, imported from the shared crate rather than copied.
 /// A field added to or removed from the registry's plan therefore changes the
@@ -154,6 +176,11 @@ pub struct Mandate {
     pub minimum_commitment: u32,
     /// Plan terms copied at sign-up (or at the last plan upgrade).
     pub plan_snapshot: PlanSnapshot,
+    /// First ledger sequence at which this mandate may be charged (#508).
+    /// `None` means the mandate was active from creation. A mandate with a
+    /// future activation ledger rejects `charge` with `NotYetActive` before
+    /// that ledger, and emits `MandateActivated` on its first settled charge.
+    pub start_ledger: Option<u32>,
 }
 
 /// Frozen billing terms and current pause state for a mandate.
@@ -240,6 +267,19 @@ pub struct ChargeQuote {
     /// plus the frozen window. Equals `due_at` when there is no window, so a
     /// client can always compare one deadline.
     pub retry_at: u64,
+}
+
+/// Read-only preview of an `upgrade` (#427).
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProrationQuote {
+    /// What the subscriber is debited on upgrading now: the price difference
+    /// for the rest of the current period. 0 for a downgrade.
+    pub debit_now: i128,
+    /// The new plan's price per period, before any active discount.
+    pub new_period_amount: i128,
+    /// Unix seconds of the next charge, the first at `new_period_amount`.
+    pub effective_at: u64,
 }
 
 /// Exact settlement recipients and amounts for a prospective charge.
@@ -334,3 +374,21 @@ pub struct UpgradeRecord {
 
 // Keep the historical types::DataKey path available to existing consumers.
 pub use crate::storage_keys::DataKey;
+
+/// A pending mandate ownership transfer (#445): the proposed subscriber and
+/// the current subscriber's index position, which `accept_mandate_owner`
+/// needs to move the mandate between subscriber indexes.
+///
+/// Both halves are always written, read and removed together, so they are
+/// stored as one entry under `DataKey::PendingMandateOwner` instead of two
+/// (`PendingMandateOwner` holding the address and `PendingSubscriberPosition`
+/// the position). A proposal stored before #445 keeps the two-entry form and
+/// is still read; see `docs/storage-layout.md`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingMandateTransfer {
+    /// The proposed new subscriber.
+    pub new_subscriber: Address,
+    /// The mandate's position in the current subscriber's index.
+    pub subscriber_position: u32,
+}
