@@ -30,150 +30,118 @@ fi
 
 # 5% tolerance: value + floor(value/20)
 tolerance_limit() {
-  local value=$1
-  echo $((value + value / 20))
+  echo $(( $1 + $1 / 20 ))
 }
 
-# Parse a TOML budget block for a given contract and call.
-# Example TOML: [subscription] subscribe = { cpu_instructions = 1_283_526, ... }
-# Example call: "subscription/subscribe"
-parse_budget_toml() {
-  local toml=$1
-  local target=$2  # e.g. "subscription/subscribe"
-
-  # Extract the section name and call name
-  local section="${target%%/*}"
-  local call="${target#*/}"
-
-  # Find the section header and validate it matches
-  local in_section=false
-  local found_call=false
-  local block=""
-
-  while IFS= read -r line; do
-    # Check for section start
-    if [[ "$line" =~ ^\[([a-z0-9_-]+)\] ]]; then
-      in_section="${BASH_REMATCH[1]}"
-      found_call=false
-      block=""
-    fi
-
-    # When inside the correct section, look for our call definition
-    if [[ "$in_section" == "$section" ]]; then
-      # Check if this line defines our call
-      if [[ "$found_call" != "true" ]] && [[ "$line" =~ ^[[:space:]]*${call}[[:space:]]*\{ ]]; then
-        found_call=true
-        block="$line"
-      fi
-
-      # Collect the block contents (until next section)
-      if [[ "$found_call" == true ]] && [[ ! "$line" =~ ^\[ ]]; then
-        block="${block}\n${line}"
-      fi
-    fi
-  done < "$toml"
-
-  # Parse the four fields from the block
-  local cpu= memory= write_entries= write_bytes=
-  if [[ "$block" =~ cpu_instructions[[:space:]]*=[[:space:]]*([0-9]+) ]]; then
-    cpu="${BASH_REMATCH[1]}"
-  fi
-  if [[ "$block" =~ memory_bytes[[:space:]]*=[[:space:]]*([0-9]+) ]]; then
-    memory="${BASH_REMATCH[1]}"
-  fi
-  if [[ "$block" =~ write_entries[[:space:]]*=[[:space:]]*([0-9]+) ]]; then
-    write_entries="${BASH_REMATCH[1]}"
-  fi
-  if [[ "$block" =~ write_bytes[[:space:]]*=[[:space:]]*([0-9]+) ]]; then
-    write_bytes="${BASH_REMATCH[1]}"
-  fi
-
-  echo "${cpu}|${memory}|${write_entries}|${write_bytes}"
+# Print the call names defined in one [section] of the budgets TOML.
+calls_in_section() {
+  awk -v want="[$1]" '
+    /^\[/        { in_section = ($0 == want); next }
+    !in_section  { next }
+    /^[[:space:]]*#/ { next }
+    /=/          { split($0, f, "="); gsub(/[[:space:]"]/, "", f[1]); if (f[1] != "") print f[1] }
+  ' "$BENCHES_BUDGETS"
 }
 
-# Validate all budget entries for a given contract
+# Print "cpu|memory|write_entries|write_bytes" for one call's TOML budget.
+# TOML numbers may carry readability underscores (1_283_526), which are not
+# digits to the shell, so they are stripped here.
+budget_for() {
+  awk -v want="[$1]" -v call="$2" '
+    function num(key,   s) {
+      if (match(line, key "[[:space:]]*=[[:space:]]*[0-9_]+")) {
+        s = substr(line, RSTART, RLENGTH)
+        sub(/^[^=]*=[[:space:]]*/, "", s)
+        gsub(/_/, "", s)
+        return s
+      }
+      return ""
+    }
+    /^\[/       { in_section = ($0 == want); next }
+    !in_section { next }
+    $0 ~ "^[[:space:]]*" call "[[:space:]]*=" {
+      line = $0
+      print num("cpu_instructions") "|" num("memory_bytes") "|" \
+            num("write_entries") "|" num("write_bytes")
+      exit
+    }
+  ' "$BENCHES_BUDGETS"
+}
+
+# Print "cpu|memory|write_entries|write_bytes" measured for one call.
+# Each contract's test prints "### <contract> per-call resource budgets" above
+# its own table, so the row is read from that contract's block only: two
+# contracts may expose calls of the same name.
+measurement_for() {
+  awk -v heading="### $1 per-call resource budgets" -v call="$2" '
+    $0 == heading { in_block = 1; next }
+    /^### /       { in_block = 0 }
+    !in_block     { next }
+    $0 ~ "^\\|[[:space:]]*" call "[[:space:]]*\\|" {
+      split($0, f, "|")
+      for (i = 3; i <= 6; i++) gsub(/[[:space:]]/, "", f[i])
+      print f[3] "|" f[4] "|" f[5] "|" f[6]
+      exit
+    }
+  ' "$LOG"
+}
+
+# Compare every budget in one [section] against what the tests measured.
+# Returns non-zero when any metric is over its budget by more than 5%.
 validate_contract() {
   local contract=$1
-  local section="#[${contract}]"
-  local pass=true
+  local ok=0
 
-  # Check section exists
-  if ! grep -q "^${section}" "$BENCHES_BUDGETS"; then
-    echo "WARNING: No [${contract}] section in $BENCHES_BUDGETS" >&2
-    return 0
+  if ! grep -q "^\[${contract}\]" "$BENCHES_BUDGETS"; then
+    echo "FAIL: no [${contract}] section in $BENCHES_BUDGETS" >&2
+    return 1
   fi
 
-  # Parse each budget line in this section
-  # Lines look like: subscribe = { cpu_instructions = 1_283_526, memory_bytes = 455_468, write_entries = 11, write_bytes = 3020 }
-  while IFS= read -r line; do
-    # Skip section headers, empty lines, and comments
-    [[ "$line" =~ ^\[ ]] && continue
-    [[ -z "$line" ]] && continue
-    [[ "$line" =~ ^[[:space:]]*# ]] && continue
+  local call budget measured
+  while IFS= read -r call; do
+    [[ -z "$call" ]] && continue
+    budget=$(budget_for "$contract" "$call")
+    measured=$(measurement_for "$contract" "$call")
 
-    # Extract call name (before the =)
-    local call_def="${line%%=*}"
-    local call_name=$(echo "$call_def" | xargs | tr -d '"')
-
-    # Parse the budget values from TOML
-    local budget=$(parse_budget_toml "$BENCHES_BUDGETS" "${contract}/${call_name}")
-    local cpu_budget=$(echo "$budget" | cut -d'|' -f1)
-    local mem_budget=$(echo "$budget" | cut -d'|' -f2)
-    local we_budget=$(echo "$budget" | cut -d'|' -f3)
-    local wb_budget=$(echo "$budget" | cut -d'|' -f4)
-
-    # Skip if we couldn't parse the budget
-    [[ -z "$cpu_budget" ]] && continue
-
-    # Find the actual measurement from the test output
-    # Look for a line like: "| subscribe | 1283526 | 455468 | 11 | 3020 |"
-    local actual_line=$(grep -E "^\| ${call_name} \|" "$LOG" | head -1)
-    if [[ -z "$actual_line" ]]; then
-      echo "WARNING: No measurement found for ${contract}/${call_name}" >&2
+    if [[ -z "${budget//|/}" ]]; then
+      echo "FAIL: ${contract}/${call} has no readable budget in $BENCHES_BUDGETS" >&2
+      ok=1
+      continue
+    fi
+    if [[ -z "$measured" ]]; then
+      echo "FAIL: no measurement for ${contract}/${call}; is it still measured by the call_budgets test?" >&2
+      ok=1
       continue
     fi
 
-    # Extract actual values from the measurement line
-    local m_cpu=$(echo "$actual_line" | awk -F'|' '{print $3}' | xargs)
-    local m_memory=$(echo "$actual_line" | awk -F'|' '{print $4}' | xargs)
-    local m_we=$(echo "$actual_line" | awk -F'|' '{print $5}' | xargs)
-    local m_wb=$(echo "$actual_line" | awk -F'|' '{print $6}' | xargs)
+    local i metric limit actual
+    local names=(CPU memory write-entries write-bytes)
+    for i in 1 2 3 4; do
+      metric=$(echo "$budget" | cut -d'|' -f"$i")
+      actual=$(echo "$measured" | cut -d'|' -f"$i")
+      limit=$(tolerance_limit "$metric")
+      if (( actual > limit )); then
+        echo "FAIL: ${contract}/${call} ${names[i-1]}: ${actual} > ${limit} (budget ${metric} + 5%)" >&2
+        ok=1
+      fi
+    done
+  done < <(calls_in_section "$contract")
 
-    # Compute tolerance limits
-    local cpu_limit=$(tolerance_limit "$cpu_budget")
-    local mem_limit=$(tolerance_limit "$mem_budget")
-    local we_limit=$(tolerance_limit "$we_budget")
-    local wb_limit=$(tolerance_limit "$wb_budget")
+  return "$ok"
+}
 
-    # Validate each metric
-    if [[ "$m_cpu" -gt "$cpu_limit" ]]; then
-      echo "FAIL: ${contract}/${call_name} CPU: ${m_cpu} > ${cpu_limit} (budget was ${cpu_budget})" >&2
-      pass=false
-    fi
-    if [[ "$m_memory" -gt "$mem_limit" ]]; then
-      echo "FAIL: ${contract}/${call_name} memory: ${m_memory} > ${mem_limit} (budget was ${mem_budget})" >&2
-      pass=false
-    fi
-    if [[ "$m_we" -gt "$we_limit" ]]; then
-      echo "FAIL: ${contract}/${call_name} write-entries: ${m_we} > ${we_limit} (budget was ${we_budget})" >&2
-      pass=false
-    fi
-    if [[ "$m_wb" -gt "$wb_limit" ]]; then
-      echo "FAIL: ${contract}/${call_name} write-bytes: ${m_wb} > ${wb_limit} (budget was ${wb_budget})" >&2
-      pass=false
-    fi
-  done < <(grep -E "^\w+ = \{" "$BENCHES_BUDGETS" | sed 's/^[[:space:]]*//')
-  }
+pass=0
+for contract in subscription plan-registry vault; do
+  validate_contract "$contract" || pass=1
+done
 
-# Validate for all three contracts
-pass=true
-validate_contract "subscription"
-validate_contract "plan-registry"
-validate_contract "vault"
-
-if $pass; then
+if (( pass == 0 )); then
   echo "All resource budgets within 5% tolerance of benches/budgets.toml"
 else
   echo "Budget validation FAILED" >&2
   exit 1
 fi
+
+# The call_budgets tests assert against their own committed snapshots; a failure
+# there is a regression too, so it must still fail this script.
+exit "$status"
