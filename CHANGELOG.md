@@ -180,7 +180,13 @@ change the contract interface.
   leaves the balance below it emits `LowBalance` with the `deficit` to deposit,
   after the charge's `Debit` events. Each alert adds 200 bytes of events, so a
   `charge_batch` of 4 in which every charge alerts can exceed the
-  per-transaction event limit; the default batch of 3 still fits.
+  per-transaction event limit; the default batch still fits.
+- **#486: `DEFAULT_CHARGE_BATCH` is now 2.** A charge that completes its
+  mandate also emits `MandateExpiring`, so a default batch of 3 completing
+  charges would exceed the network's 16 KiB per-transaction event limit. The
+  new default of 2 fits even when every charge refers, completes and raises a
+  low-balance alert; operators can still set a limit up to `MAX_CHARGE_BATCH`
+  (4) for plain charges.
 - **#473: `subscription:subscribe_batch(subscribers, plan_id, token,
   max_charges, max_total, referrer)`** opens up to `MAX_SUBSCRIBE_BATCH` (7)
   mandates on one plan in one transaction, all or none. Every subscriber
