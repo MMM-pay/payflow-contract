@@ -189,7 +189,17 @@ export const Error = {
    * The next template ID cannot be represented: the counter is at
    * `u64::MAX` (#470). No template is written.
    */
-  141 : { message: "TemplateIdOverflow" }
+  141 : { message: "TemplateIdOverflow" },
+  /**
+   * `soft_delete_plan` was given an empty reason or one longer than
+   * `MAX_TOMBSTONE_REASON_LEN` bytes (#218).
+   */
+  142 : { message: "InvalidTombstoneReason" },
+  /**
+   * `soft_delete_plan` was called for a plan that is already soft-deleted,
+   * or `set_plan_active(true)` tried to reactivate one (#218).
+   */
+  143 : { message: "PlanSoftDeleted" }
 }
 
 /**
@@ -390,6 +400,23 @@ export interface PlanTemplate {
    * Billing period in seconds. At least `MIN_PERIOD`.
    */
   period: bigint;
+}
+
+/**
+ * Tombstone recorded when a merchant soft-deletes a plan (#218). The plan
+ * record stays readable; this side entry carries why the plan stopped taking
+ * new subscribers and when. Missing means the plan was not soft-deleted.
+ */
+export interface PlanTombstone {
+  /**
+   * Ledger sequence at which the plan was soft-deleted.
+   */
+  deleted_at_ledger: number;
+  /**
+   * Merchant-supplied reason for retiring the plan. 1 to
+   * `MAX_TOMBSTONE_REASON_LEN` bytes.
+   */
+  reason: string;
 }
 
 /**
@@ -660,6 +687,29 @@ export interface PlanSetupFeeSetEvent {
      * New one-time setup fee in the token's smallest unit. `0` disables it.
      */
     setup_fee?: bigint;
+  };
+}
+
+/**
+ * Emitted when a merchant soft-deletes a plan (#218): the plan stops taking
+ * new subscribers and cannot be reactivated, while its record stays readable
+ * for existing mandates and history. Existing mandates keep charging.
+ */
+export interface PlanSoftDeletedEvent {
+  name: "PlanSoftDeleted";
+  data: {
+    /**
+     * Merchant that owned the plan.
+     */
+    merchant: string;
+    /**
+     * Plan that was soft-deleted.
+     */
+    plan_id: bigint;
+    /**
+     * Merchant-supplied reason for retiring the plan.
+     */
+    reason?: string;
   };
 }
 
@@ -1195,5 +1245,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlanTagsSetEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | MerchantPlanTransferredEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent | MerchantOwnershipProposedEvent;
+    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlanTagsSetEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanSoftDeletedEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | MerchantPlanTransferredEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent | MerchantOwnershipProposedEvent;
     

@@ -186,7 +186,58 @@ export const Error = {
   /**
    * `unpause` was called while the vault is not paused (#204).
    */
-  237 : { message: "NotPaused" }
+  237 : { message: "NotPaused" },
+  /**
+   * `__constructor` was given a social-recovery configuration that cannot
+   * hold: a threshold of 0 or above the number of recovery addresses, a
+   * zero delay, a duplicate address, or a threshold or delay set while no
+   * recovery addresses were given (#506).
+   */
+  238 : { message: "InvalidRecoveryConfig" },
+  /**
+   * A recovery entry point was called on a vault deployed without any
+   * recovery addresses, which disables the feature entirely (#506).
+   */
+  239 : { message: "RecoveryNotConfigured" },
+  /**
+   * A signer offered to `initiate_recovery` is not one of the addresses
+   * configured at deployment (#506).
+   */
+  240 : { message: "NotRecoveryAddress" },
+  /**
+   * `initiate_recovery` was given fewer signers than the configured
+   * M-of-N threshold (#506).
+   */
+  241 : { message: "InsufficientRecoverySignatures" },
+  /**
+   * The same recovery address appears more than once in one
+   * `initiate_recovery` call, which would let N-1 keys meet an N
+   * threshold (#506).
+   */
+  242 : { message: "DuplicateRecoverySigner" },
+  /**
+   * `complete_recovery` or `cancel_recovery` was called with no recovery
+   * pending (#506).
+   */
+  243 : { message: "NoPendingRecovery" },
+  /**
+   * `complete_recovery` was called before the configured delay elapsed,
+   * the window in which the current owner may still cancel (#506).
+   */
+  244 : { message: "RecoveryDelayNotElapsed" },
+  /**
+   * `set_subscription` was called after the subscription contract was
+   * already configured. The pointer is fixed once set so the admin cannot
+   * redirect debits to another contract (#212).
+   */
+  245 : { message: "SubscriptionAlreadySet" },
+  /**
+   * `sweep_dust` was called while the subscriber's unreserved balance
+   * for the token is above the threshold they called dust (#206). The
+   * sweep refuses rather than taking a meaningful balance, so a caller
+   * sweeping leftovers cannot accidentally exit a funded vault.
+   */
+  246 : { message: "BalanceAboveDustThreshold" }
 }
 
 /**
@@ -239,6 +290,26 @@ export interface UpgradeRecord {
 }
 
 /**
+ * Optional social-recovery configuration fixed when the vault is deployed
+ * (#506). `threshold` of the `addresses` must authorize a recovery, and the
+ * recovery takes effect only after `delay_secs` seconds.
+ */
+export interface RecoveryConfig {
+  /**
+   * Addresses allowed to sign a recovery request.
+   */
+  addresses: Array<string>;
+  /**
+   * Seconds between initiating a recovery and being able to complete it.
+   */
+  delay_secs: bigint;
+  /**
+   * Number of distinct recovery addresses (M) needed to start a recovery.
+   */
+  threshold: number;
+}
+
+/**
  * One recorded balance for a (user, token) pair (#481): the spendable
  * balance right after the write that took the snapshot, and the ledger
  * sequence at which it was taken. Snapshots are an audit trail, not
@@ -253,6 +324,21 @@ export interface BalanceSnapshot {
    * Ledger sequence at which the snapshot was taken.
    */
   ledger: number;
+}
+
+/**
+ * A recovery request that has collected its M-of-N signatures and is waiting
+ * for its time delay to elapse (#506).
+ */
+export interface PendingRecovery {
+  /**
+   * Unix timestamp in seconds after which the recovery may complete.
+   */
+  execute_after: bigint;
+  /**
+   * Address that becomes the vault owner when the recovery completes.
+   */
+  new_owner: string;
 }
 
 /**
@@ -351,6 +437,39 @@ export interface WithdrawEvent {
     amount?: bigint;
     /**
      * Remaining spendable balance of the subscriber for this token.
+     */
+    balance?: bigint;
+  };
+}
+
+/**
+ * Emitted alongside `Withdraw` when a subscriber sweeps a sub-threshold
+ * leftover balance back to themselves with `sweep_dust` (#206). The
+ * `Withdraw` carries the movement for balance indexers; this records the
+ * threshold the caller accepted as dust.
+ */
+export interface DustSweptEvent {
+  name: "DustSwept";
+  data: {
+    /**
+     * Account that swept the dust.
+     */
+    user: string;
+    /**
+     * Token contract address of the swept asset.
+     */
+    token: string;
+    /**
+     * Amount of tokens swept: the whole unreserved balance.
+     */
+    amount?: bigint;
+    /**
+     * Threshold the caller passed; `amount` never exceeds it.
+     */
+    threshold?: bigint;
+    /**
+     * Remaining balance of the subscriber for this token: whatever stays
+     * reserved for mandates.
      */
     balance?: bigint;
   };
@@ -639,6 +758,62 @@ export interface EmergencyWithdrawEvent {
 }
 
 /**
+ * Emitted when the current vault owner cancels a pending recovery during its
+ * delay (#506).
+ */
+export interface RecoveryCancelledEvent {
+  name: "RecoveryCancelled";
+  data: {
+    /**
+     * Owner that cancelled the pending recovery.
+     */
+    owner: string;
+  };
+}
+
+/**
+ * Emitted when a pending recovery completes its delay and moves vault
+ * ownership to the recovered address (#506).
+ */
+export interface RecoveryCompletedEvent {
+  name: "RecoveryCompleted";
+  data: {
+    /**
+     * Vault owner before the recovery completed.
+     */
+    old_owner: string;
+    /**
+     * New vault owner after the recovery completed.
+     */
+    new_owner: string;
+  };
+}
+
+/**
+ * Emitted when the configured recovery addresses start transferring vault
+ * ownership (#506). The change does not happen yet: `execute_after` is the
+ * Unix timestamp after which `complete_recovery` may apply it, and the
+ * current owner may cancel in the meantime.
+ */
+export interface RecoveryInitiatedEvent {
+  name: "RecoveryInitiated";
+  data: {
+    /**
+     * Current vault owner at the time the recovery started.
+     */
+    owner: string;
+    /**
+     * Address that will become the vault owner when the recovery completes.
+     */
+    new_owner: string;
+    /**
+     * Unix timestamp in seconds after which the recovery can complete.
+     */
+    execute_after?: bigint;
+  };
+}
+
+/**
  * Emitted alongside `Withdraw` when a subscriber takes their full balance
  * back within the cooldown that follows a deposit (#430).
  */
@@ -788,5 +963,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | LowBalanceEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | PausedEventEvent | DepositCapSetEvent | MinBalanceSetEvent | UnpausedEventEvent | VaultTransferEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | CooldownWithdrawalEvent | SnapshotIntervalSetEvent | TokenAllowlistUpdatedEvent | WithdrawalCosignerSetEvent | LowBalanceThresholdSetEvent | LargeWithdrawalThresholdSetEvent;
+    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | DustSweptEvent | LowBalanceEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | PausedEventEvent | DepositCapSetEvent | MinBalanceSetEvent | UnpausedEventEvent | VaultTransferEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | RecoveryCancelledEvent | RecoveryCompletedEvent | RecoveryInitiatedEvent | CooldownWithdrawalEvent | SnapshotIntervalSetEvent | TokenAllowlistUpdatedEvent | WithdrawalCosignerSetEvent | LowBalanceThresholdSetEvent | LargeWithdrawalThresholdSetEvent;
     

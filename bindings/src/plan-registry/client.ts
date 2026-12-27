@@ -1,4 +1,4 @@
-import {Error, ContractHealth, Profile, Plan, PlanListing, PlanParams, PlanMetadata, UpgradeRecord, PlanTemplate, PlanChargeTerms, ContractEvent} from './types.js';
+import {Error, ContractHealth, Profile, Plan, PlanListing, PlanParams, PlanMetadata, PlanTombstone, UpgradeRecord, PlanTemplate, PlanChargeTerms, ContractEvent} from './types.js';
 import {Result, Spec, AssembledTransaction, Client as ContractClient, ClientOptions as ContractClientOptions, MethodOptions, ExternalExecutableRef} from '@stellar/stellar-sdk/contract';
 import {Address, xdr} from '@stellar/stellar-sdk';
 
@@ -326,6 +326,15 @@ export interface Client {
    */
   plan_setup_fee(args: { plan_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<bigint, Error>>>;
   /**
+   * The tombstone recorded when `plan_id` was soft-deleted (#218), or
+   * `None` when the plan was not soft-deleted.
+   *
+   * # Errors
+   * Returns [`Error::PlanNotFound`] if the plan does not exist; a
+   * hard-deleted plan is reported as missing too.
+   */
+  plan_tombstone(args: { plan_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<PlanTombstone | null, Error>>>;
+  /**
    * Deactivate up to `limit` of `merchant`'s plans, starting at position
    * `start` of its plan index. Only plans in `merchant`'s own index are
    * touched, so a merchant can never deactivate another merchant's plans.
@@ -345,7 +354,9 @@ export interface Client {
   deactivate_page(args: { merchant: string | Address; start: number; limit: number }, options?: MethodOptions): Promise<AssembledTransaction<Result<number, Error>>>;
   /**
    * Activate or deactivate a plan. Deactivating stops new subscriptions but
-   * does not cancel mandates already open against the plan.
+   * does not cancel mandates already open against the plan. A plan
+   * soft-deleted with [`PlanRegistry::soft_delete_plan`] cannot be
+   * reactivated (#218).
    *
    * # Auth
    * Requires authorization from `merchant`.
@@ -355,7 +366,8 @@ export interface Client {
    *
    * # Errors
    * Returns [`Error::PlanNotFound`] if the plan does not exist, or [`Error::NotPlanOwner`]
-   * if the caller does not own the plan.
+   * if the caller does not own the plan, or [`Error::PlanSoftDeleted`] if
+   * `active` is `true` and the plan is soft-deleted.
    */
   set_plan_active(args: { merchant: string | Address; plan_id: bigint; active: boolean }, options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
   /**
@@ -397,6 +409,33 @@ export interface Client {
    * appear here.
    */
   upgrade_history(options?: MethodOptions): Promise<AssembledTransaction<Array<UpgradeRecord>>>;
+  /**
+   * Retire a plan with a tombstone reason while keeping it readable
+   * (#218).
+   *
+   * Soft-deleting deactivates the plan: no new subscription can open
+   * against it (`PlanInactive`), and it can never be reactivated. The
+   * plan record, its metadata and its indexes stay in place, so
+   * existing mandates keep charging and history stays readable;
+   * [`PlanRegistry::plan_tombstone`] returns the reason and the ledger
+   * the plan was retired at. This is the non-destructive alternative to
+   * [`PlanRegistry::delete_plan`], which removes the record and cancels
+   * open mandates.
+   *
+   * # Auth
+   * Requires authorization from `merchant`.
+   *
+   * # Events
+   * Emits [`PlanSoftDeleted`].
+   *
+   * # Errors
+   * Returns [`Error::PlanNotFound`] if the plan does not exist,
+   * [`Error::NotPlanOwner`] if `merchant` does not own it,
+   * [`Error::InvalidTombstoneReason`] if `reason` is empty or longer
+   * than [`MAX_TOMBSTONE_REASON_LEN`] bytes, or
+   * [`Error::PlanSoftDeleted`] if the plan is already soft-deleted.
+   */
+  soft_delete_plan(args: { merchant: string | Address; plan_id: bigint; reason: string }, options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
   /**
    * How many plans accept `token`, active or not.
    */
@@ -630,14 +669,15 @@ export interface Client {
    */
   next_plan_template_id(options?: MethodOptions): Promise<AssembledTransaction<bigint>>;
   /**
-   * Set a plan's grace window in seconds (#312). The window is copied
-   * into each new mandate at sign-up, so a later change affects only
-   * subscriptions opened after it. `0` disables the grace view.
+   * Set a plan's grace window in seconds (#312, #469). The window is
+   * copied into each new mandate at sign-up, so a later change affects
+   * only subscriptions opened after it. `0` disables the grace window.
    *
-   * The window is only a warning period: subscription's
-   * `is_in_grace_period` reports a mandate as recoverable between its
-   * due time and the end of the frozen window. It does not cancel or
-   * otherwise change the mandate.
+   * After a due charge fails and the mandate is marked `PastDue`, the
+   * frozen window gives the subscriber time to top up: subscription's
+   * `is_in_grace_period` reports the recoverable time, a
+   * `GracePeriodStarted` event announces the deadline, a successful
+   * `charge` restores the mandate, and an expired window cancels it.
    *
    * # Auth
    * Requires authorization from the plan's merchant.
@@ -862,7 +902,7 @@ export class Client extends ContractClient {
   constructor(public readonly options: ContractClientOptions) {
     super(
       new Spec([
-        "AAAABAAAAC5FcnJvcnMgcmV0dXJuZWQgYnkgdGhlIHBsYW4gcmVnaXN0cnkgY29udHJhY3QuAAAAAAAAAAAABUVycm9yAAAAAAAAKQAAACpUaGUgY29udHJhY3QgaGFzIGFscmVhZHkgYmVlbiBpbml0aWFsaXplZC4AAAAAABJBbHJlYWR5SW5pdGlhbGl6ZWQAAAAAAGUAAABCVGhlIGNvbnRyYWN0IG9yIGl0cyBzdWJzY3JpcHRpb24gYWRkcmVzcyBoYXMgbm90IGJlZW4gaW5pdGlhbGl6ZWQuAAAAAAAOTm90SW5pdGlhbGl6" +
+        "AAAABAAAAC5FcnJvcnMgcmV0dXJuZWQgYnkgdGhlIHBsYW4gcmVnaXN0cnkgY29udHJhY3QuAAAAAAAAAAAABUVycm9yAAAAAAAAKwAAACpUaGUgY29udHJhY3QgaGFzIGFscmVhZHkgYmVlbiBpbml0aWFsaXplZC4AAAAAABJBbHJlYWR5SW5pdGlhbGl6ZWQAAAAAAGUAAABCVGhlIGNvbnRyYWN0IG9yIGl0cyBzdWJzY3JpcHRpb24gYWRkcmVzcyBoYXMgbm90IGJlZW4gaW5pdGlhbGl6ZWQuAAAAAAAOTm90SW5pdGlhbGl6" +
         "ZWQAAAAAAGYAAAAwVGhlIHJlcXVlc3RlZCBwbGFuIElEIGRvZXMgbm90IGV4aXN0IGluIHN0b3JhZ2UuAAAADFBsYW5Ob3RGb3VuZAAAAGcAAAAyVGhlIGNhbGxlciBpcyBub3QgdGhlIG1lcmNoYW50IHRoYXQgb3ducyB0aGUgcGxhbi4AAAAAAAxOb3RQbGFuT3duZXIAAABoAAAAIVRoZSBwbGFuIGFtb3VudCBtdXN0IGJlIHBvc2l0aXZlLgAAAAAAAA1JbnZhbGlkQW1vdW50AAAAAAAAaQAAADFUaGUgYmlsbGluZyBwZXJp" +
         "b2QgbXVzdCBiZSBhdCBsZWFzdCBgTUlOX1BFUklPRGAuAAAAAAAADUludmFsaWRQZXJpb2QAAAAAAABqAAAAK1RoZSBwbGFuIG5hbWUgZXhjZWVkcyBgTUFYX05BTUVfTEVOYCBieXRlcy4AAAAAC05hbWVUb29Mb25nAAAAAGsAAAArQSBnZXR0ZXIgZm91bmQgbm8gcHJvZmlsZSBmb3IgdGhlIG1lcmNoYW50LgAAAAAPUHJvZmlsZU5vdEZvdW5kAAAAAGwAAABAYHNldF9wcm9maWxlYCB3YXMgZ2l2ZW4gYSBuYW1lIGxvbmdl" +
         "ciB0aGFuIGBNQVhfTkFNRV9MRU5gIGJ5dGVzLgAAABJQcm9maWxlTmFtZVRvb0xvbmcAAAAAAG0AAAA+YHNldF9wcm9maWxlYCB3YXMgZ2l2ZW4gYSBVUkwgbG9uZ2VyIHRoYW4gYE1BWF9VUkxfTEVOYCBieXRlcy4AAAAAABFQcm9maWxlVXJsVG9vTG9uZwAAAAAAAG4AAAA8YGNyZWF0ZV9wbGFuYCB3YXMgZ2l2ZW4gYSBrZWVwZXIgdGlwIGFib3ZlIGBNQVhfS0VFUEVSX0JQU2AuAAAAEEtlZXBlckJwc1Rvb0hpZ2gAAABv" +
@@ -881,7 +921,8 @@ export class Client extends ContractClient {
         "Z2VyAAAAAIYAAABDQSBwbGFuIHNldHVwIGZlZSBpcyBuZWdhdGl2ZSBvciBvdmVyZmxvd3Mgd2hlbiBhZGRlZCB0byBpdHMgY2hhcmdlLgAAAAAPSW52YWxpZFNldHVwRmVlAAAAAIcAAACSYGFjY2VwdF9tZXJjaGFudF9vd25lcmAgd2FzIGNhbGxlZCBmb3IgYSBtZXJjaGFudCB3aXRoIG5vIHBlbmRpbmcKY2F0YWxvZ3VlLW93bmVyc2hpcCBwcm9wb3NhbCwgb3IgYWZ0ZXIgdGhlIHByb3Bvc2FsIHdhcyBhbHJlYWR5CmNv" +
         "bnN1bWVkICgjMjE5KS4AAAAAAB1NZXJjaGFudE93bmVyUHJvcG9zYWxOb3RGb3VuZAAAAAAAAIgAAABoVGhlIGFkZHJlc3MgYWNjZXB0aW5nIG93bmVyc2hpcCBpcyBub3QgdGhlIG9uZSB0aGUgbWVyY2hhbnQgcHJvcG9zZWQKaW4gYHByb3Bvc2VfbWVyY2hhbnRfb3duZXJgICgjMjE5KS4AAAAXTm90UGVuZGluZ01lcmNoYW50T3duZXIAAAAAiQAAACpUaGUgcmVxdWVzdGVkIHBsYW4gdmVyc2lvbiBkb2VzIG5vdCBleGlz" +
         "dC4AAAAAABNQbGFuVmVyc2lvbk5vdEZvdW5kAAAAAIoAAAB1YGNyZWF0ZV9wbGFuYCBvciBgY3JlYXRlX3BsYW5zYCB3YXMgZ2l2ZW4gbW9yZSB0aGFuCmBNQVhfQUNDRVBURURfVE9LRU5TYCBhY2NlcHRlZCB0b2tlbnMgKCMyMzQpLiBOb3RoaW5nIGlzIHdyaXR0ZW4uAAAAAAAAFVRvb01hbnlBY2NlcHRlZFRva2VucwAAAAAAAIsAAAAyVGhlIHJlcXVlc3RlZCBwbGFuIHRlbXBsYXRlIGRvZXMgbm90IGV4aXN0ICgjNDcw" +
-        "KS4AAAAAABBUZW1wbGF0ZU5vdEZvdW5kAAAAjAAAAGhUaGUgbmV4dCB0ZW1wbGF0ZSBJRCBjYW5ub3QgYmUgcmVwcmVzZW50ZWQ6IHRoZSBjb3VudGVyIGlzIGF0CmB1NjQ6Ok1BWGAgKCM0NzApLiBObyB0ZW1wbGF0ZSBpcyB3cml0dGVuLgAAABJUZW1wbGF0ZUlkT3ZlcmZsb3cAAAAAAI0=",
+        "KS4AAAAAABBUZW1wbGF0ZU5vdEZvdW5kAAAAjAAAAGhUaGUgbmV4dCB0ZW1wbGF0ZSBJRCBjYW5ub3QgYmUgcmVwcmVzZW50ZWQ6IHRoZSBjb3VudGVyIGlzIGF0CmB1NjQ6Ok1BWGAgKCM0NzApLiBObyB0ZW1wbGF0ZSBpcyB3cml0dGVuLgAAABJUZW1wbGF0ZUlkT3ZlcmZsb3cAAAAAAI0AAABoYHNvZnRfZGVsZXRlX3BsYW5gIHdhcyBnaXZlbiBhbiBlbXB0eSByZWFzb24gb3Igb25lIGxvbmdlciB0aGFuCmBNQVhfVE9N" +
+        "QlNUT05FX1JFQVNPTl9MRU5gIGJ5dGVzICgjMjE4KS4AAAAWSW52YWxpZFRvbWJzdG9uZVJlYXNvbgAAAAAAjgAAAIFgc29mdF9kZWxldGVfcGxhbmAgd2FzIGNhbGxlZCBmb3IgYSBwbGFuIHRoYXQgaXMgYWxyZWFkeSBzb2Z0LWRlbGV0ZWQsCm9yIGBzZXRfcGxhbl9hY3RpdmUodHJ1ZSlgIHRyaWVkIHRvIHJlYWN0aXZhdGUgb25lICgjMjE4KS4AAAAAAAAPUGxhblNvZnREZWxldGVkAAAAAI8=",
         "AAAAAQAAAM1BIG1lcmNoYW50J3Mgc2VsZi1kZWNsYXJlZCBwcm9maWxlLCBzaG93biB0byBzdWJzY3JpYmVycyBhbG9uZ3NpZGUgdGhlCm1lcmNoYW50J3MgcGxhbnMgc28gdGhleSBjYW4gdGVsbCB3aG8gdGhleSBhcmUgcGF5aW5nLiBUaGUgcHJvZmlsZSBpcwpzZWxmLWRlY2xhcmVkOiB0aGUgY29udHJhY3QgZG9lcyBub3QgdmVyaWZ5IHRoZSBuYW1lIG9yIHRoZSBVUkwuAAAAAAAAAAAAAAdQcm9maWxlAAAAAAMAAAAg" +
         "QWNjb3VudCBhZGRyZXNzIG9mIHRoZSBtZXJjaGFudC4AAAAIbWVyY2hhbnQAAAATAAAAPURpc3BsYXkgbmFtZSwgZS5nLiAiQWNtZSBDb3JwIi4gQXQgbW9zdCBgTUFYX05BTUVfTEVOYCBieXRlcy4AAAAAAAAEbmFtZQAAABAAAAAyV2Vic2l0ZSBvciB0ZXJtcyBVUkwuIEF0IG1vc3QgYE1BWF9VUkxfTEVOYCBieXRlcy4AAAAAAAN1cmwAAAAAEA==",
         "AAAAAQAAANBUaGUgbXV0YWJsZSBpbnB1dHMgc2hhcmVkIGJ5IGBjcmVhdGVfcGxhbmAgYW5kIGBjcmVhdGVfcGxhbnNgLgoKVGhlIG1lcmNoYW50IGlzIHN1cHBsaWVkIHNlcGFyYXRlbHkgdG8gdGhlIGJhdGNoIGNhbGwgYW5kIGlzIHRoZSBzYW1lIGZvcgpldmVyeSBwbGFuIGluIGl0OyBldmVyeXRoaW5nIGVsc2UgdGhhdCBkZWZpbmVzIGEgcGxhbiBpcyBjYXJyaWVkIGhlcmUuAAAAAAAAAApQbGFuUGFyYW1zAAAAAAAR" +
@@ -903,6 +944,8 @@ export class Client extends ContractClient {
         "AAAAAQAAAN1CaWxsaW5nIHBhdHRlcm4gYSBtZXJjaGFudCBjYW4gcHVibGlzaCBhIHBsYW4gZnJvbSBieSBzdXBwbHlpbmcgb25seSBhCnRva2VuIGFuZCBhIHByaWNlICgjNDcwKS4KCkltbXV0YWJsZTogbm8gZW50cnkgcG9pbnQgY2hhbmdlcyBvciByZW1vdmVzIGEgc3RvcmVkIHRlbXBsYXRlLCBzbyBhbiBJRCBhCmNsaWVudCBoYXMgcmV2aWV3ZWQgYWx3YXlzIG1lYW5zIHRoZSBzYW1lIHRlcm1zLgAAAAAAAAAAAAAM" +
         "UGxhblRlbXBsYXRlAAAABQAAADhTaG9ydCBzdW1tYXJ5IGdpdmVuIHRvIHBsYW5zIGNyZWF0ZWQgZnJvbSB0aGlzIHRlbXBsYXRlLgAAAAtkZXNjcmlwdGlvbgAAAAAQAAAAK1RlbXBsYXRlIGlkLiBUZW1wbGF0ZXMgYXJlIG51bWJlcmVkIGZyb20gMS4AAAAAAmlkAAAAAAAGAAAAS0tlZXBlciB0aXAgaW4gYmFzaXMgcG9pbnRzIG9mIHRoZSBtZXJjaGFudCBzaGFyZS4gQXQgbW9zdApgTUFYX0tFRVBFUl9CUFNgLgAAAAAK" +
         "a2VlcGVyX2JwcwAAAAAABAAAADdEaXNwbGF5IG5hbWUgZ2l2ZW4gdG8gcGxhbnMgY3JlYXRlZCBmcm9tIHRoaXMgdGVtcGxhdGUuAAAAAARuYW1lAAAAEAAAADFCaWxsaW5nIHBlcmlvZCBpbiBzZWNvbmRzLiBBdCBsZWFzdCBgTUlOX1BFUklPRGAuAAAAAAAABnBlcmlvZAAAAAAABg==",
+        "AAAAAQAAANlUb21ic3RvbmUgcmVjb3JkZWQgd2hlbiBhIG1lcmNoYW50IHNvZnQtZGVsZXRlcyBhIHBsYW4gKCMyMTgpLiBUaGUgcGxhbgpyZWNvcmQgc3RheXMgcmVhZGFibGU7IHRoaXMgc2lkZSBlbnRyeSBjYXJyaWVzIHdoeSB0aGUgcGxhbiBzdG9wcGVkIHRha2luZwpuZXcgc3Vic2NyaWJlcnMgYW5kIHdoZW4uIE1pc3NpbmcgbWVhbnMgdGhlIHBsYW4gd2FzIG5vdCBzb2Z0LWRlbGV0ZWQuAAAAAAAAAAAAAA1QbGFu" +
+        "VG9tYnN0b25lAAAAAAAAAgAAADNMZWRnZXIgc2VxdWVuY2UgYXQgd2hpY2ggdGhlIHBsYW4gd2FzIHNvZnQtZGVsZXRlZC4AAAAAEWRlbGV0ZWRfYXRfbGVkZ2VyAAAAAAAABAAAAFZNZXJjaGFudC1zdXBwbGllZCByZWFzb24gZm9yIHJldGlyaW5nIHRoZSBwbGFuLiAxIHRvCmBNQVhfVE9NQlNUT05FX1JFQVNPTl9MRU5gIGJ5dGVzLgAAAAAABnJlYXNvbgAAAAAAEA==",
         "AAAAAQAAACFBIHNpbmdsZSBjb250cmFjdCB1cGdyYWRlIHJlY29yZC4AAAAAAAAAAAAADVVwZ3JhZGVSZWNvcmQAAAAAAAADAAAANExlZGdlciBzZXF1ZW5jZSBudW1iZXIgd2hlbiB0aGUgdXBncmFkZSB3YXMgYXBwbGllZC4AAAAGbGVkZ2VyAAAAAAAEAAAAPFNlbWFudGljIHZlcnNpb24gb2YgdGhlIG5ldyBjb2RlIChmcm9tIGBDQVJHT19QS0dfVkVSU0lPTmApLgAAAAd2ZXJzaW9uAAAAABAAAAAaSGFzaCBvZiB0aGUg" +
         "bmV3IHdhc20gY29kZS4AAAAAAAl3YXNtX2hhc2gAAAAAAAPuAAAAIA==",
         "AAAABQAAAC1FbWl0dGVkIHdoZW4gYSBtZXJjaGFudCBwdWJsaXNoZXMgYSBuZXcgcGxhbi4AAAAAAAAAAAAAC1BsYW5DcmVhdGVkAAAAAAEAAAAMcGxhbl9jcmVhdGVkAAAAEQAAACBBY2NvdW50IHRoYXQgcHVibGlzaGVkIHRoZSBwbGFuLgAAAAhtZXJjaGFudAAAABMAAAABAAAAMVVuaXF1ZSBJRCBhbGxvY2F0ZWQgZm9yIHRoZSBuZXdseSBwdWJsaXNoZWQgcGxhbi4AAAAAAAAHcGxhbl9pZAAAAAAGAAAAAQAAADVTRVAt" +
@@ -929,6 +972,8 @@ export class Client extends ContractClient {
         "bGF5IG5hbWUgb2YgdGhlIG1lcmNoYW50LgAAAAAAAARuYW1lAAAAEAAAAAAAAAAlV2Vic2l0ZSBvciB0ZXJtcyBVUkwgb2YgdGhlIG1lcmNoYW50LgAAAAAAAAN1cmwAAAAAEAAAAAAAAAAC",
         "AAAABQAAAHpFbWl0dGVkIHdoZW4gYSBtZXJjaGFudCBjaGFuZ2VzIGEgcGxhbidzIG9uZS10aW1lIHNldHVwIGZlZSAoIzIxNykuIE9ubHkKbWFuZGF0ZXMgb3BlbmVkIGFmdGVyIHRoZSBjaGFuZ2UgZ2V0IHRoZSBuZXcgZmVlLgAAAAAAAAAAAA9QbGFuU2V0dXBGZWVTZXQAAAAAAQAAABJwbGFuX3NldHVwX2ZlZV9zZXQAAAAAAAMAAAAcTWVyY2hhbnQgdGhhdCBvd25zIHRoZSBwbGFuLgAAAAhtZXJjaGFudAAAABMAAAAB" +
         "AAAAHVBsYW4gd2hvc2Ugc2V0dXAgZmVlIGNoYW5nZWQuAAAAAAAAB3BsYW5faWQAAAAABgAAAAEAAABFTmV3IG9uZS10aW1lIHNldHVwIGZlZSBpbiB0aGUgdG9rZW4ncyBzbWFsbGVzdCB1bml0LiBgMGAgZGlzYWJsZXMgaXQuAAAAAAAACXNldHVwX2ZlZQAAAAAAAAsAAAAAAAAAAg==",
+        "AAAABQAAANhFbWl0dGVkIHdoZW4gYSBtZXJjaGFudCBzb2Z0LWRlbGV0ZXMgYSBwbGFuICgjMjE4KTogdGhlIHBsYW4gc3RvcHMgdGFraW5nCm5ldyBzdWJzY3JpYmVycyBhbmQgY2Fubm90IGJlIHJlYWN0aXZhdGVkLCB3aGlsZSBpdHMgcmVjb3JkIHN0YXlzIHJlYWRhYmxlCmZvciBleGlzdGluZyBtYW5kYXRlcyBhbmQgaGlzdG9yeS4gRXhpc3RpbmcgbWFuZGF0ZXMga2VlcCBjaGFyZ2luZy4AAAAAAAAAD1BsYW5Tb2Z0" +
+        "RGVsZXRlZAAAAAABAAAAEXBsYW5fc29mdF9kZWxldGVkAAAAAAAAAwAAAB1NZXJjaGFudCB0aGF0IG93bmVkIHRoZSBwbGFuLgAAAAAAAAhtZXJjaGFudAAAABMAAAABAAAAG1BsYW4gdGhhdCB3YXMgc29mdC1kZWxldGVkLgAAAAAHcGxhbl9pZAAAAAAGAAAAAQAAAC9NZXJjaGFudC1zdXBwbGllZCByZWFzb24gZm9yIHJldGlyaW5nIHRoZSBwbGFuLgAAAAAGcmVhc29uAAAAAAAQAAAAAAAAAAI=",
         "AAAABQAAAHxFbWl0dGVkIHdoZW4gdGhlIHByb3Bvc2VkIG93bmVyIGFjY2VwdHMgYW5kIHRoZSBwbGFuIGJlY29tZXMgdGhlaXJzLiBUaGUKcGxhbiBtb3ZlcyBiZXR3ZWVuIHRoZSB0d28gbWVyY2hhbnRzJyBwbGFuIGluZGV4ZXMuAAAAAAAAAA9QbGFuVHJhbnNmZXJyZWQAAAAAAQAAABBwbGFuX3RyYW5zZmVycmVkAAAAAwAAAAAAAAAIbWVyY2hhbnQAAAATAAAAAQAAAAAAAAAHcGxhbl9pZAAAAAAGAAAAAQAAAAAAAAAJ" +
         "bmV3X293bmVyAAAAAAAAEwAAAAAAAAAC",
         "AAAABQAAAJJFbWl0dGVkIHdoZW4gdGhlIGFkbWluIHJlcGxhY2VzIHRoaXMgY29udHJhY3QncyB3YXNtLiBQZXJzaXN0ZW50IHN0YXRlIGlzCnVudG91Y2hlZCBieSBhbiB1cGdyYWRlOyB0aGUgbmV3IGNvZGUgcmVhZHMgdGhlIGtleXMgdGhlIG9sZCBjb2RlIHdyb3RlLgAAAAAAAAAAABBDb250cmFjdFVwZ3JhZGVkAAAAAQAAABFjb250cmFjdF91cGdyYWRlZAAAAAAAAAIAAAAAAAAABWFkbWluAAAAAAAAEwAAAAEAAAAA" +
@@ -1030,12 +1075,15 @@ export class Client extends ContractClient {
         "b3NpdGlvbi4gUmVhZGluZyBhIHBhZ2UgdG91Y2hlcwpleGFjdGx5IGBtaW4obGltaXQsIE1BWF9QQUdFKWAgc3RvcmFnZSBlbnRyaWVzIOKAlCBvbmUgcGVyIHBsYW4g4oCUIHNvCmxpc3RpbmcgYSBtZXJjaGFudCdzIHBsYW5zIGlzIE8oMSkgcGVyIGVudHJ5IGFuZCBkb2VzIG5vdCBzY2FuCnVucmVsYXRlZCBtZXJjaGFudHMnIHBsYW5zLgAAAAAAAA5tZXJjaGFudF9wbGFucwAAAAAAAwAAAAAAAAAIbWVyY2hhbnQAAAAT" +
         "AAAAAAAAAAVzdGFydAAAAAAAAAQAAAAAAAAABWxpbWl0AAAAAAAABAAAAAEAAAPqAAAABg==",
         "AAAAAAAAAJlUaGUgcGxhbidzIG9uZS10aW1lIHNldHVwIGZlZSAoIzIxNyksIGluIHRoZSB0b2tlbidzIHNtYWxsZXN0IHVuaXQ7CmAwYCBtZWFucyBub25lLgoKIyBFcnJvcnMKUmV0dXJucyBbYEVycm9yOjpQbGFuTm90Rm91bmRgXSBpZiB0aGUgcGxhbiBkb2VzIG5vdCBleGlzdC4AAAAAAAAOcGxhbl9zZXR1cF9mZWUAAAAAAAEAAAAAAAAAB3BsYW5faWQAAAAABgAAAAEAAAPpAAAACwAAB9AAAAAFRXJyb3IAAAA=",
+        "AAAAAAAAAOJUaGUgdG9tYnN0b25lIHJlY29yZGVkIHdoZW4gYHBsYW5faWRgIHdhcyBzb2Z0LWRlbGV0ZWQgKCMyMTgpLCBvcgpgTm9uZWAgd2hlbiB0aGUgcGxhbiB3YXMgbm90IHNvZnQtZGVsZXRlZC4KCiMgRXJyb3JzClJldHVybnMgW2BFcnJvcjo6UGxhbk5vdEZvdW5kYF0gaWYgdGhlIHBsYW4gZG9lcyBub3QgZXhpc3Q7IGEKaGFyZC1kZWxldGVkIHBsYW4gaXMgcmVwb3J0ZWQgYXMgbWlzc2luZyB0b28uAAAAAAAO" +
+        "cGxhbl90b21ic3RvbmUAAAAAAAEAAAAAAAAAB3BsYW5faWQAAAAABgAAAAEAAAPpAAAD6AAAB9AAAAANUGxhblRvbWJzdG9uZQAAAAAAB9AAAAAFRXJyb3IAAAA=",
         "AAAAAAAAAlxEZWFjdGl2YXRlIHVwIHRvIGBsaW1pdGAgb2YgYG1lcmNoYW50YCdzIHBsYW5zLCBzdGFydGluZyBhdCBwb3NpdGlvbgpgc3RhcnRgIG9mIGl0cyBwbGFuIGluZGV4LiBPbmx5IHBsYW5zIGluIGBtZXJjaGFudGAncyBvd24gaW5kZXggYXJlCnRvdWNoZWQsIHNvIGEgbWVyY2hhbnQgY2FuIG5ldmVyIGRlYWN0aXZhdGUgYW5vdGhlciBtZXJjaGFudCdzIHBsYW5zLgpBbHJlYWR5LWluYWN0aXZlIHBsYW5zIGFy" +
         "ZSBza2lwcGVkLiBSZXR1cm5zIGhvdyBtYW55IHBsYW5zIHdlcmUKZGVhY3RpdmF0ZWQgaW4gdGhpcyBwYWdlLiBBdCBtb3N0IGBtaW4obGltaXQsIE1BWF9QQUdFKWAgcGxhbnMgYXJlCnRvdWNoZWQsIHNvIHRoZSBjYWxsIHN0YXlzIHdpdGhpbiB0aGUgbGVkZ2VyIGVudHJ5IGZvb3RwcmludCBidWRnZXQuCgojIEF1dGgKUmVxdWlyZXMgYXV0aG9yaXphdGlvbiBmcm9tIGBtZXJjaGFudGAuCgojIEV2ZW50cwpFbWl0cyBb" +
         "YFBsYW5TdGF0dXNDaGFuZ2VkYF0gZm9yIGVhY2ggcGxhbiBkZWFjdGl2YXRlZC4KCiMgRXJyb3JzClJldHVybnMgW2BFcnJvcjo6UGxhbk5vdEZvdW5kYF0gaWYgYW4gaW5kZXggc2xvdCBwb2ludHMgdG8gYSBtaXNzaW5nIHBsYW4uAAAAD2RlYWN0aXZhdGVfcGFnZQAAAAADAAAAAAAAAAhtZXJjaGFudAAAABMAAAAAAAAABXN0YXJ0AAAAAAAABAAAAAAAAAAFbGltaXQAAAAAAAAEAAAAAQAAA+kAAAAEAAAH0AAAAAVFcnJv" +
         "cgAAAA==",
-        "AAAAAAAAAVxBY3RpdmF0ZSBvciBkZWFjdGl2YXRlIGEgcGxhbi4gRGVhY3RpdmF0aW5nIHN0b3BzIG5ldyBzdWJzY3JpcHRpb25zIGJ1dApkb2VzIG5vdCBjYW5jZWwgbWFuZGF0ZXMgYWxyZWFkeSBvcGVuIGFnYWluc3QgdGhlIHBsYW4uCgojIEF1dGgKUmVxdWlyZXMgYXV0aG9yaXphdGlvbiBmcm9tIGBtZXJjaGFudGAuCgojIEV2ZW50cwpFbWl0cyBbYFBsYW5TdGF0dXNDaGFuZ2VkYF0uCgojIEVycm9ycwpSZXR1cm5z" +
-        "IFtgRXJyb3I6OlBsYW5Ob3RGb3VuZGBdIGlmIHRoZSBwbGFuIGRvZXMgbm90IGV4aXN0LCBvciBbYEVycm9yOjpOb3RQbGFuT3duZXJgXQppZiB0aGUgY2FsbGVyIGRvZXMgbm90IG93biB0aGUgcGxhbi4AAAAPc2V0X3BsYW5fYWN0aXZlAAAAAAMAAAAAAAAACG1lcmNoYW50AAAAEwAAAAAAAAAHcGxhbl9pZAAAAAAGAAAAAAAAAAZhY3RpdmUAAAAAAAEAAAABAAAD6QAAAAIAAAfQAAAABUVycm9yAAAA",
+        "AAAAAAAAAghBY3RpdmF0ZSBvciBkZWFjdGl2YXRlIGEgcGxhbi4gRGVhY3RpdmF0aW5nIHN0b3BzIG5ldyBzdWJzY3JpcHRpb25zIGJ1dApkb2VzIG5vdCBjYW5jZWwgbWFuZGF0ZXMgYWxyZWFkeSBvcGVuIGFnYWluc3QgdGhlIHBsYW4uIEEgcGxhbgpzb2Z0LWRlbGV0ZWQgd2l0aCBbYFBsYW5SZWdpc3RyeTo6c29mdF9kZWxldGVfcGxhbmBdIGNhbm5vdCBiZQpyZWFjdGl2YXRlZCAoIzIxOCkuCgojIEF1dGgKUmVxdWly" +
+        "ZXMgYXV0aG9yaXphdGlvbiBmcm9tIGBtZXJjaGFudGAuCgojIEV2ZW50cwpFbWl0cyBbYFBsYW5TdGF0dXNDaGFuZ2VkYF0uCgojIEVycm9ycwpSZXR1cm5zIFtgRXJyb3I6OlBsYW5Ob3RGb3VuZGBdIGlmIHRoZSBwbGFuIGRvZXMgbm90IGV4aXN0LCBvciBbYEVycm9yOjpOb3RQbGFuT3duZXJgXQppZiB0aGUgY2FsbGVyIGRvZXMgbm90IG93biB0aGUgcGxhbiwgb3IgW2BFcnJvcjo6UGxhblNvZnREZWxldGVkYF0gaWYK" +
+        "YGFjdGl2ZWAgaXMgYHRydWVgIGFuZCB0aGUgcGxhbiBpcyBzb2Z0LWRlbGV0ZWQuAAAAD3NldF9wbGFuX2FjdGl2ZQAAAAADAAAAAAAAAAhtZXJjaGFudAAAABMAAAAAAAAAB3BsYW5faWQAAAAABgAAAAAAAAAGYWN0aXZlAAAAAAABAAAAAQAAA+kAAAACAAAH0AAAAAVFcnJvcgAAAA==",
         "AAAAAAAAA5pTZXQsIG1vdmUgb3IgY2xlYXIgdGhlIGxlZGdlciBhdCB3aGljaCBhIHBsYW4gc3RvcHMgYWNjZXB0aW5nIG5ldwpzdWJzY3JpYmVycyAoIzQ3OSkuIGBTb21lKGV4cGlyeV9sZWRnZXIpYCBtdXN0IGJlIGluIHRoZSBmdXR1cmU7CmBOb25lYCBjbGVhcnMgdGhlIGV4cGlyeSwgc28gdGhlIHBsYW4gbmV2ZXIgZXhwaXJlcy4KCkV4cGlyeSBvbmx5IHN0b3BzIG5ldyBzaWduLXVwczogdGhlIHN1YnNjcmlwdGlv" +
         "biBjb250cmFjdCByZWplY3RzCmEgc3Vic2NyaWJlIGF0IG9yIGFmdGVyIHRoZSBleHBpcnkgbGVkZ2VyIHdpdGggaXRzIGBQbGFuRXhwaXJlZGAKZXJyb3IsIHdoaWxlIG1hbmRhdGVzIG9wZW5lZCBiZWZvcmUgaXQga2VlcCBjaGFyZ2luZyBvbiB0aGVpcgpmcm96ZW4gdGVybXMuIFRoaXMgaXMgdGhlIGxlZGdlci1zZXF1ZW5jZSBjb3VudGVycGFydCBvZiB0aGUKcGxhbidzIGBhdmFpbGFibGVfdW50aWxgIHRpbWVzdGFt" +
         "cCwgZm9yIG1lcmNoYW50cyB3aG8gdGhpbmsgaW4KbGVkZ2Vycy4gQW55IGNoYW5nZSByZS1hcm1zIHRoZSBvbmUtdGltZSBbYFBsYW5FeHBpcmVkYF0KYW5ub3VuY2VtZW50LCBzbyBhIG1vdmVkIGV4cGlyeSBpcyBhbm5vdW5jZWQgd2hlbiBpdCBwYXNzZXMuCgojIEF1dGgKUmVxdWlyZXMgYXV0aG9yaXphdGlvbiBmcm9tIGBtZXJjaGFudGAuCgojIEV2ZW50cwpFbWl0cyBbYFBsYW5FeHBpcnlTZXRgXS4KCiMgRXJyb3Jz" +
@@ -1044,6 +1092,11 @@ export class Client extends ContractClient {
         "AAAAAAAAADRBbGlhcyBmb3IgW2BQbGFuUmVnaXN0cnk6OnNldF9wbGFuX2NoYXJnZXNfcGF1c2VkYF0uAAAAD3NldF9wbGFuX3BhdXNlZAAAAAADAAAAAAAAAAhtZXJjaGFudAAAABMAAAAAAAAAB3BsYW5faWQAAAAABgAAAAAAAAAGcGF1c2VkAAAAAAABAAAAAQAAA+kAAAACAAAH0AAAAAVFcnJvcgAAAA==",
         "AAAAAAAAAPhHZXQgdGhlIGNvbnRyYWN0J3MgdXBncmFkZSBoaXN0b3J5LgoKUmV0dXJucyBhIHZlY3RvciBvZiB1cGdyYWRlIHJlY29yZHMsIG9sZGVzdCBmaXJzdC4gRWFjaCByZWNvcmQKY29udGFpbnMgdGhlIHZlcnNpb24sIGxlZGdlciBzZXF1ZW5jZSwgYW5kIHdhc20gaGFzaC4gVGhlIGluaXRpYWwKZGVwbG95bWVudCBpcyBub3QgcmVjb3JkZWQ7IG9ubHkgZXhwbGljaXQgdXBncmFkZXMgdmlhIGB1cGdyYWRlX3dh" +
         "c21gCmFwcGVhciBoZXJlLgAAAA91cGdyYWRlX2hpc3RvcnkAAAAAAAAAAAEAAAPqAAAH0AAAAA1VcGdyYWRlUmVjb3JkAAAA",
+        "AAAAAAAAA5xSZXRpcmUgYSBwbGFuIHdpdGggYSB0b21ic3RvbmUgcmVhc29uIHdoaWxlIGtlZXBpbmcgaXQgcmVhZGFibGUKKCMyMTgpLgoKU29mdC1kZWxldGluZyBkZWFjdGl2YXRlcyB0aGUgcGxhbjogbm8gbmV3IHN1YnNjcmlwdGlvbiBjYW4gb3BlbgphZ2FpbnN0IGl0IChgUGxhbkluYWN0aXZlYCksIGFuZCBpdCBjYW4gbmV2ZXIgYmUgcmVhY3RpdmF0ZWQuIFRoZQpwbGFuIHJlY29yZCwgaXRzIG1ldGFkYXRhIGFu" +
+        "ZCBpdHMgaW5kZXhlcyBzdGF5IGluIHBsYWNlLCBzbwpleGlzdGluZyBtYW5kYXRlcyBrZWVwIGNoYXJnaW5nIGFuZCBoaXN0b3J5IHN0YXlzIHJlYWRhYmxlOwpbYFBsYW5SZWdpc3RyeTo6cGxhbl90b21ic3RvbmVgXSByZXR1cm5zIHRoZSByZWFzb24gYW5kIHRoZSBsZWRnZXIKdGhlIHBsYW4gd2FzIHJldGlyZWQgYXQuIFRoaXMgaXMgdGhlIG5vbi1kZXN0cnVjdGl2ZSBhbHRlcm5hdGl2ZSB0bwpbYFBsYW5SZWdpc3Ry" +
+        "eTo6ZGVsZXRlX3BsYW5gXSwgd2hpY2ggcmVtb3ZlcyB0aGUgcmVjb3JkIGFuZCBjYW5jZWxzCm9wZW4gbWFuZGF0ZXMuCgojIEF1dGgKUmVxdWlyZXMgYXV0aG9yaXphdGlvbiBmcm9tIGBtZXJjaGFudGAuCgojIEV2ZW50cwpFbWl0cyBbYFBsYW5Tb2Z0RGVsZXRlZGBdLgoKIyBFcnJvcnMKUmV0dXJucyBbYEVycm9yOjpQbGFuTm90Rm91bmRgXSBpZiB0aGUgcGxhbiBkb2VzIG5vdCBleGlzdCwKW2BFcnJvcjo6Tm90UGxh" +
+        "bk93bmVyYF0gaWYgYG1lcmNoYW50YCBkb2VzIG5vdCBvd24gaXQsCltgRXJyb3I6OkludmFsaWRUb21ic3RvbmVSZWFzb25gXSBpZiBgcmVhc29uYCBpcyBlbXB0eSBvciBsb25nZXIKdGhhbiBbYE1BWF9UT01CU1RPTkVfUkVBU09OX0xFTmBdIGJ5dGVzLCBvcgpbYEVycm9yOjpQbGFuU29mdERlbGV0ZWRgXSBpZiB0aGUgcGxhbiBpcyBhbHJlYWR5IHNvZnQtZGVsZXRlZC4AAAAQc29mdF9kZWxldGVfcGxhbgAAAAMAAAAA" +
+        "AAAACG1lcmNoYW50AAAAEwAAAAAAAAAHcGxhbl9pZAAAAAAGAAAAAAAAAAZyZWFzb24AAAAAABAAAAABAAAD6QAAAAIAAAfQAAAABUVycm9yAAAA",
         "AAAAAAAAAC1Ib3cgbWFueSBwbGFucyBhY2NlcHQgYHRva2VuYCwgYWN0aXZlIG9yIG5vdC4AAAAAAAAQdG9rZW5fcGxhbl9jb3VudAAAAAEAAAAAAAAABXRva2VuAAAAAAAAEwAAAAEAAAAE",
         "AAAAAAAAAYxBY2NlcHQgYSBwcm9wb3NlZCBvd25lcnNoaXAgdHJhbnNmZXIuIE9ubHkgdGhlIHByb3Bvc2VkIGBuZXdfb3duZXJgCm1heSBhY2NlcHQsIGFuZCB0aGUgcGxhbiBtb3ZlcyBiZXR3ZWVuIHRoZSB0d28gbWVyY2hhbnRzJyBwbGFuCmluZGV4ZXMuIE1hbmRhdGVzIGFscmVhZHkgb3BlbiBhZ2FpbnN0IHRoZSBwbGFuIGtlZXAgcGF5aW5nIHRoZQpgcGF5b3V0YCBhZGRyZXNzIGZyb3plbiBhdCB0aGVpciBzaWdu" +
         "LXVwOyBhIHRyYW5zZmVyIG5ldmVyIHJlcHJpY2VzCm9yIHJlZGlyZWN0cyBhbiBleGlzdGluZyBzdWJzY3JpYmVyLCBpdCBvbmx5IGNoYW5nZXMgd2hvIG1hbmFnZXMgdGhlCnBsYW4gYW5kIHdoaWNoIG1lcmNoYW50IG5ld2x5IG9wZW5lZCBtYW5kYXRlcyBhcmUgYXR0cmlidXRlZCB0by4AAAARYWNjZXB0X3BsYW5fb3duZXIAAAAAAAACAAAAAAAAAAluZXdfb3duZXIAAAAAAAATAAAAAAAAAAdwbGFuX2lkAAAAAAYAAAAB" +
@@ -1089,10 +1142,10 @@ export class Client extends ContractClient {
         "IyBBdXRoClJlcXVpcmVzIGF1dGhvcml6YXRpb24gZnJvbSBgbmV3X293bmVyYC4KCiMgRXZlbnRzCkVtaXRzIFtgTWVyY2hhbnRQbGFuVHJhbnNmZXJyZWRgXSBmb3IgZWFjaCBwbGFuIHRyYW5zZmVycmVkLgoKIyBFcnJvcnMKUmV0dXJucyBbYEVycm9yOjpNZXJjaGFudE93bmVyUHJvcG9zYWxOb3RGb3VuZGBdIGlmIG5vIGNhdGFsb2d1ZQp0cmFuc2ZlciBpcyBwZW5kaW5nIGZvciBgbWVyY2hhbnRgLCBvcgpbYEVycm9y" +
         "OjpOb3RQZW5kaW5nTWVyY2hhbnRPd25lcmBdIGlmIGBuZXdfb3duZXJgIGlzIG5vdCB0aGUKcHJvcG9zZWQgc3VjY2Vzc29yAAAAFWFjY2VwdF9tZXJjaGFudF9vd25lcgAAAAAAAAQAAAAAAAAACG1lcmNoYW50AAAAEwAAAAAAAAAJbmV3X293bmVyAAAAAAAAEwAAAAAAAAAFc3RhcnQAAAAAAAAEAAAAAAAAAAVsaW1pdAAAAAAAAAQAAAABAAAD6QAAAAQAAAfQAAAABUVycm9yAAAA",
         "AAAAAAAAAI5UaGUgSUQgdGhlIG5leHQgcGxhbiB0ZW1wbGF0ZSB3aWxsIGdldCAoIzQ3MCkuIFRlbXBsYXRlcyBhcmUKbnVtYmVyZWQgZnJvbSAxLCBzbyBldmVyeSBJRCBiZWxvdyB0aGlzIG9uZSBjYW4gYmUgcmVhZCB3aXRoCmBnZXRfcGxhbl90ZW1wbGF0ZWAuAAAAAAAVbmV4dF9wbGFuX3RlbXBsYXRlX2lkAAAAAAAAAAAAAAEAAAAG",
-        "AAAAAAAAAnVTZXQgYSBwbGFuJ3MgZ3JhY2Ugd2luZG93IGluIHNlY29uZHMgKCMzMTIpLiBUaGUgd2luZG93IGlzIGNvcGllZAppbnRvIGVhY2ggbmV3IG1hbmRhdGUgYXQgc2lnbi11cCwgc28gYSBsYXRlciBjaGFuZ2UgYWZmZWN0cyBvbmx5CnN1YnNjcmlwdGlvbnMgb3BlbmVkIGFmdGVyIGl0LiBgMGAgZGlzYWJsZXMgdGhlIGdyYWNlIHZpZXcuCgpUaGUgd2luZG93IGlzIG9ubHkgYSB3YXJuaW5nIHBlcmlvZDogc3Vi" +
-        "c2NyaXB0aW9uJ3MKYGlzX2luX2dyYWNlX3BlcmlvZGAgcmVwb3J0cyBhIG1hbmRhdGUgYXMgcmVjb3ZlcmFibGUgYmV0d2VlbiBpdHMKZHVlIHRpbWUgYW5kIHRoZSBlbmQgb2YgdGhlIGZyb3plbiB3aW5kb3cuIEl0IGRvZXMgbm90IGNhbmNlbCBvcgpvdGhlcndpc2UgY2hhbmdlIHRoZSBtYW5kYXRlLgoKIyBBdXRoClJlcXVpcmVzIGF1dGhvcml6YXRpb24gZnJvbSB0aGUgcGxhbidzIG1lcmNoYW50LgoKIyBFdmVudHMK" +
-        "RW1pdHMgW2BQbGFuR3JhY2VQZXJpb2RTZXRgXS4KCiMgRXJyb3JzClJldHVybnMgW2BFcnJvcjo6UGxhbk5vdEZvdW5kYF0gaWYgdGhlIHBsYW4gZG9lcyBub3QgZXhpc3QsIG9yCltgRXJyb3I6Ok5vdFBsYW5Pd25lcmBdIGlmIGBtZXJjaGFudGAgZG9lcyBub3Qgb3duIGl0LgAAAAAAABVzZXRfcGxhbl9ncmFjZV9wZXJpb2QAAAAAAAADAAAAAAAAAAhtZXJjaGFudAAAABMAAAAAAAAAB3BsYW5faWQAAAAABgAAAAAAAAAR" +
-        "Z3JhY2VfcGVyaW9kX3NlY3MAAAAAAAAGAAAAAQAAA+kAAAACAAAH0AAAAAVFcnJvcgAAAA==",
+        "AAAAAAAAAuJTZXQgYSBwbGFuJ3MgZ3JhY2Ugd2luZG93IGluIHNlY29uZHMgKCMzMTIsICM0NjkpLiBUaGUgd2luZG93IGlzCmNvcGllZCBpbnRvIGVhY2ggbmV3IG1hbmRhdGUgYXQgc2lnbi11cCwgc28gYSBsYXRlciBjaGFuZ2UgYWZmZWN0cwpvbmx5IHN1YnNjcmlwdGlvbnMgb3BlbmVkIGFmdGVyIGl0LiBgMGAgZGlzYWJsZXMgdGhlIGdyYWNlIHdpbmRvdy4KCkFmdGVyIGEgZHVlIGNoYXJnZSBmYWlscyBhbmQgdGhl" +
+        "IG1hbmRhdGUgaXMgbWFya2VkIGBQYXN0RHVlYCwgdGhlCmZyb3plbiB3aW5kb3cgZ2l2ZXMgdGhlIHN1YnNjcmliZXIgdGltZSB0byB0b3AgdXA6IHN1YnNjcmlwdGlvbidzCmBpc19pbl9ncmFjZV9wZXJpb2RgIHJlcG9ydHMgdGhlIHJlY292ZXJhYmxlIHRpbWUsIGEKYEdyYWNlUGVyaW9kU3RhcnRlZGAgZXZlbnQgYW5ub3VuY2VzIHRoZSBkZWFkbGluZSwgYSBzdWNjZXNzZnVsCmBjaGFyZ2VgIHJlc3RvcmVzIHRoZSBt" +
+        "YW5kYXRlLCBhbmQgYW4gZXhwaXJlZCB3aW5kb3cgY2FuY2VscyBpdC4KCiMgQXV0aApSZXF1aXJlcyBhdXRob3JpemF0aW9uIGZyb20gdGhlIHBsYW4ncyBtZXJjaGFudC4KCiMgRXZlbnRzCkVtaXRzIFtgUGxhbkdyYWNlUGVyaW9kU2V0YF0uCgojIEVycm9ycwpSZXR1cm5zIFtgRXJyb3I6OlBsYW5Ob3RGb3VuZGBdIGlmIHRoZSBwbGFuIGRvZXMgbm90IGV4aXN0LCBvcgpbYEVycm9yOjpOb3RQbGFuT3duZXJgXSBpZiBg" +
+        "bWVyY2hhbnRgIGRvZXMgbm90IG93biBpdC4AAAAAABVzZXRfcGxhbl9ncmFjZV9wZXJpb2QAAAAAAAADAAAAAAAAAAhtZXJjaGFudAAAABMAAAAAAAAAB3BsYW5faWQAAAAABgAAAAAAAAARZ3JhY2VfcGVyaW9kX3NlY3MAAAAAAAAGAAAAAQAAA+kAAAACAAAH0AAAAAVFcnJvcgAAAA==",
         "AAAAAAAAAdVTZXQgYSBwbGFuJ3MgZnJlZSB0cmlhbCBsZW5ndGggaW4gc2Vjb25kcyAoIzIxNykuIEJpbGxpbmcgc3RhcnRzCmB0cmlhbF9wZXJpb2Rfc2Vjc2AgYWZ0ZXIgdGhlIG1hbmRhdGUncyBzY2hlZHVsZWQgc3RhcnQsIHNvIGAwYApkaXNhYmxlcyB0aGUgdHJpYWwuIFRoZSB2YWx1ZSBpcyBjb3BpZWQgaW50byBlYWNoIG5ldyBtYW5kYXRlIGF0CnNpZ24tdXAsIHNvIGEgY2hhbmdlIGFmZmVjdHMgb25seSBtYW5k" +
         "YXRlcyBvcGVuZWQgYWZ0ZXIgaXQuCgojIEF1dGgKUmVxdWlyZXMgYXV0aG9yaXphdGlvbiBmcm9tIGBtZXJjaGFudGAuCgojIEV2ZW50cwpFbWl0cyBbYFBsYW5UcmlhbFBlcmlvZFNldGBdLgoKIyBFcnJvcnMKUmV0dXJucyBbYEVycm9yOjpQbGFuTm90Rm91bmRgXSBpZiB0aGUgcGxhbiBkb2VzIG5vdCBleGlzdCwgb3IKW2BFcnJvcjo6Tm90UGxhbk93bmVyYF0gaWYgYG1lcmNoYW50YCBkb2VzIG5vdCBvd24gaXQuAAAA" +
         "AAAAFXNldF9wbGFuX3RyaWFsX3BlcmlvZAAAAAAAAAMAAAAAAAAACG1lcmNoYW50AAAAEwAAAAAAAAAHcGxhbl9pZAAAAAAGAAAAAAAAABF0cmlhbF9wZXJpb2Rfc2VjcwAAAAAAAAYAAAABAAAD6QAAAAIAAAfQAAAABUVycm9yAAAA",
@@ -1187,11 +1240,13 @@ export class Client extends ContractClient {
     set_successor : this.txFromJson<Result<null, Error>>,
     merchant_plans : this.txFromJson<Array<bigint>>,
     plan_setup_fee : this.txFromJson<Result<bigint, Error>>,
+    plan_tombstone : this.txFromJson<Result<PlanTombstone | null, Error>>,
     deactivate_page : this.txFromJson<Result<number, Error>>,
     set_plan_active : this.txFromJson<Result<null, Error>>,
     set_plan_expiry : this.txFromJson<Result<null, Error>>,
     set_plan_paused : this.txFromJson<Result<null, Error>>,
     upgrade_history : this.txFromJson<Array<UpgradeRecord>>,
+    soft_delete_plan : this.txFromJson<Result<null, Error>>,
     token_plan_count : this.txFromJson<number>,
     accept_plan_owner : this.txFromJson<Result<null, Error>>,
     get_plan_template : this.txFromJson<Result<PlanTemplate, Error>>,
@@ -1288,6 +1343,12 @@ export class Client extends ContractClient {
    */
   planSetupFeeSetEventFilter(topicValues?: { merchant?: string | Address; plan_id?: bigint }): string[] {
     return this.spec.eventTopicFilter("PlanSetupFeeSet", topicValues);
+  }
+  /**
+   * Build a topics filter row for the "PlanSoftDeleted" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.
+   */
+  planSoftDeletedEventFilter(topicValues?: { merchant?: string | Address; plan_id?: bigint }): string[] {
+    return this.spec.eventTopicFilter("PlanSoftDeleted", topicValues);
   }
   /**
    * Build a topics filter row for the "PlanTransferred" event, for use in `Api.EventFilter.topics` when calling `server.getEvents`. Omitted fields match any value.

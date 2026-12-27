@@ -1029,6 +1029,175 @@ fn withdraw_all_rejects_a_different_signer() {
 }
 
 // ---------------------------------------------------------------------------
+// sweep_dust: clear a sub-threshold leftover without exiting a funded vault
+// ---------------------------------------------------------------------------
+
+#[test]
+fn sweep_dust_returns_a_sub_threshold_leftover() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &37);
+
+    assert_eq!(h.vault.sweep_dust(&user, &h.token, &100), 37);
+
+    // DustSwept first, then the Withdraw balance indexers already track.
+    let all_events = h.env.events().all();
+    let events = all_events.events();
+    // The token's own transfer event precedes the vault's two.
+    assert_eq!(events.len(), 3);
+    let names: std::vec::Vec<_> = events[1..]
+        .iter()
+        .map(|event| {
+            let ContractEventBody::V0(body) = &event.body;
+            let ScVal::Symbol(ScSymbol(name)) = &body.topics[0] else {
+                panic!("topic 0 is not a symbol");
+            };
+            name.clone()
+        })
+        .collect();
+    let dust: soroban_sdk::xdr::StringM<32> = "dust_swept".try_into().unwrap();
+    let withdraw: soroban_sdk::xdr::StringM<32> = "withdraw".try_into().unwrap();
+    assert_eq!(names, std::vec![dust, withdraw]);
+
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+    assert_eq!(h.token_client.balance(&user), 10_000);
+    assert_eq!(h.token_client.balance(&h.vault_id), 0);
+}
+
+#[test]
+fn sweep_dust_at_exactly_the_threshold_sweeps() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &100);
+
+    assert_eq!(h.vault.sweep_dust(&user, &h.token, &100), 100);
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+}
+
+#[test]
+fn sweep_dust_refuses_a_balance_above_the_threshold() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &4_000);
+
+    // A funded vault is not dust: nothing moves, so an automated cleanup
+    // cannot exit it by mistake.
+    assert_eq!(
+        h.vault.try_sweep_dust(&user, &h.token, &100),
+        Err(Ok(Error::BalanceAboveDustThreshold))
+    );
+    assert_eq!(h.vault.balance(&user, &h.token), 4_000);
+    assert_eq!(h.token_client.balance(&user), 6_000);
+    assert_eq!(h.token_client.balance(&h.vault_id), 4_000);
+}
+
+#[test]
+fn sweep_dust_on_an_empty_balance_returns_zero_without_moving_tokens() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+
+    assert_eq!(h.vault.sweep_dust(&user, &h.token, &100), 0);
+    assert_eq!(h.env.events().all().events().len(), 0);
+    assert_eq!(h.token_client.balance(&user), 10_000);
+}
+
+#[test]
+fn sweep_dust_rejects_a_non_positive_threshold() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &37);
+
+    assert_eq!(
+        h.vault.try_sweep_dust(&user, &h.token, &0),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert_eq!(
+        h.vault.try_sweep_dust(&user, &h.token, &-1),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert_eq!(h.vault.balance(&user, &h.token), 37);
+}
+
+#[test]
+fn sweep_dust_leaves_reserves_behind() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &1_000);
+    h.vault.set_reserve(&user, &h.token, &1, &970);
+
+    // Only the 30 unreserved units are dust; the reserve a mandate is
+    // counting on stays, even though the total balance exceeds the
+    // threshold.
+    assert_eq!(h.vault.sweep_dust(&user, &h.token, &100), 30);
+    assert_eq!(h.vault.balance(&user, &h.token), 970);
+    assert_eq!(h.vault.reserved(&user, &h.token, &1), 970);
+    assert_eq!(h.token_client.balance(&user), 9_030);
+
+    // Fully reserved now: a second sweep is an empty no-op.
+    assert_eq!(h.vault.sweep_dust(&user, &h.token, &100), 0);
+    assert_eq!(h.vault.balance(&user, &h.token), 970);
+}
+
+#[test]
+fn sweep_dust_requires_user_auth() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &37);
+    let attacker = Address::generate(&h.env);
+
+    h.env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &h.vault_id,
+            fn_name: "sweep_dust",
+            args: (&user, &h.token, 100i128).into_val(&h.env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    assert!(h.vault.try_sweep_dust(&user, &h.token, &100).is_err());
+    assert_eq!(h.vault.balance(&user, &h.token), 37);
+    assert_eq!(h.token_client.balance(&h.vault_id), 37);
+}
+
+#[test]
+fn sweep_dust_shares_the_operation_window() {
+    let h = setup();
+    let user = funded_user(&h, 100_000);
+
+    // Eight operations fill one window, leaving a dust-sized balance.
+    for _ in 0..4 {
+        h.vault.deposit(&user, &h.token, &1_000);
+        h.vault.withdraw(&user, &h.token, &990);
+    }
+    assert_eq!(h.vault.balance(&user, &h.token), 40);
+
+    assert_eq!(
+        h.vault.try_sweep_dust(&user, &h.token, &100),
+        Err(Ok(Error::RateLimitExceeded))
+    );
+    assert_eq!(h.vault.balance(&user, &h.token), 40);
+
+    // Once the fixed window rolls over, the sweep goes through.
+    h.env.ledger().set_timestamp(VAULT_OPERATION_WINDOW_SECS);
+    assert_eq!(h.vault.sweep_dust(&user, &h.token, &100), 40);
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+}
+
+#[test]
+fn sweep_dust_is_not_blocked_by_the_minimum_balance() {
+    let h = setup();
+    let user = funded_user(&h, 10_000);
+    h.vault.deposit(&user, &h.token, &37);
+    h.vault.set_min_balance(&h.vault.admin(), &1_000);
+
+    // Like withdraw_all, the deliberate exit of what is left ignores the
+    // minimum that guards partial withdrawals.
+    assert_eq!(h.vault.sweep_dust(&user, &h.token, &100), 37);
+    assert_eq!(h.vault.balance(&user, &h.token), 0);
+}
+
+// ---------------------------------------------------------------------------
 // Token allowlist (#39): only tokens the admin vouched for may be deposited
 // ---------------------------------------------------------------------------
 
@@ -5289,6 +5458,23 @@ fn withdraw_all_above_the_threshold_needs_the_cosigner() {
 }
 
 #[test]
+fn sweep_dust_above_the_threshold_needs_the_cosigner() {
+    let h = setup();
+    let (user, cosigner) = cosigned_user(&h, 5_000);
+    let args: soroban_sdk::Vec<soroban_sdk::Val> =
+        (user.clone(), h.token.clone(), 5_000i128).into_val(&h.env);
+
+    // A generous dust threshold cannot slip a large exit past the co-signer.
+    authorize(&h, &[&user], "sweep_dust", args.clone());
+    assert!(h.vault.try_sweep_dust(&user, &h.token, &5_000).is_err());
+    assert_eq!(h.vault.balance(&user, &h.token), 5_000);
+
+    authorize(&h, &[&user, &cosigner], "sweep_dust", args);
+    assert_eq!(h.vault.sweep_dust(&user, &h.token, &5_000), 5_000);
+    assert_eq!(h.token_client.balance(&user), 5_000);
+}
+
+#[test]
 fn the_threshold_only_applies_to_subscribers_with_a_cosigner() {
     let h = setup();
     h.vault
@@ -7270,6 +7456,7 @@ fn every_mutating_entry_point_rejects_an_unauthenticated_call() {
         h.vault.try_withdraw_to(&user, &h.token, &other, &1)
     );
     rejected!("withdraw_all", h.vault.try_withdraw_all(&user, &h.token));
+    rejected!("sweep_dust", h.vault.try_sweep_dust(&user, &h.token, &100));
     rejected!(
         "set_withdrawal_cosigner",
         h.vault.try_set_withdrawal_cosigner(&user, &other)
@@ -7635,6 +7822,20 @@ fn fuzz_mutating_functions_reject_absent_and_wrong_signers() {
         expect_rejected!(
             "withdraw_all (wrong signer)",
             h.vault.try_withdraw_all(&user, &h.token)
+        );
+
+        h.env.set_auths(&[]);
+        expect_rejected!("sweep_dust", h.vault.try_sweep_dust(&user, &h.token, &100));
+        only_signer(
+            &h.env,
+            wrong,
+            &h.vault_id,
+            "sweep_dust",
+            (&user, &h.token, &100i128),
+        );
+        expect_rejected!(
+            "sweep_dust (wrong signer)",
+            h.vault.try_sweep_dust(&user, &h.token, &100)
         );
 
         h.env.set_auths(&[]);
