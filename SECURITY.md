@@ -57,9 +57,12 @@ These are understood tradeoffs, not undiscovered bugs:
   withdrawable), and replace the contract code with `upgrade_wasm`. Production
   deployment must place both admin keys behind a multisig.
 - **No reentrancy guard.** The contracts call out to a SEP-41 token during
-  `debit`. State is written before the transfer in every path, so a malicious
-  token cannot observe stale balances, but a hostile token contract can still
-  fail or grief a charge.
+  `debit`, and `subscription:refund` calls the token directly. State is
+  written and its events published before every token transfer (`vault`
+  balance updates and `subscription` mandate updates), so a malicious token
+  cannot observe stale balances or refund ceilings (#233). The Soroban host
+  also refuses re-entry into a contract already on the call stack. A hostile
+  token contract can still fail or grief a charge.
 - **Keeper tips and front-running.** A plan may pay whoever settles a due
   charge a tip of at most 5% of the merchant's share (`MAX_KEEPER_BPS`), funded
   by the merchant. Settlement is open to any caller, so the first keeper to land

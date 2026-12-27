@@ -199,7 +199,12 @@ export const Error = {
    * `soft_delete_plan` was called for a plan that is already soft-deleted,
    * or `set_plan_active(true)` tried to reactivate one (#218).
    */
-  143 : { message: "PlanSoftDeleted" }
+  143 : { message: "PlanSoftDeleted" },
+  /**
+   * `set_plan_activation_ledger` was given an activation ledger that is
+   * not in the future (#216).
+   */
+  144 : { message: "InvalidActivationLedger" }
 }
 
 /**
@@ -403,23 +408,6 @@ export interface PlanTemplate {
 }
 
 /**
- * Tombstone recorded when a merchant soft-deletes a plan (#218). The plan
- * record stays readable; this side entry carries why the plan stopped taking
- * new subscribers and when. Missing means the plan was not soft-deleted.
- */
-export interface PlanTombstone {
-  /**
-   * Ledger sequence at which the plan was soft-deleted.
-   */
-  deleted_at_ledger: number;
-  /**
-   * Merchant-supplied reason for retiring the plan. 1 to
-   * `MAX_TOMBSTONE_REASON_LEN` bytes.
-   */
-  reason: string;
-}
-
-/**
  * A single contract upgrade record.
  */
 export interface UpgradeRecord {
@@ -551,6 +539,25 @@ export interface PlanDeletedEvent {
  * the next successful read emits it. Mandates opened before the expiry are
  * unaffected and keep charging.
  */
+export interface PlanActivationSetEvent {
+  name: "PlanActivationSet";
+  data: {
+    /**
+     * Ledger sequence from which the plan accepts new subscribers, or
+     * `null` when the schedule was cleared.
+     */
+    activation_ledger?: number | null;
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose activation ledger changed.
+     */
+    plan_id: bigint;
+  };
+}
+
 export interface PlanExpiredEvent {
   name: "PlanExpired";
   data: {
@@ -687,29 +694,6 @@ export interface PlanSetupFeeSetEvent {
      * New one-time setup fee in the token's smallest unit. `0` disables it.
      */
     setup_fee?: bigint;
-  };
-}
-
-/**
- * Emitted when a merchant soft-deletes a plan (#218): the plan stops taking
- * new subscribers and cannot be reactivated, while its record stays readable
- * for existing mandates and history. Existing mandates keep charging.
- */
-export interface PlanSoftDeletedEvent {
-  name: "PlanSoftDeleted";
-  data: {
-    /**
-     * Merchant that owned the plan.
-     */
-    merchant: string;
-    /**
-     * Plan that was soft-deleted.
-     */
-    plan_id: bigint;
-    /**
-     * Merchant-supplied reason for retiring the plan.
-     */
-    reason?: string;
   };
 }
 
@@ -1245,5 +1229,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlanTagsSetEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanSoftDeletedEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | MerchantPlanTransferredEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent | MerchantOwnershipProposedEvent;
+    export type ContractEvent = PlanActivationSetEvent | PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlanTagsSetEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | MerchantPlanTransferredEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent | MerchantOwnershipProposedEvent;
     

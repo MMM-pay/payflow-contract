@@ -88,6 +88,7 @@
 //! | `cancel_plan_mandates` | 1 (PlanRegistry) | 0 | ≤50 (index slots + Mandates) | ≤25 Mandates + cursor, seat count, revenue | Registry only (#428) |
 //! | `cancel_deleted_plan_page` | 0 | 0 | ≤50 (index slots + Mandates) | ≤25 Mandates + cursor, seat count | Permissionless (#428) |
 //! | `quote_charge` | 0 | 0 | 1–3 (Mandate, Plan, retry window) | 0 | |
+//! | `estimate_storage_cost` | 0 | 0 | 0 | 0 | Pure view (#487); no storage access |
 //! | `is_in_grace_period` | 0 | 0 | 1–2 (Mandate, MandateGracePeriod) | 0 | |
 //! | `notify_upcoming_charge` | 1 (PlanRegistry) | 0 | 2 (Mandate, ChargeNoticeSent) + registry notice and pause reads | 1 (ChargeNoticeSent) | Permissionless (#437); emits ChargeUpcoming once per cycle |
 //! | `can_notify_upcoming_charge` | 1 (PlanRegistry) | 0 | 2 (Mandate, ChargeNoticeSent) + registry notice and pause reads | 0 | |
@@ -196,9 +197,11 @@ pub const DEFAULT_MIN_FEE_DELAY: u32 = 3 * DAY_IN_LEDGERS;
 pub const MAX_CHARGE_BATCH: u32 = 4;
 
 /// `charge_batch` limit until the operator sets one (#424). Fits even when
-/// every charge also pays a referral, completes its mandate and raises a
-/// low-balance alert (#472).
-pub const DEFAULT_CHARGE_BATCH: u32 = 3;
+/// every charge also pays a referral, completes its mandate, emits the
+/// [`MandateExpiring`] notice (#486) and raises a low-balance alert (#472):
+/// a completing charge publishes about 5.8 KiB of events, so three of them
+/// would exceed the network's 16 KiB limit.
+pub const DEFAULT_CHARGE_BATCH: u32 = 2;
 
 /// Most mandates one `subscribe_batch` may open (#473). As for
 /// [`MAX_CHARGE_BATCH`], the binding constraint is the network's 16 KiB of
@@ -305,6 +308,25 @@ mod contract {
                 &env,
                 concat!(env!("CARGO_PKG_NAME"), "@", env!("CARGO_PKG_VERSION")),
             )
+        }
+
+        /// Estimate the XLM rent, in stroops, of the storage a Payflow
+        /// operation creates (#487): publishing a plan, opening a vault
+        /// balance or opening a mandate.
+        ///
+        /// A pure view: it reads nothing from storage, writes nothing and
+        /// charges no authorization, so a UI can call it before a user signs
+        /// and show the expected cost. It covers the rent of the entries the
+        /// operation writes for their 90-day lifetime, and nothing else. See
+        /// [`payflow_common::estimate_storage_cost`] for the model.
+        ///
+        /// # Auth
+        /// None.
+        ///
+        /// # Events
+        /// Emits no events.
+        pub fn estimate_storage_cost(operation: payflow_common::StorageOperation) -> i128 {
+            payflow_common::estimate_storage_cost(operation)
         }
 
         /// Read-only deployment identity and linked contract addresses.
@@ -829,6 +851,15 @@ mod contract {
                 }
             }
 
+            // A plan scheduled to activate at a future ledger (#216) refuses
+            // new sign-ups until that ledger is reached. Existing mandates
+            // are unaffected, exactly as for expiry above.
+            if let Some(activation) = Self::read_plan_activation_ledger(&env, &registry, plan_id) {
+                if env.ledger().sequence() < activation {
+                    return Err(Error::PlanNotYetActive);
+                }
+            }
+
             // Seat cap (from #158): a plan with a non-zero `max_subscribers`
             // refuses a new mandate once that many are already open. The count
             // is maintained incrementally (inc here, dec when a mandate closes).
@@ -1066,7 +1097,8 @@ mod contract {
         /// Emits [`MandateUpdated`], [`Charged`] and [`ChargeReceipt`], then
         /// [`PartialCharge`] if the vault could not cover the full price and
         /// the plan allows partial charges (#429). If this charge completes
-        /// the mandate, also emits [`MandateCompleted`].
+        /// the mandate, also emits [`MandateCompleted`] and the structured
+        /// [`MandateExpiring`] notice (#486).
         ///
         /// # Errors
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
@@ -1398,6 +1430,20 @@ mod contract {
             }
 
             if completed {
+                // Structured expiry notice (#486), in the same transaction as
+                // the completion it reports.
+                crate::events::MandateExpiring {
+                    mandate_id,
+                    subscriber: mandate.subscriber.clone(),
+                    merchant: mandate.merchant.clone(),
+                    plan_id: mandate.plan_id,
+                    token: mandate.token.clone(),
+                    charges_made: mandate.charges_made,
+                    last_charge: now,
+                    max_charges_reached: mandate.max_charges != 0
+                        && mandate.charges_made >= mandate.max_charges,
+                }
+                .publish(env);
                 MandateCompleted {
                     mandate_id,
                     subscriber: mandate.subscriber,
@@ -1502,7 +1548,8 @@ mod contract {
         ///
         /// # Events
         /// Emits [`MandateUpdated`] and [`ExtraCharged`]. If this charge reaches
-        /// a mandate cap, also emits [`MandateCompleted`]. When it is the first
+        /// a mandate cap, also emits [`MandateCompleted`] and [`MandateExpiring`]
+        /// (#486). When it is the first
         /// settled charge of a mandate with a `start_ledger`, also emits
         /// [`MandateActivated`].
         ///
@@ -1649,6 +1696,20 @@ mod contract {
             }
             .publish(&env);
             if completed {
+                // Structured expiry notice (#486): an extra charge that
+                // reaches a cap ends the mandate just as a recurring one can.
+                crate::events::MandateExpiring {
+                    mandate_id,
+                    subscriber: mandate.subscriber.clone(),
+                    merchant: mandate.merchant.clone(),
+                    plan_id: mandate.plan_id,
+                    token: mandate.token.clone(),
+                    charges_made: mandate.charges_made,
+                    last_charge: now,
+                    max_charges_reached: mandate.max_charges != 0
+                        && mandate.charges_made >= mandate.max_charges,
+                }
+                .publish(&env);
                 MandateCompleted {
                     mandate_id,
                     subscriber: mandate.subscriber,
@@ -2665,17 +2726,13 @@ mod contract {
                 return Err(Error::RefundExceedsReceived);
             }
 
-            let token_client = token::TokenClient::new(&env, &mandate.token);
-            let received_before = token_client.balance(&mandate.subscriber);
-            token_client.transfer(&merchant, &mandate.subscriber, &amount);
-            let received = token_client
-                .balance(&mandate.subscriber)
-                .checked_sub(received_before)
-                .ok_or(Error::UnexpectedTransferAmount)?;
-            if received != amount {
-                return Err(Error::UnexpectedTransferAmount);
-            }
-
+            // Checks-effects-interactions (#233): record the refund and
+            // publish its events before calling the token contract, so a
+            // hostile token never observes a stale refund ceiling and cannot
+            // be used to refund the same proceeds twice. Any failure in the
+            // transfer or the received-amount check below returns an error,
+            // which rolls this whole invocation back, storage and events
+            // included.
             mandate.refunded += amount;
             Self::write_mandate(&env, &mandate);
 
@@ -2688,11 +2745,22 @@ mod contract {
             Refunded {
                 mandate_id,
                 subscriber: mandate.subscriber.clone(),
-                merchant,
+                merchant: merchant.clone(),
                 amount,
                 refunded_total: mandate.refunded,
             }
             .publish(&env);
+
+            let token_client = token::TokenClient::new(&env, &mandate.token);
+            let received_before = token_client.balance(&mandate.subscriber);
+            token_client.transfer(&merchant, &mandate.subscriber, &amount);
+            let received = token_client
+                .balance(&mandate.subscriber)
+                .checked_sub(received_before)
+                .ok_or(Error::UnexpectedTransferAmount)?;
+            if received != amount {
+                return Err(Error::UnexpectedTransferAmount);
+            }
             Ok(())
         }
 
@@ -3126,8 +3194,9 @@ mod contract {
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist.
         pub fn mandate_terms(env: Env, mandate_id: u64) -> Result<MandateTerms, Error> {
             let mandate = Self::read_mandate(&env, mandate_id)?;
+            let now = env.ledger().timestamp();
             let paused = mandate.status == MandateStatus::Paused
-                && !super::lifecycle::active_at(&mandate, env.ledger().timestamp());
+                && !super::lifecycle::active_at(&mandate, now);
             Ok(MandateTerms {
                 amount: mandate.amount,
                 period: mandate.period,
@@ -3138,9 +3207,29 @@ mod contract {
                 extra_charge_cap: mandate.extra_charge_cap,
                 paused,
                 next_charge: mandate.next_charge,
+                next_charge_ledger: super::views::next_charge_ledger(
+                    mandate.next_charge,
+                    now,
+                    env.ledger().sequence(),
+                ),
                 minimum_commitment: mandate.minimum_commitment,
                 plan_snapshot: mandate.plan_snapshot,
             })
+        }
+
+        /// The mandate view (#360): everything
+        /// [`mandate_terms`](Self::mandate_terms) returns, including the
+        /// estimated `next_charge_ledger` at which `charge` would accept the
+        /// next charge as due. Alias of `mandate_terms`, kept as a named
+        /// mandate-info view for clients that ask for it.
+        ///
+        /// # Auth
+        /// None.
+        ///
+        /// # Errors
+        /// Returns [`Error::MandateNotFound`] if the mandate does not exist.
+        pub fn mandate_info(env: Env, mandate_id: u64) -> Result<MandateTerms, Error> {
+            Self::mandate_terms(env, mandate_id)
         }
 
         /// Estimate when the mandate's final capped charge is scheduled.
@@ -3669,6 +3758,8 @@ mod contract {
         ) -> Vec<MandateSummary> {
             let len = Self::index_len(&env, DataKey::SubscriberMandateCount(subscriber.clone()));
             let end = start.saturating_add(limit.min(MAX_PAGE)).min(len);
+            let now = env.ledger().timestamp();
+            let ledger = env.ledger().sequence();
             let mut out = Vec::new(&env);
             let storage = env.storage().persistent();
             for i in start..end {
@@ -3683,6 +3774,11 @@ mod contract {
                             period: mandate.period,
                             status: mandate.status,
                             next_charge: mandate.next_charge,
+                            next_charge_ledger: super::views::next_charge_ledger(
+                                mandate.next_charge,
+                                now,
+                                ledger,
+                            ),
                             charges_made: mandate.charges_made,
                             max_charges: mandate.max_charges,
                             token: mandate.token.clone(),
@@ -4251,6 +4347,12 @@ mod contract {
             if !plan.active {
                 return Err(Error::PlanInactive);
             }
+            if let Some(activation) = Self::read_plan_activation_ledger(env, &registry, new_plan_id)
+            {
+                if env.ledger().sequence() < activation {
+                    return Err(Error::PlanNotYetActive);
+                }
+            }
             if !Self::plan_accepts_token(&plan, &mandate.token) {
                 return Err(Error::DifferentToken);
             }
@@ -4453,6 +4555,15 @@ mod contract {
         fn read_plan_expiry_ledger(env: &Env, registry: &Address, plan_id: u64) -> Option<u32> {
             match PlanRegistryClient::new(env, registry).try_plan_expiry_ledger(&plan_id) {
                 Ok(Ok(expiry)) => expiry,
+                _ => None,
+            }
+        }
+
+        /// The plan's activation ledger (#216), or `None` when it has no
+        /// schedule. Same upgrade-order fallback as `read_plan_expiry_ledger`.
+        fn read_plan_activation_ledger(env: &Env, registry: &Address, plan_id: u64) -> Option<u32> {
+            match PlanRegistryClient::new(env, registry).try_plan_activation_ledger(&plan_id) {
+                Ok(Ok(activation)) => activation,
                 _ => None,
             }
         }

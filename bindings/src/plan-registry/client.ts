@@ -202,6 +202,11 @@ export interface Client {
    */
   plan_expired(args: { plan_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<boolean, Error>>>;
   /**
+   * Whether `plan_id` has reached its activation ledger (#216).
+   * Returns `true` when no activation ledger is set.
+   */
+  plan_activated(args: { plan_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<boolean, Error>>>;
+  /**
    * Replace this contract's wasm with code at `new_wasm_hash`. Only the
    * admin may upgrade; persistent state is untouched. (From #158.)
    *
@@ -397,6 +402,12 @@ export interface Client {
    */
   set_plan_expiry(args: { merchant: string | Address; plan_id: bigint; expiry_ledger: number | null }, options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
   /**
+   * Schedule, move or clear the ledger at which a plan becomes
+   * subscribable (#216). The subscription contract rejects a sign-up
+   * before that ledger with `PlanNotYetActive`.
+   */
+  set_plan_activation_ledger(args: { merchant: string | Address; plan_id: bigint; activation_ledger: number | null }, options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
+  /**
    * Alias for [`PlanRegistry::set_plan_charges_paused`].
    */
   set_plan_paused(args: { merchant: string | Address; plan_id: bigint; paused: boolean }, options?: MethodOptions): Promise<AssembledTransaction<Result<null, Error>>>;
@@ -523,6 +534,11 @@ export interface Client {
    * Returns [`Error::PlanNotFound`] if the plan does not exist.
    */
   plan_expiry_ledger(args: { plan_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<number | null, Error>>>;
+  /**
+   * The ledger from which `plan_id` accepts new subscribers (#216), or
+   * `null` when it has no activation schedule.
+   */
+  plan_activation_ledger(args: { plan_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<number | null, Error>>>;
   /**
    * Propose transferring a plan to `new_owner`. Step one of a two-step
    * handshake: only the plan's current `merchant` may propose, and the
@@ -1232,6 +1248,7 @@ export class Client extends ContractClient {
     create_plans : this.txFromJson<Result<Array<bigint>, Error>>,
     next_plan_id : this.txFromJson<Result<bigint, Error>>,
     plan_expired : this.txFromJson<Result<boolean, Error>>,
+    plan_activated : this.txFromJson<Result<boolean, Error>>,
     upgrade_wasm : this.txFromJson<Result<null, Error>>,
     plan_metadata : this.txFromJson<Result<PlanMetadata | null, Error>>,
     propose_admin : this.txFromJson<Result<null, Error>>,
@@ -1244,6 +1261,7 @@ export class Client extends ContractClient {
     deactivate_page : this.txFromJson<Result<number, Error>>,
     set_plan_active : this.txFromJson<Result<null, Error>>,
     set_plan_expiry : this.txFromJson<Result<null, Error>>,
+    set_plan_activation_ledger : this.txFromJson<Result<null, Error>>,
     set_plan_paused : this.txFromJson<Result<null, Error>>,
     upgrade_history : this.txFromJson<Array<UpgradeRecord>>,
     soft_delete_plan : this.txFromJson<Result<null, Error>>,
@@ -1256,6 +1274,7 @@ export class Client extends ContractClient {
     plan_trial_period : this.txFromJson<Result<bigint, Error>>,
     set_plan_metadata : this.txFromJson<Result<null, Error>>,
     plan_expiry_ledger : this.txFromJson<Result<number | null, Error>>,
+    plan_activation_ledger : this.txFromJson<Result<number | null, Error>>,
     propose_plan_owner : this.txFromJson<Result<null, Error>>,
     set_plan_setup_fee : this.txFromJson<Result<null, Error>>,
     list_plans_by_token : this.txFromJson<Array<bigint>>,

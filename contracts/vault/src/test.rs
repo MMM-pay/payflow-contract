@@ -7334,6 +7334,7 @@ const VAULT_PERMISSIONLESS: &[&str] = &[
     "complete_recovery",
     "recovery_config",
     "pending_recovery",
+    "estimate_storage_cost", // pure view (#487)
 ];
 
 /// Every `pub fn` inside the contract's `#[contractimpl]` block, minus the

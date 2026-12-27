@@ -513,6 +513,12 @@ export interface Client {
    */
   mandate_terms(args: { mandate_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<MandateTerms, Error>>>;
   /**
+   * The mandate view (#360): everything `mandate_terms` returns, including
+   * the estimated `next_charge_ledger` at which `charge` would accept the
+   * next charge as due. Alias of `mandate_terms`.
+   */
+  mandate_info(args: { mandate_id: bigint }, options?: MethodOptions): Promise<AssembledTransaction<Result<MandateTerms, Error>>>;
+  /**
    * Mark a due mandate as past due when the subscriber's vault balance is
    * too low to settle it (#34).
    *
@@ -1737,6 +1743,7 @@ export class Client extends ContractClient {
     upgrade_wasm : this.txFromJson<Result<null, Error>>,
     estimated_end : this.txFromJson<Result<bigint | null, Error>>,
     mandate_terms : this.txFromJson<Result<MandateTerms, Error>>,
+    mandate_info : this.txFromJson<Result<MandateTerms, Error>>,
     mark_past_due : this.txFromJson<Result<null, Error>>,
     min_fee_delay : this.txFromJson<number>,
     pending_usage : this.txFromJson<bigint>,
