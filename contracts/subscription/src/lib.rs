@@ -197,9 +197,11 @@ pub const DEFAULT_MIN_FEE_DELAY: u32 = 3 * DAY_IN_LEDGERS;
 pub const MAX_CHARGE_BATCH: u32 = 4;
 
 /// `charge_batch` limit until the operator sets one (#424). Fits even when
-/// every charge also pays a referral, completes its mandate and raises a
-/// low-balance alert (#472).
-pub const DEFAULT_CHARGE_BATCH: u32 = 3;
+/// every charge also pays a referral, completes its mandate, emits the
+/// [`MandateExpiring`] notice (#486) and raises a low-balance alert (#472):
+/// a completing charge publishes about 5.8 KiB of events, so three of them
+/// would exceed the network's 16 KiB limit.
+pub const DEFAULT_CHARGE_BATCH: u32 = 2;
 
 /// Most mandates one `subscribe_batch` may open (#473). As for
 /// [`MAX_CHARGE_BATCH`], the binding constraint is the network's 16 KiB of
