@@ -313,6 +313,23 @@ pub struct PlanDeleted {
     pub remaining: u32,
 }
 
+/// Emitted when a merchant schedules, moves or clears the ledger at which a
+/// plan becomes subscribable (#216). `None` means the plan is subscribable
+/// whenever it is active.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanActivationSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose activation ledger changed.
+    #[topic]
+    pub plan_id: u64,
+    /// Ledger sequence from which the plan accepts new subscribers, or
+    /// `None` when the schedule was cleared.
+    pub activation_ledger: Option<u32>,
+}
+
 /// Emitted when a merchant sets, moves or clears a plan's expiry ledger
 /// (#479). `None` means the plan no longer expires.
 #[contractevent]
@@ -396,6 +413,22 @@ pub struct PlanSetupFeeSet {
     pub plan_id: u64,
     /// New one-time setup fee in the token's smallest unit. `0` disables it.
     pub setup_fee: i128,
+}
+
+/// Emitted when a merchant soft-deletes a plan (#218): the plan stops taking
+/// new subscribers and cannot be reactivated, while its record stays readable
+/// for existing mandates and history. Existing mandates keep charging.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanSoftDeleted {
+    /// Merchant that owned the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan that was soft-deleted.
+    #[topic]
+    pub plan_id: u64,
+    /// Merchant-supplied reason for retiring the plan.
+    pub reason: String,
 }
 
 /// Emitted when a merchant sets, changes or removes a plan's seat cap (#214).

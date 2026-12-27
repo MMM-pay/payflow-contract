@@ -27,6 +27,9 @@ pub enum DataKey {
     PlanPreChargeNotice(u64),
     PlanExpiryLedger(u64),
     PlanExpiryNotified(u64),
+    /// Ledger sequence from which a plan becomes subscribable (#216).
+    /// Missing means the plan is subscribable as soon as it is active.
+    PlanActivationLedger(u64),
     PlanMetadata(u64),
     PlanTrialPeriod(u64),
     PlanSetupFee(u64),
@@ -39,4 +42,9 @@ pub enum DataKey {
     /// A plan template stored by its unique ID (#470). Written once, never
     /// updated or removed.
     PlanTemplate(u64),
+    /// Tombstone of a soft-deleted plan (#218): the reason it was retired and
+    /// the ledger that happened at. Missing means the plan is not
+    /// soft-deleted. A side key, not a `Plan` field, so plans stored before
+    /// this existed still decode.
+    PlanTombstone(u64),
 }

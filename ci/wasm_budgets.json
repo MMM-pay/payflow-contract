@@ -3,16 +3,16 @@
   "network_limit_bytes": 131072,
   "contracts": {
     "payflow_plan_registry": {
-      "max_bytes": 99328,
-      "reason": "94,593 bytes measured locally (Windows, stellar-cli 30.1.0) 2026-12-25 after adding plan templates (#470) + ~5%, rounded up to the next KiB."
+      "max_bytes": 105472,
+      "reason": "100,192 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main (plan soft-delete #541 and plan versioning) and adding estimate_storage_cost (#487) + ~5%, rounded up to the next KiB."
     },
     "payflow_subscription": {
-      "max_bytes": 180224,
-      "reason": "166,970 bytes measured locally (Windows, stellar-cli 30.1.0) 2026-12-25 after transfer_mandate (#471) and subscribe_batch (#473), plus a 12 KiB allowance for the mandate spend limits (#480) and dispute resolution (#483) entry points and their events. This contract was already over the 131,072-byte network limit before those changes and cannot be deployed until it shrinks; replace this estimate with a measured size when it is. Lower this to 131072 or less once it fits."
+      "max_bytes": 181248,
+      "reason": "172,467 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main and adding MandateExpiring (#486) and estimate_storage_cost (#487) + ~5%, rounded up to the next KiB. It is still over the 131,072-byte network limit and cannot be deployed until it shrinks; lower this to 131072 or less once it does."
     },
     "payflow_vault": {
-      "max_bytes": 87040,
-      "reason": "Baseline: 82,704 bytes measured in CI (ubuntu-24.04) 2026-12-25 after the committed-vs-free-balance and emergency-pause merges + ~5%, rounded up to the next KiB."
+      "max_bytes": 102400,
+      "reason": "97,227 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main (social recovery #506 and vault balance changes) and adding estimate_storage_cost (#487) + ~5%, rounded up to the next KiB. Still well under the 131,072-byte network limit."
     }
   }
 }

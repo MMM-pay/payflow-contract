@@ -209,6 +209,16 @@ Emitted when a merchant changes a plan's one-time setup fee (#217). Only mandate
 | `plan_id` | `u64` | yes | Plan whose setup fee changed. |
 | `setup_fee` | `i128` |  | New one-time setup fee in the token's smallest unit. `0` disables it. |
 
+### `PlanSoftDeleted` (`plan_soft_deleted`)
+
+Emitted when a merchant soft-deletes a plan (#218): the plan stops taking new subscribers and cannot be reactivated, while its record stays readable for existing mandates and history. Existing mandates keep charging.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owned the plan. |
+| `plan_id` | `u64` | yes | Plan that was soft-deleted. |
+| `reason` | `String` |  | Merchant-supplied reason for retiring the plan. |
+
 ### `PlanStatusChanged` (`plan_status_changed`)
 
 Emitted when a merchant activates or deactivates a plan.
@@ -509,6 +519,19 @@ Emitted when the admin schedules a protocol fee change (#426). A later `FeePendi
 | `new_fee_bps` | `u32` |  | Protocol fee in basis points from `effective_at` on. |
 | `effective_at` | `u64` |  | First ledger sequence at which the new fee applies. |
 
+### `GracePeriodStarted` (`grace_period_started`)
+
+Emitted when a mandate enters its grace period after a failed charge (#469). The grace period starts when `mark_past_due` moves a due, unpaid mandate to `PastDue` and the mandate has a non-zero frozen grace window. A successful `charge` before `expires_at` restores `Active`; otherwise the mandate is cancelled once the window closes.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate in its grace period. |
+| `merchant` | `Address` | yes | Merchant owed the missed charge. |
+| `subscriber` | `Address` | yes | Subscriber who can still top up and settle the charge. |
+| `past_due_since` | `u64` |  | Unix seconds when the mandate was marked past due. |
+| `grace_period_secs` | `u64` |  | Frozen grace window in seconds. Zero never emits this event. |
+| `expires_at` | `u64` |  | Unix seconds when the grace period ends and cancellation is allowed. |
+
 ### `MandateActivated` (`mandate_activated`)
 
 Emitted once, on the first settled charge of a mandate created with a future activation ledger (#508). Mandates created without one are active from creation and never emit this event.
@@ -560,6 +583,21 @@ Emitted when the merchant ends a mandate, for example because it stopped offerin
 | `merchant` | `Address` | yes | Merchant who ended the mandate. |
 | `subscriber` | `Address` |  | Subscriber whose mandate was ended. |
 | `charges_made` | `u32` |  | Total number of charges completed before ending. |
+
+### `MandateExpiring` (`mandate_expiring`)
+
+Structured notification (#486): emitted when a settled charge leaves its mandate with no further charge possible, so the mandate expires. A capped mandate reaches this on the charge that meets its `max_charges` or its `max_total`; `MandateCompleted` records the same settlement, and both ride in the same transaction. An off-chain system that renews subscribers or keeps a dunning list can act on this one event instead of recomputing every mandate's remaining schedule. Open-ended mandates never emit it.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate that expires. |
+| `subscriber` | `Address` | yes | Subscriber who will not be charged again under this mandate. |
+| `merchant` | `Address` | yes | Merchant that stops receiving charges under this mandate. |
+| `plan_id` | `u64` |  | Plan the mandate billed against. |
+| `token` | `Address` |  | Token the mandate billed in. |
+| `charges_made` | `u32` |  | Charges settled under the mandate, including this final one. |
+| `last_charge` | `u64` |  | Unix seconds of the final settled charge. |
+| `max_charges_reached` | `bool` |  | `true` when the mandate ended at its charge cap, `false` when it ended at its spend cap. |
 
 ### `MandateTransferred` (`mandate_transferred`)
 
@@ -643,7 +681,7 @@ Emitted with `Charged` when a charge settles for less than the full price becaus
 
 ### `PastDueExpired` (`past_due_expired`)
 
-Emitted when a past-due mandate is cancelled after the grace period (#34).
+Emitted when a past-due mandate is cancelled after the grace period (#34). Published by `expire_past_due`, and also by `mark_past_due` or `flag_failed_charge` when the frozen grace window has already elapsed (#469). It is followed by `Cancelled`.
 
 | Field | Type | Topic | Description |
 | --- | --- | --- | --- |
@@ -696,6 +734,18 @@ Emitted when the admin allows new mandates again (#425).
 | Field | Type | Topic | Description |
 | --- | --- | --- | --- |
 | `admin` | `Address` | yes | Admin account that resumed mandate creation. |
+
+### `PlanActivationSet` (`plan_activation_set`)
+
+Emitted when a merchant schedules, moves or clears the ledger at which a plan
+becomes subscribable (#216). `activation_ledger` is `None` when the schedule
+was cleared.
+
+| Field | Type | Topics | Description |
+|---|---|---|---|
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose activation ledger changed. |
+| `activation_ledger` | `Option<u32>` |  | Ledger sequence from which the plan accepts new subscribers, or `None` when the schedule was cleared. |
 
 ### `ReferralPaid` (`referral_paid`)
 
@@ -886,6 +936,18 @@ Emitted when the admin sets the per-token deposit cap of a subscriber.
 | `token` | `Address` | yes | Token contract address subject to the cap. |
 | `cap` | `i128` |  | The new cap. Zero means unlimited. |
 
+### `DustSwept` (`dust_swept`)
+
+Emitted alongside `Withdraw` when a subscriber sweeps a sub-threshold leftover balance back to themselves with `sweep_dust` (#206). The `Withdraw` carries the movement for balance indexers; this records the threshold the caller accepted as dust.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `user` | `Address` | yes | Account that swept the dust. |
+| `token` | `Address` | yes | Token contract address of the swept asset. |
+| `amount` | `i128` |  | Amount of tokens swept: the whole unreserved balance. |
+| `threshold` | `i128` |  | Threshold the caller passed; `amount` never exceeds it. |
+| `balance` | `i128` |  | Remaining balance of the subscriber for this token: whatever stays reserved for mandates. |
+
 ### `EmergencyWithdraw` (`emergency_withdraw`)
 
 Emitted when the vault admin releases all per-mandate reserves for a subscriber via `emergency_withdraw` (#341).
@@ -949,6 +1011,33 @@ Emitted when the admin activates the emergency pause (#204). While paused, debit
 | Field | Type | Topic | Description |
 | --- | --- | --- | --- |
 | `admin` | `Address` | yes | Admin that activated the pause. |
+
+### `RecoveryCancelled` (`recovery_cancelled`)
+
+Emitted when the current vault owner cancels a pending recovery during its delay (#506).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `owner` | `Address` | yes | Owner that cancelled the pending recovery. |
+
+### `RecoveryCompleted` (`recovery_completed`)
+
+Emitted when a pending recovery completes its delay and moves vault ownership to the recovered address (#506).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `old_owner` | `Address` | yes | Vault owner before the recovery completed. |
+| `new_owner` | `Address` | yes | New vault owner after the recovery completed. |
+
+### `RecoveryInitiated` (`recovery_initiated`)
+
+Emitted when the configured recovery addresses start transferring vault ownership (#506). The change does not happen yet: `execute_after` is the Unix timestamp after which `complete_recovery` may apply it, and the current owner may cancel in the meantime.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `owner` | `Address` | yes | Current vault owner at the time the recovery started. |
+| `new_owner` | `Address` | yes | Address that will become the vault owner when the recovery completes. |
+| `execute_after` | `u64` |  | Unix timestamp in seconds after which the recovery can complete. |
 
 ### `ReserveSet` (`reserve_set`)
 

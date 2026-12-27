@@ -13,7 +13,7 @@ change the contract interface.
   point `set_spend_limit(subscriber, mandate_id, amount, window_ledgers)` sets
   the most one mandate may settle inside a window of ledgers; `amount = 0`
   clears it. A charge that would cross the ceiling is refused with
-  `SpendLimitExceeded` (375) before the vault debit, and a settled charge that
+  `SpendLimitExceeded` (376) before the vault debit, and a settled charge that
   lands exactly on the ceiling emits `SpendLimitReached`. Setting a limit
   restarts the window. Views: `mandate_spend_limit`. Event:
   `SpendLimitChanged`. State lives in side keys `MandateSpendLimit` /
@@ -32,15 +32,39 @@ change the contract interface.
   `DEFAULT_DISPUTE_TIMEOUT_LEDGERS`, ceiling `MAX_DISPUTE_TIMEOUT_LEDGERS`),
   and `mandate_dispute` reads an open dispute. Events: `DisputeOpened`,
   `DisputeResolved`, `DisputeTimeoutChanged`. State lives in the side key
-  `MandateDispute`. New errors `MandateDisputed` (377), `NoOpenDispute` (378),
-  `DisputeAlreadyOpen` (379), `DisputeNotExpired` (380),
-  `InvalidDisputeTimeout` (381) and `NothingToDispute` (382).
+  `MandateDispute`. New errors `MandateDisputed` (378), `NoOpenDispute` (379),
+  `DisputeAlreadyOpen` (380), `DisputeNotExpired` (381),
+  `InvalidDisputeTimeout` (382) and `NothingToDispute` (383).
 - **#488: numeric fuzz tests.** `contracts/subscription/src/test_fuzz.rs` runs
   deterministic property loops over the fee split, proration and period
   arithmetic, including `0`, `1`, `i128::MAX`, `i128::MIN` and `u64::MAX`,
   asserting that shares add back up to the gross, proration never exceeds the
   price difference and a schedule either advances by one period or reports an
   overflow. No new dependency: the generator is a seeded xorshift.
+- **#206: sweep dust below a threshold back to the owner.** New vault entry
+  point `sweep_dust(user, token, threshold)` withdraws the whole unreserved
+  balance in one call, but only while it is at most `threshold`; above that
+  it refuses with the new error `BalanceAboveDustThreshold` (246) and moves
+  nothing, so automated cleanup cannot exit a funded vault. Reserved funds
+  stay behind, the minimum balance does not apply (as with `withdraw_all`),
+  and the co-signer and rate-limit protections stay in force. Emits
+  `DustSwept` followed by `Withdraw`. Regenerate bindings.
+
+- **#216: schedule a plan to activate at a future ledger.** New merchant entry
+  points `plan-registry:set_plan_activation_ledger(merchant, plan_id,
+  Option<u32>)`, `plan_activation_ledger` and `plan_activated`, with event
+  `PlanActivationSet`. `Some(ledger)` must be after the current sequence or
+  the call fails with `InvalidActivationLedger` (144). Before that ledger the
+  subscription contract rejects new sign-ups and upgrades with
+  `PlanNotYetActive` (375); from the ledger on the plan is subscribable while
+  active. Stored under `DataKey::PlanActivationLedger(id)` so `Plan` keeps its
+  layout, and an older registry is read as having no schedule. Regenerate
+  bindings.
+- **#360: `next_charge_ledger` in mandate views.** `MandateTerms` (returned by
+  `mandate_terms` and its new `mandate_info` alias) and `MandateSummary` now
+  carry `next_charge_ledger: u32`, the estimated ledger at which `charge`
+  would accept the next charge as due, from `next_charge` at
+  `SECONDS_PER_LEDGER` (5) seconds a ledger. Regenerate bindings.
 - **#214: a merchant can change a plan's subscriber cap after publishing it.**
   `create_plan` already took `max_subscribers`, but nothing could change it
   later. New merchant entry point `set_plan_max_subscribers` (`0` = unlimited)
@@ -48,6 +72,25 @@ change the contract interface.
   the cap with `PlanFull` (334) on every sign-up route and on `upgrade`.
   Lowering the cap below the open count closes no mandate; it only stops new
   ones until enough have closed. `Plan` keeps its layout. Regenerate bindings.
+- **#230: complete event reference.** [`docs/events.md`](docs/events.md) is
+  generated from every contract's `events.rs` and now covers every typed
+  event, including the previously missing `MerchantOwnershipProposed` and
+  `MerchantPlanTransferred` and the new `PlanSoftDeleted`. The reference is
+  linked from the README and from `docs/adding-events.md`. Regenerate it with
+  `python3 scripts/generate-events-reference.py`.
+- **#218: soft-delete a plan with a tombstone reason.**
+  `plan-registry:soft_delete_plan(merchant, plan_id, reason)` retires a plan
+  without removing it: `Plan.active` becomes `false` so new subscriptions fail
+  with `PlanInactive`, the record, metadata and indexes stay readable, and
+  open mandates keep charging through `plan_charge_terms`. The reason and the
+  ledger it was retired at are stored under `DataKey::PlanTombstone(id)` and
+  returned by `plan_tombstone(plan_id) -> Option<PlanTombstone>`; `set_plan_active`
+  refuses to reactivate a soft-deleted plan and repeat soft deletes fail, both
+  with the new error `PlanSoftDeleted` (143). An empty or over-long reason
+  (above `MAX_TOMBSTONE_REASON_LEN` = 256 bytes) fails with
+  `InvalidTombstoneReason` (142). Emits `PlanSoftDeleted { merchant, plan_id,
+  reason }`. `delete_plan` remains the hard delete and now also removes the
+  tombstone. Regenerate bindings.
 - **#217: per-plan trial length and setup fee.** `PlanParams` gains
   `trial_period_secs` and `setup_fee` (defaults `0`). They are stored per plan
   under `PlanTrialPeriod(id)` and `PlanSetupFee(id)` so existing `Plan`
@@ -63,6 +106,12 @@ change the contract interface.
 
 ### Security
 
+- **#232: authorization fuzzing across every mutating entry point.** Each of
+  `plan-registry`, `subscription` and `vault` now has a deterministic seeded
+  fuzz test that calls every mutating function with no auth at all, with an
+  unrelated signer, and (where the function acts on stored state) with an
+  unrelated account in the role argument. Every call must be rejected. This
+  is test-only hardening: no externally visible behaviour changes.
 - **#234: the accepted-token list of a plan is capped.** `create_plan` and
   `create_plans` refuse a plan with more than `MAX_ACCEPTED_TOKENS` (10)
   entries with the new error `TooManyAcceptedTokens` (139), before writing
@@ -71,6 +120,19 @@ change the contract interface.
   plan with an unbounded list could exhaust the resources of the calls that
   later read it. Plans stored before this change are unaffected. See
   [`SECURITY.md`](SECURITY.md).
+- **#212: vault admin cannot move subscriber funds through any admin path.**
+  `vault:set_subscription` is now one-time fixed wiring: once set, a second
+  call fails with the new error `SubscriptionAlreadySet` (245), closing the
+  admin repoint-to-a-draining-contract path. `credit_from_vault` now pulls the
+  tokens from the source vault with `transfer_in` and credits only after the
+  exact amount arrives, closing the unbacked-credit path through a same-admin
+  trusted vault; `transfer_between_vaults` pre-authorizes the destination's
+  nested token transfer with `authorize_as_current_contract`. Added
+  `admin_has_no_path_to_user_funds`, which exercises every admin entry point
+  and asserts subscriber balances and vault token holdings do not move, plus
+  regression tests for the fixed subscription pointer and unbacked peer
+  credit. See the behaviour-change note in `SECURITY.md`; cross-vault vaults
+  must be upgraded together.
 - **#442: every entry point that takes an `Address` and returns a `Result`
   refuses the zero account (`GAAAA…WHF`) and zero contract (`CAAAA…BSC4`)
   addresses**, before any other check: `InvalidAddress` in the plan registry
@@ -140,6 +202,16 @@ change the contract interface.
 
 ### Added
 
+- **#469: grace period before mandate cancellation on a failed charge.** A
+  plan's grace window (`set_plan_grace_period`, frozen into each mandate at
+  sign-up) now drives the past-due lifecycle instead of only the read view.
+  `mark_past_due` emits the new `GracePeriodStarted` event with the frozen
+  `grace_period_secs` and `expires_at` deadline. A successful `charge` before
+  the deadline still restores `Active`; after it, `charge` and `charge_extra`
+  fail with `MandatePastDue`, and a repeated `mark_past_due` or
+  `flag_failed_charge` cancels the mandate automatically, emitting
+  `PastDueExpired` and `Cancelled` (the same result as `expire_past_due`).
+  Regenerate bindings for the new event.
 - **#470: plan templates.** `plan-registry:create_plan_from_template(merchant,
   template_id, token, amount)` publishes a plan with the name, description,
   period and keeper tip of a stored template. New deployments start with
@@ -164,7 +236,13 @@ change the contract interface.
   leaves the balance below it emits `LowBalance` with the `deficit` to deposit,
   after the charge's `Debit` events. Each alert adds 200 bytes of events, so a
   `charge_batch` of 4 in which every charge alerts can exceed the
-  per-transaction event limit; the default batch of 3 still fits.
+  per-transaction event limit; the default batch still fits.
+- **#486: `DEFAULT_CHARGE_BATCH` is now 2.** A charge that completes its
+  mandate also emits `MandateExpiring`, so a default batch of 3 completing
+  charges would exceed the network's 16 KiB per-transaction event limit. The
+  new default of 2 fits even when every charge refers, completes and raises a
+  low-balance alert; operators can still set a limit up to `MAX_CHARGE_BATCH`
+  (4) for plain charges.
 - **#473: `subscription:subscribe_batch(subscribers, plan_id, token,
   max_charges, max_total, referrer)`** opens up to `MAX_SUBSCRIBE_BATCH` (7)
   mandates on one plan in one transaction, all or none. Every subscriber

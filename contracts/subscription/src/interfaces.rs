@@ -35,6 +35,9 @@ pub trait PlanRegistryInterface {
     /// Ledger sequence at which the plan stops accepting new subscribers;
     /// `None` means it never expires (#479).
     fn plan_expiry_ledger(env: Env, plan_id: u64) -> Option<u32>;
+    /// Ledger sequence from which the plan accepts new subscribers; `None`
+    /// means it has no activation schedule (#216).
+    fn plan_activation_ledger(env: Env, plan_id: u64) -> Option<u32>;
 }
 
 /// Debit side of `payflow-vault`.

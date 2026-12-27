@@ -88,6 +88,7 @@
 //! | `cancel_plan_mandates` | 1 (PlanRegistry) | 0 | ≤50 (index slots + Mandates) | ≤25 Mandates + cursor, seat count, revenue | Registry only (#428) |
 //! | `cancel_deleted_plan_page` | 0 | 0 | ≤50 (index slots + Mandates) | ≤25 Mandates + cursor, seat count | Permissionless (#428) |
 //! | `quote_charge` | 0 | 0 | 1–3 (Mandate, Plan, retry window) | 0 | |
+//! | `estimate_storage_cost` | 0 | 0 | 0 | 0 | Pure view (#487); no storage access |
 //! | `is_in_grace_period` | 0 | 0 | 1–2 (Mandate, MandateGracePeriod) | 0 | |
 //! | `notify_upcoming_charge` | 1 (PlanRegistry) | 0 | 2 (Mandate, ChargeNoticeSent) + registry notice and pause reads | 1 (ChargeNoticeSent) | Permissionless (#437); emits ChargeUpcoming once per cycle |
 //! | `can_notify_upcoming_charge` | 1 (PlanRegistry) | 0 | 2 (Mandate, ChargeNoticeSent) + registry notice and pause reads | 0 | |
@@ -159,11 +160,11 @@ pub use events::{
     Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeReceipt, ChargeUpcoming, Charged,
     CommittedRevenueChanged, ContractUpgraded, DiscountAttached, DisputeOpened, DisputeResolved,
     DisputeTimeoutChanged, ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending,
-    MandateActivated, MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded,
-    MandateTransferred, MandateUpdated, MandateUpgraded, MarkedPastDue, MaxChargesChanged,
-    OperatorChanged, PartialCharge, PastDueExpired, PauseChanged, ProtocolPauseChanged,
-    ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged, SpendLimitChanged,
-    SpendLimitReached, Subscribed, Upgraded, UsageReported,
+    GracePeriodStarted, MandateActivated, MandateCancelled, MandateCompleted, MandateDeleted,
+    MandateEnded, MandateTransferred, MandateUpdated, MandateUpgraded, MarkedPastDue,
+    MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
+    ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged,
+    SpendLimitChanged, SpendLimitReached, Subscribed, Upgraded, UsageReported,
 };
 pub use interfaces::{PlanRegistryClient, VaultClient};
 pub use types::{
@@ -207,9 +208,11 @@ pub const DEFAULT_MIN_FEE_DELAY: u32 = 3 * DAY_IN_LEDGERS;
 pub const MAX_CHARGE_BATCH: u32 = 4;
 
 /// `charge_batch` limit until the operator sets one (#424). Fits even when
-/// every charge also pays a referral, completes its mandate and raises a
-/// low-balance alert (#472).
-pub const DEFAULT_CHARGE_BATCH: u32 = 3;
+/// every charge also pays a referral, completes its mandate, emits the
+/// [`MandateExpiring`] notice (#486) and raises a low-balance alert (#472):
+/// a completing charge publishes about 5.8 KiB of events, so three of them
+/// would exceed the network's 16 KiB limit.
+pub const DEFAULT_CHARGE_BATCH: u32 = 2;
 
 /// Most mandates one `subscribe_batch` may open (#473). As for
 /// [`MAX_CHARGE_BATCH`], the binding constraint is the network's 16 KiB of
@@ -287,20 +290,21 @@ mod contract {
         ChargeSimulation, ChargeUpcoming, Charged, CommittedRevenueChanged, ContractExecutable,
         ContractHealth, ContractUpgraded, DataKey, DiscountAttached, Dispute, DisputeOpened,
         DisputeOutcome, DisputeResolved, DisputeTimeoutChanged, Env, Error, EstimatedEnd,
-        ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending, LegacyMandate, Mandate,
-        MandateActivated, MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded,
-        MandateStatus, MandateSummary, MandateTerms, MandateTransferred, MandateUpdated,
-        MandateUpgraded, MarkedPastDue, MaxChargesChanged, OperatorChanged, PartialCharge,
-        PastDueExpired, PauseChanged, PendingFee, PendingMandateTransfer, Plan, PlanChargeTerms,
-        PlanRegistryClient, PlanSnapshot, ProrationQuote, ProtocolPauseChanged, ProtocolPaused,
-        ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged, SpendLimit, SpendLimitChanged,
-        SpendLimitReached, SpendWindow, String, Subscribed, Symbol, TryFromVal, UpgradeRecord,
-        Upgraded, UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR, CANCELLED_PLAN_DELETED,
-        CANCEL_REASON_NONE, CLOSED_SLOT_WORD_BITS, DEFAULT_CHARGE_BATCH,
-        DEFAULT_DISPUTE_TIMEOUT_LEDGERS, DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP, INSTANCE_THRESHOLD,
-        MAX_CANCEL_REASON, MAX_CHARGE_BATCH, MAX_DISPUTE_TIMEOUT_LEDGERS, MAX_FEE_BPS,
-        MAX_KEEPER_BPS, MAX_PAGE, MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET,
-        MAX_SUBSCRIBE_BATCH, PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
+        ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending, GracePeriodStarted,
+        LegacyMandate, Mandate, MandateActivated, MandateCancelled, MandateCompleted,
+        MandateDeleted, MandateEnded, MandateStatus, MandateSummary, MandateTerms,
+        MandateTransferred, MandateUpdated, MandateUpgraded, MarkedPastDue, MaxChargesChanged,
+        OperatorChanged, PartialCharge, PastDueExpired, PauseChanged, PendingFee,
+        PendingMandateTransfer, Plan, PlanChargeTerms, PlanRegistryClient, PlanSnapshot,
+        ProrationQuote, ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid,
+        Refunded, SeatsChanged, SpendLimit, SpendLimitChanged, SpendLimitReached, SpendWindow,
+        String, Subscribed, Symbol, TryFromVal, UpgradeRecord, Upgraded, UsageReported, Val,
+        VaultClient, Vec, BPS_DENOMINATOR, CANCELLED_PLAN_DELETED, CANCEL_REASON_NONE,
+        CLOSED_SLOT_WORD_BITS, DEFAULT_CHARGE_BATCH, DEFAULT_DISPUTE_TIMEOUT_LEDGERS,
+        DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_CANCEL_REASON,
+        MAX_CHARGE_BATCH, MAX_DISPUTE_TIMEOUT_LEDGERS, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE,
+        MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET, MAX_SUBSCRIBE_BATCH,
+        PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
     };
     use payflow_common::{
         estimated_last_due, load_instance_or_err, load_or_err, next_due_at, prorated_upgrade,
@@ -328,6 +332,25 @@ mod contract {
                 &env,
                 concat!(env!("CARGO_PKG_NAME"), "@", env!("CARGO_PKG_VERSION")),
             )
+        }
+
+        /// Estimate the XLM rent, in stroops, of the storage a Payflow
+        /// operation creates (#487): publishing a plan, opening a vault
+        /// balance or opening a mandate.
+        ///
+        /// A pure view: it reads nothing from storage, writes nothing and
+        /// charges no authorization, so a UI can call it before a user signs
+        /// and show the expected cost. It covers the rent of the entries the
+        /// operation writes for their 90-day lifetime, and nothing else. See
+        /// [`payflow_common::estimate_storage_cost`] for the model.
+        ///
+        /// # Auth
+        /// None.
+        ///
+        /// # Events
+        /// Emits no events.
+        pub fn estimate_storage_cost(operation: payflow_common::StorageOperation) -> i128 {
+            payflow_common::estimate_storage_cost(operation)
         }
 
         /// Read-only deployment identity and linked contract addresses.
@@ -852,6 +875,15 @@ mod contract {
                 }
             }
 
+            // A plan scheduled to activate at a future ledger (#216) refuses
+            // new sign-ups until that ledger is reached. Existing mandates
+            // are unaffected, exactly as for expiry above.
+            if let Some(activation) = Self::read_plan_activation_ledger(&env, &registry, plan_id) {
+                if env.ledger().sequence() < activation {
+                    return Err(Error::PlanNotYetActive);
+                }
+            }
+
             // Seat cap (from #158): a plan with a non-zero `max_subscribers`
             // refuses a new mandate once that many are already open. The count
             // is maintained incrementally (inc here, dec when a mandate closes).
@@ -1089,7 +1121,8 @@ mod contract {
         /// Emits [`MandateUpdated`], [`Charged`] and [`ChargeReceipt`], then
         /// [`PartialCharge`] if the vault could not cover the full price and
         /// the plan allows partial charges (#429). If this charge completes
-        /// the mandate, also emits [`MandateCompleted`].
+        /// the mandate, also emits [`MandateCompleted`] and the structured
+        /// [`MandateExpiring`] notice (#486).
         ///
         /// # Errors
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist,
@@ -1180,6 +1213,12 @@ mod contract {
             }
             if !super::lifecycle::ledger_active(&mandate, env.ledger().sequence()) {
                 return Err(Error::NotYetActive);
+            }
+
+            // Once the frozen grace window has closed without a successful
+            // charge, the mandate has lapsed: a late top-up cannot resurrect it.
+            if mandate.status == MandateStatus::PastDue && Self::grace_elapsed(env, mandate_id) {
+                return Err(Error::MandatePastDue);
             }
 
             if now < mandate.next_charge {
@@ -1444,6 +1483,20 @@ mod contract {
             }
 
             if completed {
+                // Structured expiry notice (#486), in the same transaction as
+                // the completion it reports.
+                crate::events::MandateExpiring {
+                    mandate_id,
+                    subscriber: mandate.subscriber.clone(),
+                    merchant: mandate.merchant.clone(),
+                    plan_id: mandate.plan_id,
+                    token: mandate.token.clone(),
+                    charges_made: mandate.charges_made,
+                    last_charge: now,
+                    max_charges_reached: mandate.max_charges != 0
+                        && mandate.charges_made >= mandate.max_charges,
+                }
+                .publish(env);
                 MandateCompleted {
                     mandate_id,
                     subscriber: mandate.subscriber,
@@ -1548,7 +1601,8 @@ mod contract {
         ///
         /// # Events
         /// Emits [`MandateUpdated`] and [`ExtraCharged`]. If this charge reaches
-        /// a mandate cap, also emits [`MandateCompleted`]. When it is the first
+        /// a mandate cap, also emits [`MandateCompleted`] and [`MandateExpiring`]
+        /// (#486). When it is the first
         /// settled charge of a mandate with a `start_ledger`, also emits
         /// [`MandateActivated`].
         ///
@@ -1581,6 +1635,9 @@ mod contract {
             let now = env.ledger().timestamp();
             if !super::lifecycle::active_at(&mandate, now) {
                 return Err(Error::MandateNotActive);
+            }
+            if mandate.status == MandateStatus::PastDue && Self::grace_elapsed(&env, mandate_id) {
+                return Err(Error::MandatePastDue);
             }
             if !super::lifecycle::ledger_active(&mandate, env.ledger().sequence()) {
                 return Err(Error::NotYetActive);
@@ -1692,6 +1749,20 @@ mod contract {
             }
             .publish(&env);
             if completed {
+                // Structured expiry notice (#486): an extra charge that
+                // reaches a cap ends the mandate just as a recurring one can.
+                crate::events::MandateExpiring {
+                    mandate_id,
+                    subscriber: mandate.subscriber.clone(),
+                    merchant: mandate.merchant.clone(),
+                    plan_id: mandate.plan_id,
+                    token: mandate.token.clone(),
+                    charges_made: mandate.charges_made,
+                    last_charge: now,
+                    max_charges_reached: mandate.max_charges != 0
+                        && mandate.charges_made >= mandate.max_charges,
+                }
+                .publish(&env);
                 MandateCompleted {
                     mandate_id,
                     subscriber: mandate.subscriber,
@@ -1816,6 +1887,12 @@ mod contract {
                 MandateStatus::Cancelled | MandateStatus::Completed
             ) {
                 return Err(Error::MandateNotActive);
+            }
+            // A past-due mandate whose grace window has elapsed is cancelled
+            // here on the keeper's next call, with no extra transaction (#469).
+            if mandate.status == MandateStatus::PastDue && Self::grace_elapsed(&env, mandate_id) {
+                Self::cancel_past_due_mandate(&env, mandate_id)?;
+                return Ok(false);
             }
             let mut mandate = Self::read_mandate(&env, mandate_id)?;
             Self::apply_plan_snapshot(&mut mandate);
@@ -2705,17 +2782,13 @@ mod contract {
                 return Err(Error::RefundExceedsReceived);
             }
 
-            let token_client = token::TokenClient::new(&env, &mandate.token);
-            let received_before = token_client.balance(&mandate.subscriber);
-            token_client.transfer(&merchant, &mandate.subscriber, &amount);
-            let received = token_client
-                .balance(&mandate.subscriber)
-                .checked_sub(received_before)
-                .ok_or(Error::UnexpectedTransferAmount)?;
-            if received != amount {
-                return Err(Error::UnexpectedTransferAmount);
-            }
-
+            // Checks-effects-interactions (#233): record the refund and
+            // publish its events before calling the token contract, so a
+            // hostile token never observes a stale refund ceiling and cannot
+            // be used to refund the same proceeds twice. Any failure in the
+            // transfer or the received-amount check below returns an error,
+            // which rolls this whole invocation back, storage and events
+            // included.
             mandate.refunded += amount;
             Self::write_mandate(&env, &mandate);
 
@@ -2728,11 +2801,22 @@ mod contract {
             Refunded {
                 mandate_id,
                 subscriber: mandate.subscriber.clone(),
-                merchant,
+                merchant: merchant.clone(),
                 amount,
                 refunded_total: mandate.refunded,
             }
             .publish(&env);
+
+            let token_client = token::TokenClient::new(&env, &mandate.token);
+            let received_before = token_client.balance(&mandate.subscriber);
+            token_client.transfer(&merchant, &mandate.subscriber, &amount);
+            let received = token_client
+                .balance(&mandate.subscriber)
+                .checked_sub(received_before)
+                .ok_or(Error::UnexpectedTransferAmount)?;
+            if received != amount {
+                return Err(Error::UnexpectedTransferAmount);
+            }
             Ok(())
         }
 
@@ -3166,8 +3250,9 @@ mod contract {
         /// Returns [`Error::MandateNotFound`] if the mandate does not exist.
         pub fn mandate_terms(env: Env, mandate_id: u64) -> Result<MandateTerms, Error> {
             let mandate = Self::read_mandate(&env, mandate_id)?;
+            let now = env.ledger().timestamp();
             let paused = mandate.status == MandateStatus::Paused
-                && !super::lifecycle::active_at(&mandate, env.ledger().timestamp());
+                && !super::lifecycle::active_at(&mandate, now);
             Ok(MandateTerms {
                 amount: mandate.amount,
                 period: mandate.period,
@@ -3178,9 +3263,29 @@ mod contract {
                 extra_charge_cap: mandate.extra_charge_cap,
                 paused,
                 next_charge: mandate.next_charge,
+                next_charge_ledger: super::views::next_charge_ledger(
+                    mandate.next_charge,
+                    now,
+                    env.ledger().sequence(),
+                ),
                 minimum_commitment: mandate.minimum_commitment,
                 plan_snapshot: mandate.plan_snapshot,
             })
+        }
+
+        /// The mandate view (#360): everything
+        /// [`mandate_terms`](Self::mandate_terms) returns, including the
+        /// estimated `next_charge_ledger` at which `charge` would accept the
+        /// next charge as due. Alias of `mandate_terms`, kept as a named
+        /// mandate-info view for clients that ask for it.
+        ///
+        /// # Auth
+        /// None.
+        ///
+        /// # Errors
+        /// Returns [`Error::MandateNotFound`] if the mandate does not exist.
+        pub fn mandate_info(env: Env, mandate_id: u64) -> Result<MandateTerms, Error> {
+            Self::mandate_terms(env, mandate_id)
         }
 
         /// Estimate when the mandate's final capped charge is scheduled.
@@ -3709,6 +3814,8 @@ mod contract {
         ) -> Vec<MandateSummary> {
             let len = Self::index_len(&env, DataKey::SubscriberMandateCount(subscriber.clone()));
             let end = start.saturating_add(limit.min(MAX_PAGE)).min(len);
+            let now = env.ledger().timestamp();
+            let ledger = env.ledger().sequence();
             let mut out = Vec::new(&env);
             let storage = env.storage().persistent();
             for i in start..end {
@@ -3723,6 +3830,11 @@ mod contract {
                             period: mandate.period,
                             status: mandate.status,
                             next_charge: mandate.next_charge,
+                            next_charge_ledger: super::views::next_charge_ledger(
+                                mandate.next_charge,
+                                now,
+                                ledger,
+                            ),
                             charges_made: mandate.charges_made,
                             max_charges: mandate.max_charges,
                             token: mandate.token.clone(),
@@ -3912,7 +4024,13 @@ mod contract {
                 p.remove(&limit_key);
                 p.remove(&window_key);
             } else {
-                p.set(&limit_key, &SpendLimit { amount, window_ledgers });
+                p.set(
+                    &limit_key,
+                    &SpendLimit {
+                        amount,
+                        window_ledgers,
+                    },
+                );
                 p.extend_ttl(&limit_key, PERSIST_THRESHOLD, PERSIST_BUMP);
                 // The new ceiling starts counting fresh.
                 p.remove(&window_key);
@@ -3967,11 +4085,7 @@ mod contract {
         /// [`Error::MandateNotActive`] if it is cancelled or completed,
         /// [`Error::NothingToDispute`] if no charge has ever settled under it,
         /// or [`Error::DisputeAlreadyOpen`] if a dispute is already open.
-        pub fn dispute_charge(
-            env: Env,
-            subscriber: Address,
-            mandate_id: u64,
-        ) -> Result<(), Error> {
+        pub fn dispute_charge(env: Env, subscriber: Address, mandate_id: u64) -> Result<(), Error> {
             payflow_common::validate_address(&env, &subscriber, Error::InvalidAddress)?;
             subscriber.require_auth();
 
@@ -3997,7 +4111,8 @@ mod contract {
                 amount: mandate.amount,
                 opened_at: env.ledger().timestamp(),
                 opened_ledger,
-                resolve_by_ledger: opened_ledger.saturating_add(Self::dispute_timeout_ledgers(&env)),
+                resolve_by_ledger: opened_ledger
+                    .saturating_add(Self::dispute_timeout_ledgers(&env)),
             };
             Self::write_dispute(&env, mandate_id, &dispute);
 
@@ -4217,7 +4332,11 @@ mod contract {
                 .set(&DataKey::DisputeTimeout, &ledger_count);
             Self::bump_instance(&env);
 
-            DisputeTimeoutChanged { admin, ledger_count }.publish(&env);
+            DisputeTimeoutChanged {
+                admin,
+                ledger_count,
+            }
+            .publish(&env);
             Ok(())
         }
 
@@ -4477,6 +4596,15 @@ mod contract {
         pub fn mark_past_due(env: Env, mandate_id: u64) -> Result<(), Error> {
             let mut mandate = Self::read_mandate(&env, mandate_id)?;
 
+            // Repeating the call after the grace window has elapsed finishes
+            // the lapse instead of failing, so a keeper does not need a second
+            // endpoint to cancel an expired mandate (#469).
+            if mandate.status == MandateStatus::PastDue {
+                if Self::grace_elapsed(&env, mandate_id) {
+                    return Self::cancel_past_due_mandate(&env, mandate_id);
+                }
+                return Err(Error::NotPastDue);
+            }
             if !matches!(
                 mandate.status,
                 MandateStatus::Active | MandateStatus::Paused
@@ -4533,11 +4661,24 @@ mod contract {
 
             MarkedPastDue {
                 mandate_id,
-                merchant: mandate.merchant,
-                subscriber: mandate.subscriber,
+                merchant: mandate.merchant.clone(),
+                subscriber: mandate.subscriber.clone(),
                 past_due_since: now,
             }
             .publish(&env);
+
+            let grace_period_secs = Self::read_grace_period(&env, mandate_id);
+            if grace_period_secs > 0 {
+                GracePeriodStarted {
+                    mandate_id,
+                    merchant: mandate.merchant,
+                    subscriber: mandate.subscriber,
+                    past_due_since: now,
+                    grace_period_secs,
+                    expires_at: now.saturating_add(grace_period_secs),
+                }
+                .publish(&env);
+            }
 
             Ok(())
         }
@@ -4546,63 +4687,24 @@ mod contract {
         /// elapsed (#34).
         ///
         /// Any caller may invoke this. Fails if the mandate is not `PastDue` or
-        /// if the grace period has not yet elapsed.
+        /// if the grace period has not yet elapsed. The same cancellation also
+        /// runs from `mark_past_due` and `flag_failed_charge` when the window has
+        /// already closed (#469).
         pub fn expire_past_due(env: Env, mandate_id: u64) -> Result<(), Error> {
-            let mut mandate = Self::read_mandate(&env, mandate_id)?;
+            let mandate = Self::read_mandate(&env, mandate_id)?;
 
             if mandate.status != MandateStatus::PastDue {
                 return Err(Error::NotPastDue);
             }
 
-            let past_due_since: u64 = env
-                .storage()
-                .persistent()
-                .get(&DataKey::PastDueSince(mandate_id))
-                .unwrap_or(0);
-
-            let grace_period = env
-                .storage()
-                .persistent()
-                .get::<_, u64>(&DataKey::MandateGracePeriod(mandate_id))
-                .unwrap_or(0);
-
-            let now = env.ledger().timestamp();
-            if grace_period == 0 || now < past_due_since.saturating_add(grace_period) {
+            let Some(expires_at) = Self::grace_expires_at(&env, mandate_id) else {
+                return Err(Error::NotPastDue);
+            };
+            if env.ledger().timestamp() < expires_at {
                 return Err(Error::NotPastDue);
             }
 
-            mandate.status = MandateStatus::Cancelled;
-            Self::close_merchant_slot(&env, &mandate);
-            Self::write_mandate(&env, &mandate);
-            Self::plan_open_dec(&env, mandate.plan_id);
-
-            env.storage()
-                .persistent()
-                .remove(&DataKey::PastDueSince(mandate_id));
-
-            MandateUpdated {
-                mandate_id,
-                mandate: mandate.clone(),
-            }
-            .publish(&env);
-
-            PastDueExpired {
-                mandate_id,
-                subscriber: mandate.subscriber.clone(),
-                past_due_since,
-            }
-            .publish(&env);
-
-            Cancelled {
-                mandate_id,
-                subscriber: mandate.subscriber,
-                charges_made: mandate.charges_made,
-                reason: CANCEL_REASON_NONE,
-            }
-            .publish(&env);
-
-            Self::recompute_committed_revenue(&env, mandate.plan_id);
-            Ok(())
+            Self::cancel_past_due_mandate(&env, mandate_id)
         }
 
         // ── Issue #35: Metered billing ───────────────────────────────────────
@@ -4693,6 +4795,12 @@ mod contract {
             let plan = Self::read_plan(env, &registry, new_plan_id)?;
             if !plan.active {
                 return Err(Error::PlanInactive);
+            }
+            if let Some(activation) = Self::read_plan_activation_ledger(env, &registry, new_plan_id)
+            {
+                if env.ledger().sequence() < activation {
+                    return Err(Error::PlanNotYetActive);
+                }
             }
             if !Self::plan_accepts_token(&plan, &mandate.token) {
                 return Err(Error::DifferentToken);
@@ -4978,6 +5086,15 @@ mod contract {
             }
         }
 
+        /// The plan's activation ledger (#216), or `None` when it has no
+        /// schedule. Same upgrade-order fallback as `read_plan_expiry_ledger`.
+        fn read_plan_activation_ledger(env: &Env, registry: &Address, plan_id: u64) -> Option<u32> {
+            match PlanRegistryClient::new(env, registry).try_plan_activation_ledger(&plan_id) {
+                Ok(Ok(activation)) => activation,
+                _ => None,
+            }
+        }
+
         /// Read plan terms that were added after older registries were
         /// deployed. A registry without these getters has no stored value, so
         /// treat the setting as disabled until that registry is upgraded.
@@ -5187,6 +5304,72 @@ mod contract {
             env.storage()
                 .persistent()
                 .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+        }
+
+        /// Unix seconds when a past-due mandate's grace window closes, or
+        /// `None` when the mandate has no grace window or is not marked past
+        /// due. The window starts when `PastDue` is recorded (`PastDueSince`),
+        /// not at `next_charge`, so a late detection never shortens the time
+        /// the subscriber was promised.
+        fn grace_expires_at(env: &Env, id: u64) -> Option<u64> {
+            let grace_period_secs = Self::read_grace_period(env, id);
+            if grace_period_secs == 0 {
+                return None;
+            }
+            let past_due_since: u64 = env.storage().persistent().get(&DataKey::PastDueSince(id))?;
+            Some(past_due_since.saturating_add(grace_period_secs))
+        }
+
+        /// Whether `id` is past due and its frozen grace window has closed.
+        fn grace_elapsed(env: &Env, id: u64) -> bool {
+            match Self::grace_expires_at(env, id) {
+                Some(expires_at) => env.ledger().timestamp() >= expires_at,
+                None => false,
+            }
+        }
+
+        /// Cancel a past-due mandate whose grace window has elapsed, publishing
+        /// the same state change and events as `expire_past_due` (#469).
+        fn cancel_past_due_mandate(env: &Env, mandate_id: u64) -> Result<(), Error> {
+            let mut mandate = Self::read_mandate(env, mandate_id)?;
+            let past_due_since: u64 = env
+                .storage()
+                .persistent()
+                .get(&DataKey::PastDueSince(mandate_id))
+                .unwrap_or(0);
+
+            mandate.status = MandateStatus::Cancelled;
+            Self::close_merchant_slot(env, &mandate);
+            Self::write_mandate(env, &mandate);
+            Self::plan_open_dec(env, mandate.plan_id);
+
+            env.storage()
+                .persistent()
+                .remove(&DataKey::PastDueSince(mandate_id));
+
+            MandateUpdated {
+                mandate_id,
+                mandate: mandate.clone(),
+            }
+            .publish(env);
+
+            PastDueExpired {
+                mandate_id,
+                subscriber: mandate.subscriber.clone(),
+                past_due_since,
+            }
+            .publish(env);
+
+            Cancelled {
+                mandate_id,
+                subscriber: mandate.subscriber,
+                charges_made: mandate.charges_made,
+                reason: CANCEL_REASON_NONE,
+            }
+            .publish(env);
+
+            Self::recompute_committed_revenue(env, mandate.plan_id);
+            Ok(())
         }
 
         /// Ledger-count retry window frozen into a mandate (#343). Missing means

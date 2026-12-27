@@ -147,11 +147,15 @@ pub enum Error {
     /// A `discount_bps` of `10_000` or greater would make the charge amount zero
     /// or negative, which is not a valid price (#37).
     InvalidDiscount = 349,
-    /// A mandate has entered the `PastDue` lifecycle state: it has missed a
-    /// charge and the subscriber's vault balance is too low to settle it (#34).
+    /// A mandate is `PastDue` and its frozen grace window has elapsed without
+    /// a successful charge (#34, #469). `charge` and `charge_extra` refuse to
+    /// revive it; the lapse is finalised by `expire_past_due`, a repeated
+    /// `mark_past_due` or `flag_failed_charge`.
     MandatePastDue = 350,
-    /// `mark_past_due` was called on a mandate that is not currently due, or
-    /// whose vault balance is sufficient to cover the charge (#34).
+    /// `mark_past_due` was called on a mandate that is not currently due,
+    /// whose vault balance is sufficient to cover the charge, or on a
+    /// `PastDue` mandate whose grace window has not elapsed; or
+    /// `expire_past_due` ran before the grace window elapsed (#34, #469).
     NotPastDue = 351,
     /// A mandate was submitted for `report_usage` but it does not belong to
     /// the calling merchant (#35).
@@ -212,30 +216,33 @@ pub enum Error {
     PlanExpired = 373,
     /// `subscribe_batch` was given the same subscriber more than once (#473).
     DuplicateSubscriber = 374,
+    /// A new subscription or upgrade was rejected because the plan's
+    /// activation ledger has not been reached yet (#216).
+    PlanNotYetActive = 375,
     /// A charge would push the mandate past the ceiling of its rolling spend
     /// window (#480). Nothing settles; retry once the window rolls over.
-    SpendLimitExceeded = 375,
+    SpendLimitExceeded = 376,
     /// `set_spend_limit` was given a negative ceiling, or a non-zero ceiling
     /// with a zero ledger window (#480).
-    InvalidWindow = 376,
+    InvalidWindow = 377,
     /// The mandate has an open dispute (#483), so it cannot be charged until
     /// the merchant resolves it or its resolution timeout passes.
-    MandateDisputed = 377,
+    MandateDisputed = 378,
     /// The dispute entry point was called for a mandate with no open dispute
     /// (#483).
-    NoOpenDispute = 378,
+    NoOpenDispute = 379,
     /// `dispute_charge` was called for a mandate that already has an open
     /// dispute (#483). One dispute at a time keeps the escrow record exact.
-    DisputeAlreadyOpen = 379,
+    DisputeAlreadyOpen = 380,
     /// `finalize_dispute` was called before the dispute's resolution timeout
     /// passed (#483); the merchant still has time to answer.
-    DisputeNotExpired = 380,
+    DisputeNotExpired = 381,
     /// `set_dispute_timeout` was given 0 or more than
     /// `MAX_DISPUTE_TIMEOUT_LEDGERS` ledgers (#483).
-    InvalidDisputeTimeout = 381,
+    InvalidDisputeTimeout = 382,
     /// `dispute_charge` was called for a mandate that has never settled a
     /// charge, so there is nothing to dispute (#483).
-    NothingToDispute = 382,
+    NothingToDispute = 383,
 }
 
 impl From<Error> for ErrorCode {
