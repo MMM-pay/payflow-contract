@@ -8880,7 +8880,8 @@ const REGISTRY_PERMISSIONLESS: &[&str] = &[
     "plan_activation_ledger",
     "plan_activated",
     "plan_metadata",
-    "plan_tombstone", // view (#218)
+    "plan_tombstone",        // view (#218)
+    "estimate_storage_cost", // pure view (#487)
 ];
 
 /// Every `pub fn` inside the `#[contractimpl]` block, minus the

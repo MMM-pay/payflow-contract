@@ -15739,6 +15739,7 @@ const SUBSCRIPTION_PERMISSIONLESS: &[&str] = &[
     "mandate_creation_paused",
     "calculate_proration",
     "activate_fee",
+    "estimate_storage_cost", // pure view (#487)
 ];
 
 /// Every `pub fn` inside the `#[contractimpl]` block, minus the
