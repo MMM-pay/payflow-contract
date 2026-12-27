@@ -96,12 +96,13 @@ mod test_zero_address;
 
 pub use error::Error;
 pub use events::{
-    ContractUpgraded, MerchantOwnershipProposed, MerchantPlanTransferred, PlanCategoriesSet,
-    PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanExpired, PlanExpirySet,
-    PlanGracePeriodSet, PlanMaxSubscribersSet, PlanMetadataUpdated, PlanMinimumCommitmentSet,
-    PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed,
-    PlanSetupFeeSet, PlanSoftDeleted, PlanStatusChanged, PlanSuccessorSet, PlanTagsSet,
-    PlanTemplateCreated, PlanTransferred, PlanTrialPeriodSet, PlansCreated, ProfileUpdated,
+    ContractUpgraded, MerchantOwnershipProposed, MerchantPlanTransferred, PlanActivationSet,
+    PlanCategoriesSet, PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanExpired,
+    PlanExpirySet, PlanGracePeriodSet, PlanMaxSubscribersSet, PlanMetadataUpdated,
+    PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet,
+    PlanRenamed, PlanSetupFeeSet, PlanSoftDeleted, PlanStatusChanged, PlanSuccessorSet,
+    PlanTagsSet, PlanTemplateCreated, PlanTransferred, PlanTrialPeriodSet, PlansCreated,
+    ProfileUpdated,
 };
 pub use interfaces::SubscriptionContractClient;
 pub use payflow_shared::ContractHealth;
@@ -194,9 +195,9 @@ mod contract {
     use super::{
         contract, contractimpl, Address, BytesN, ContractExecutable, ContractHealth,
         ContractUpgraded, DataKey, Env, Error, MerchantOwnershipProposed, MerchantPlanTransferred,
-        Plan, PlanCategoriesSet, PlanChargeTerms, PlanChargesPausedChanged, PlanCore, PlanCreated,
-        PlanDeleted, PlanExpired, PlanExpirySet, PlanGracePeriodSet, PlanListing,
-        PlanMaxSubscribersSet, PlanMeta, PlanMetadata, PlanMetadataUpdated,
+        Plan, PlanActivationSet, PlanCategoriesSet, PlanChargeTerms, PlanChargesPausedChanged,
+        PlanCore, PlanCreated, PlanDeleted, PlanExpired, PlanExpirySet, PlanGracePeriodSet,
+        PlanListing, PlanMaxSubscribersSet, PlanMeta, PlanMetadata, PlanMetadataUpdated,
         PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanParams, PlanPartialChargeSet,
         PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet, PlanSoftDeleted, PlanStatusChanged,
         PlanSuccessorSet, PlanTagsSet, PlanTemplate, PlanTemplateCreated, PlanTombstone,
@@ -1525,6 +1526,87 @@ mod contract {
                 .unwrap_or(0))
         }
 
+        /// Schedule, move or clear the ledger at which a plan becomes
+        /// subscribable (#216), for coordinated launches.
+        ///
+        /// `Some(activation_ledger)` starts the plan in the future: the
+        /// subscription contract rejects a sign-up before that ledger with
+        /// its `PlanNotYetActive` error, and accepts sign-ups from that
+        /// ledger on. `None` clears the schedule, so the plan is subscribable
+        /// as soon as it is active. The plan's `active` flag is unchanged:
+        /// a deactivated plan still rejects every sign-up until reactivated.
+        /// Mandates opened after the activation ledger keep charging on
+        /// their frozen terms if the plan is later deactivated or expires.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanActivationSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidActivationLedger`] if `activation_ledger`
+        /// is not after the current ledger sequence,
+        /// [`Error::PlanNotFound`] if the plan does not exist, or
+        /// [`Error::NotPlanOwner`] if `merchant` does not own it.
+        pub fn set_plan_activation_ledger(
+            env: Env,
+            merchant: Address,
+            plan_id: u64,
+            activation_ledger: Option<u32>,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
+            merchant.require_auth();
+            if let Some(ledger) = activation_ledger {
+                if ledger <= env.ledger().sequence() {
+                    return Err(Error::InvalidActivationLedger);
+                }
+            }
+
+            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+
+            let key = DataKey::PlanActivationLedger(plan_id);
+            let p = env.storage().persistent();
+            match activation_ledger {
+                Some(ledger) => {
+                    p.set(&key, &ledger);
+                    p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+                }
+                None => p.remove(&key),
+            }
+
+            PlanActivationSet {
+                merchant,
+                plan_id,
+                activation_ledger,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// The ledger from which `plan_id` accepts new subscribers (#216),
+        /// or `None` when it has no activation schedule.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist.
+        pub fn plan_activation_ledger(env: Env, plan_id: u64) -> Result<Option<u32>, Error> {
+            let _ = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            Ok(Self::read_plan_activation(&env, plan_id))
+        }
+
+        /// Whether `plan_id` has reached its activation ledger (#216).
+        /// Returns `true` when no activation ledger is set.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist.
+        pub fn plan_activated(env: Env, plan_id: u64) -> Result<bool, Error> {
+            let activation = Self::plan_activation_ledger(env.clone(), plan_id)?;
+            Ok(activation.is_none_or(|ledger| env.ledger().sequence() >= ledger))
+        }
+
         /// Set, move or clear the ledger at which a plan stops accepting new
         /// subscribers (#479). `Some(expiry_ledger)` must be in the future;
         /// `None` clears the expiry, so the plan never expires.
@@ -2563,6 +2645,16 @@ mod contract {
             let tombstone = p.get::<_, PlanTombstone>(&key)?;
             p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
             Some(tombstone)
+        }
+
+        /// The plan's activation ledger, if one is set (#216), refreshing its
+        /// TTL on access like the plan entry itself (#247).
+        fn read_plan_activation(env: &Env, plan_id: u64) -> Option<u32> {
+            let key = DataKey::PlanActivationLedger(plan_id);
+            let p = env.storage().persistent();
+            let ledger = p.get::<_, u32>(&key)?;
+            p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Some(ledger)
         }
 
         /// The plan's expiry ledger, if one is set (#479), refreshing its

@@ -4579,6 +4579,10 @@ fn every_registry_view_leaves_storage_events_and_auth_untouched() {
         assert_read_only(env, "plan_grace_period", || c.plan_grace_period(&id));
         assert_read_only(env, "plan_expiry_ledger", || c.plan_expiry_ledger(&id));
         assert_read_only(env, "plan_expired", || c.plan_expired(&id));
+        assert_read_only(env, "plan_activation_ledger", || {
+            c.plan_activation_ledger(&id)
+        });
+        assert_read_only(env, "plan_activated", || c.plan_activated(&id));
         assert_read_only(env, "plan_metadata", || c.plan_metadata(&id));
         assert_read_only(env, "plan_tombstone", || c.plan_tombstone(&id));
     }
@@ -8873,6 +8877,8 @@ const REGISTRY_PERMISSIONLESS: &[&str] = &[
     "plan_setup_fee",
     "plan_expiry_ledger",
     "plan_expired",
+    "plan_activation_ledger",
+    "plan_activated",
     "plan_metadata",
     "plan_tombstone",        // view (#218)
     "estimate_storage_cost", // pure view (#487)
@@ -9135,6 +9141,10 @@ fn every_mutating_entry_point_rejects_an_unauthenticated_call() {
     rejected!(
         "set_plan_expiry",
         client.try_set_plan_expiry(&merchant, &plan_id, &None::<u32>)
+    );
+    rejected!(
+        "set_plan_activation_ledger",
+        client.try_set_plan_activation_ledger(&merchant, &plan_id, &None::<u32>)
     );
     rejected!(
         "set_plan_metadata",
@@ -9739,4 +9749,99 @@ fn fuzz_mutating_functions_reject_absent_and_wrong_signers() {
             client.try_upgrade_wasm(&wasm_hash)
         );
     }
+}
+
+#[test]
+fn set_plan_activation_ledger_schedules_moves_and_clears() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let activation = env.ledger().sequence() + 1_000;
+
+    assert_eq!(client.plan_activation_ledger(&id), None);
+    assert!(client.plan_activated(&id));
+
+    client.set_plan_activation_ledger(&merchant, &id, &Some(activation));
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanActivationSet {
+            merchant: merchant.clone(),
+            plan_id: id,
+            activation_ledger: Some(activation),
+        }
+        .to_xdr(&env, &client.address)]
+    );
+    assert_eq!(client.plan_activation_ledger(&id), Some(activation));
+    assert!(!client.plan_activated(&id));
+
+    // At the activation ledger the plan is open; one ledger earlier it is not.
+    env.ledger().set_sequence_number(activation);
+    assert!(client.plan_activated(&id));
+    env.ledger().set_sequence_number(activation - 1);
+    assert!(!client.plan_activated(&id));
+
+    // Moving it later, then clearing it, both take effect at once.
+    env.ledger().set_sequence_number(100);
+    client.set_plan_activation_ledger(&merchant, &id, &Some(200));
+    assert_eq!(client.plan_activation_ledger(&id), Some(200));
+    client.set_plan_activation_ledger(&merchant, &id, &None);
+    assert_eq!(client.plan_activation_ledger(&id), None);
+    assert!(client.plan_activated(&id));
+}
+
+#[test]
+fn set_plan_activation_ledger_rejects_a_ledger_that_is_not_in_the_future() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    env.ledger().set_sequence_number(100);
+
+    for activation in [99, 100] {
+        assert_eq!(
+            client.try_set_plan_activation_ledger(&merchant, &id, &Some(activation)),
+            Err(Ok(Error::InvalidActivationLedger)),
+            "activation {activation} at sequence 100 should be rejected"
+        );
+    }
+    assert_eq!(client.plan_activation_ledger(&id), None);
+    client.set_plan_activation_ledger(&merchant, &id, &Some(101));
+    assert_eq!(client.plan_activation_ledger(&id), Some(101));
+}
+
+#[test]
+fn only_the_plan_owner_can_set_the_activation_ledger() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let other = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let activation = env.ledger().sequence() + 100;
+
+    assert_eq!(
+        client.try_set_plan_activation_ledger(&other, &id, &Some(activation)),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_activation_ledger(&merchant, &999, &Some(activation)),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.plan_activation_ledger(&id), None);
+}
+
+#[test]
+fn set_plan_activation_ledger_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let activation = env.ledger().sequence() + 100;
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_activation_ledger(&merchant, &id, &Some(activation))
+        .is_err());
+    env.mock_all_auths();
+    assert_eq!(client.plan_activation_ledger(&id), None);
 }

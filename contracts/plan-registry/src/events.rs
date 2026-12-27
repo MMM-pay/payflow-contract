@@ -313,6 +313,23 @@ pub struct PlanDeleted {
     pub remaining: u32,
 }
 
+/// Emitted when a merchant schedules, moves or clears the ledger at which a
+/// plan becomes subscribable (#216). `None` means the plan is subscribable
+/// whenever it is active.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanActivationSet {
+    /// Merchant that owns the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose activation ledger changed.
+    #[topic]
+    pub plan_id: u64,
+    /// Ledger sequence from which the plan accepts new subscribers, or
+    /// `None` when the schedule was cleared.
+    pub activation_ledger: Option<u32>,
+}
+
 /// Emitted when a merchant sets, moves or clears a plan's expiry ledger
 /// (#479). `None` means the plan no longer expires.
 #[contractevent]

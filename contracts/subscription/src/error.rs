@@ -216,6 +216,9 @@ pub enum Error {
     PlanExpired = 373,
     /// `subscribe_batch` was given the same subscriber more than once (#473).
     DuplicateSubscriber = 374,
+    /// A new subscription or upgrade was rejected because the plan's
+    /// activation ledger has not been reached yet (#216).
+    PlanNotYetActive = 375,
 }
 
 impl From<Error> for ErrorCode {

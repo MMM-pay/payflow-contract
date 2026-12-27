@@ -9,6 +9,21 @@ change the contract interface.
 
 ### Added
 
+- **#216: schedule a plan to activate at a future ledger.** New merchant entry
+  points `plan-registry:set_plan_activation_ledger(merchant, plan_id,
+  Option<u32>)`, `plan_activation_ledger` and `plan_activated`, with event
+  `PlanActivationSet`. `Some(ledger)` must be after the current sequence or
+  the call fails with `InvalidActivationLedger` (144). Before that ledger the
+  subscription contract rejects new sign-ups and upgrades with
+  `PlanNotYetActive` (375); from the ledger on the plan is subscribable while
+  active. Stored under `DataKey::PlanActivationLedger(id)` so `Plan` keeps its
+  layout, and an older registry is read as having no schedule. Regenerate
+  bindings.
+- **#360: `next_charge_ledger` in mandate views.** `MandateTerms` (returned by
+  `mandate_terms` and its new `mandate_info` alias) and `MandateSummary` now
+  carry `next_charge_ledger: u32`, the estimated ledger at which `charge`
+  would accept the next charge as due, from `next_charge` at
+  `SECONDS_PER_LEDGER` (5) seconds a ledger. Regenerate bindings.
 - **#214: a merchant can change a plan's subscriber cap after publishing it.**
   `create_plan` already took `max_subscribers`, but nothing could change it
   later. New merchant entry point `set_plan_max_subscribers` (`0` = unlimited)
