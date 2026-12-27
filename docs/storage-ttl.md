@@ -45,7 +45,7 @@ back without racing expiry.
 | Storage | Keys | TTL |
 |---|---|---|
 | Instance | `Admin`, `PendingAdmin`, `NextPlanId`, `NextPlanTemplateId` | 30 days |
-| Persistent | `Plan(id)`, `MerchantPlanCount(merchant)`, `MerchantPlan(merchant, i)`, `PlanIndex(id)`, `TokenPlanCount(token)`, `TokenPlan(token, i)`, `Profile(merchant)`, `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanTrialPeriod(id)`, `PlanSetupFee(id)`, `PlanOwnerProposal(id)`, `PlanTombstone(id)`, `PlanTemplate(id)`, `UpgradeHistory` | 90 days |
+| Persistent | `Plan(id)`, `MerchantPlanCount(merchant)`, `MerchantPlan(merchant, i)`, `PlanIndex(id)`, `TokenPlanCount(token)`, `TokenPlan(token, i)`, `Profile(merchant)`, `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanTrialPeriod(id)`, `PlanSetupFee(id)`, `PlanFeeBps(id)`, `PlanOwnerProposal(id)`, `PlanTombstone(id)`, `PlanTemplate(id)`, `UpgradeHistory` | 90 days |
 
 ### subscription
 

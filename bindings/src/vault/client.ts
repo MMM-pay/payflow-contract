@@ -877,6 +877,24 @@ export interface Client {
    */
   withdrawal_cosigner(args: { subscriber: string | Address }, options?: MethodOptions): Promise<AssembledTransaction<string | null>>;
   /**
+   * Estimate the XLM rent, in stroops, of the storage a Payflow
+   * operation creates (#487): publishing a plan, opening a vault
+   * balance or opening a mandate.
+   *
+   * A pure view: it reads nothing from storage, writes nothing and
+   * charges no authorization, so a UI can call it before a user signs
+   * and show the expected cost. It covers the rent of the entries the
+   * operation writes for their 90-day lifetime, and nothing else. See
+   * [`payflow_common::estimate_storage_cost`] for the model.
+   *
+   * # Auth
+   * None.
+   *
+   * # Events
+   * Emits no events.
+   */
+  estimate_storage_cost(args: { operation: StorageOperation }, options?: MethodOptions): Promise<AssembledTransaction<bigint>>;
+  /**
    * The balance below which a charge raises a [`LowBalance`] alert for
    * `(user, token)` (#472). 0 means no alert is set.
    */
@@ -1348,6 +1366,9 @@ export class Client extends ContractClient {
         "ciBub24tZW1wdHkgbGVnLgoKIyBFcnJvcnMKQXMgW2BWYXVsdDo6ZGViaXRfc3BsaXRgXSwgd2l0aCBbYEVycm9yOjpJbnN1ZmZpY2llbnRCYWxhbmNlYF0KbWVhbmluZyB0aGUgdG90YWwgZXhjZWVkcyB0aGUgdW5yZXNlcnZlZCBiYWxhbmNlIHBsdXMgdGhpcwptYW5kYXRlJ3MgcmVzZXJ2ZS4AAAAAE2RlYml0X3NwbGl0X21hbmRhdGUAAAAABwAAAAAAAAAEdXNlcgAAABMAAAAAAAAABXRva2VuAAAAAAAAEwAAAAAAAAAK" +
         "bWFuZGF0ZV9pZAAAAAAABgAAAAAAAAAEdG9fYQAAABMAAAAAAAAACGFtb3VudF9hAAAACwAAAAAAAAAEdG9fYgAAABMAAAAAAAAACGFtb3VudF9iAAAACwAAAAEAAAPpAAAAAgAAB9AAAAAFRXJyb3IAAAA=",
         "AAAAAAAAAEtUaGUgY28tc2lnbmVyIGBzdWJzY3JpYmVyYCBkZXNpZ25hdGVkIGZvciBsYXJnZSB3aXRoZHJhd2FscywgaWYgYW55CigjNDMzKS4AAAAAE3dpdGhkcmF3YWxfY29zaWduZXIAAAAAAQAAAAAAAAAKc3Vic2NyaWJlcgAAAAAAEwAAAAEAAAPoAAAAEw==",
+        "AAAAAAAAAf5Fc3RpbWF0ZSB0aGUgWExNIHJlbnQsIGluIHN0cm9vcHMsIG9mIHRoZSBzdG9yYWdlIGEgUGF5ZmxvdwpvcGVyYXRpb24gY3JlYXRlcyAoIzQ4Nyk6IHB1Ymxpc2hpbmcgYSBwbGFuLCBvcGVuaW5nIGEgdmF1bHQKYmFsYW5jZSBvciBvcGVuaW5nIGEgbWFuZGF0ZS4KCkEgcHVyZSB2aWV3OiBpdCByZWFkcyBub3RoaW5nIGZyb20gc3RvcmFnZSwgd3JpdGVzIG5vdGhpbmcgYW5kCmNoYXJnZXMgbm8gYXV0aG9y" +
+        "aXphdGlvbiwgc28gYSBVSSBjYW4gY2FsbCBpdCBiZWZvcmUgYSB1c2VyIHNpZ25zCmFuZCBzaG93IHRoZSBleHBlY3RlZCBjb3N0LiBJdCBjb3ZlcnMgdGhlIHJlbnQgb2YgdGhlIGVudHJpZXMgdGhlCm9wZXJhdGlvbiB3cml0ZXMgZm9yIHRoZWlyIDkwLWRheSBsaWZldGltZSwgYW5kIG5vdGhpbmcgZWxzZS4gU2VlCltgcGF5Zmxvd19jb21tb246OmVzdGltYXRlX3N0b3JhZ2VfY29zdGBdIGZvciB0aGUgbW9kZWwuCgoj" +
+        "IEF1dGgKTm9uZS4KCiMgRXZlbnRzCkVtaXRzIG5vIGV2ZW50cy4AAAAAABVlc3RpbWF0ZV9zdG9yYWdlX2Nvc3QAAAAAAAABAAAAAAAAAAlvcGVyYXRpb24AAAAAAAfQAAAAEFN0b3JhZ2VPcGVyYXRpb24AAAABAAAACw==",
         "AAAAAAAAAHNUaGUgYmFsYW5jZSBiZWxvdyB3aGljaCBhIGNoYXJnZSByYWlzZXMgYSBbYExvd0JhbGFuY2VgXSBhbGVydCBmb3IKYCh1c2VyLCB0b2tlbilgICgjNDcyKS4gMCBtZWFucyBubyBhbGVydCBpcyBzZXQuAAAAABVsb3dfYmFsYW5jZV90aHJlc2hvbGQAAAAAAAACAAAAAAAAAAR1c2VyAAAAEwAAAAAAAAAFdG9rZW4AAAAAAAATAAAAAQAAAAs=",
         "AAAAAAAAAYFUdXJuIHRoZSB0b2tlbiBhbGxvd2xpc3Qgb24gb3Igb2ZmLiBPZmYgYnkgZGVmYXVsdCwgc28gYSBkZXBsb3ltZW50Cih0ZXN0bmV0IGluY2x1ZGVkKSBrZWVwcyBhY2NlcHRpbmcgZXZlcnkgU0VQLTQxIHRva2VuIHVudGlsIHRoZSBhZG1pbgpvcHRzIGluLiBUb2dnbGluZyBpdCBtb3ZlcyBubyBmdW5kczogaXQgb25seSBnYXRlcyBmdXR1cmUgZGVwb3NpdHMuCgojIEF1dGgKUmVxdWlyZXMgYXV0aG9yaXph" +
         "dGlvbiBmcm9tIHRoZSBjb250cmFjdCBhZG1pbi4KCiMgRXZlbnRzCkVtaXRzIG5vIGV2ZW50cy4KCiMgRXJyb3JzClJldHVybnMgW2BFcnJvcjo6Tm90SW5pdGlhbGl6ZWRgXSBpZiBubyBhZG1pbiBpcyBjb25maWd1cmVkLgoKIyBSb2xlCioqYWRtaW4qKiAoIzQyNCkuAAAAAAAAFXNldF9hbGxvd2xpc3RfZW5hYmxlZAAAAAAAAAEAAAAAAAAAB2VuYWJsZWQAAAAAAQAAAAEAAAPpAAAAAgAAB9AAAAAFRXJyb3IAAAA=",
@@ -1381,6 +1402,9 @@ export class Client extends ContractClient {
         "IG5lZWRzIG9ubHkgdGhlIHN1YnNjcmliZXIuIFRoZQp0aHJlc2hvbGQgb25seSBhZmZlY3RzIHN1YnNjcmliZXJzIHdobyBkZXNpZ25hdGVkIGEgY28tc2lnbmVyIHdpdGgKW2BzZXRfd2l0aGRyYXdhbF9jb3NpZ25lcmBdKFNlbGY6OnNldF93aXRoZHJhd2FsX2Nvc2lnbmVyKTogdGhlCmNvLXNpZ25lciBpcyBvcHQtaW4sIHNvIHJhaXNpbmcgb3IgbG93ZXJpbmcgdGhlIHRocmVzaG9sZCBuZXZlcgp0cmFwcyB0aGUgZnVu" +
         "ZHMgb2YgYSBzdWJzY3JpYmVyIHdobyBoYXMgbm9uZS4KCiMgQXV0aApSZXF1aXJlcyBhdXRob3JpemF0aW9uIGZyb20gYGFkbWluYCwgd2hpY2ggbXVzdCBiZSB0aGUgY29uZmlndXJlZAphZG1pbi4KCiMgRXZlbnRzCkVtaXRzIFtgTGFyZ2VXaXRoZHJhd2FsVGhyZXNob2xkU2V0YF0uCgojIEVycm9ycwpSZXR1cm5zIFtgRXJyb3I6Ok5vdEluaXRpYWxpemVkYF0gaWYgbm8gYWRtaW4gaXMgY29uZmlndXJlZCwKW2BFcnJv" +
         "cjo6Tm90QWRtaW5gXSBpZiBgYWRtaW5gIGlzIG5vdCB0aGUgY29uZmlndXJlZCBhZG1pbiwgb3IKW2BFcnJvcjo6SW52YWxpZEFtb3VudGBdIGlmIGB0aHJlc2hvbGQgPCAwYC4KCiMgUm9sZQoqKmFkbWluKiogKCM0MjQpLgAAAAAec2V0X2xhcmdlX3dpdGhkcmF3YWxfdGhyZXNob2xkAAAAAAACAAAAAAAAAAVhZG1pbgAAAAAAABMAAAAAAAAACXRocmVzaG9sZAAAAAAAAAsAAAABAAAD6QAAAAIAAAfQAAAABUVycm9yAAAA",
+        "AAAAAgAAANxBIFBheWZsb3cgb3BlcmF0aW9uIHdob3NlIGxlZGdlci1zdG9yYWdlIHJlbnQgY2FuIGJlIGVzdGltYXRlZCAoIzQ4NykuCgpFYWNoIHZhcmlhbnQgbmFtZXMgdGhlIGVudHJpZXMgYSBzdWNjZXNzZnVsIGNhbGwgY3JlYXRlcyBhbmQgdGhlbiBrZWVwcwphbGl2ZSBmb3IgW2BQRVJTSVNUX0JVTVBgXSBsZWRnZXJzICg5MCBkYXlzKS4gU2VlIFtgZXN0aW1hdGVfc3RvcmFnZV9jb3N0YF0uAAAAAAAAABBTdG9y" +
+        "YWdlT3BlcmF0aW9uAAAAAwAAAAAAAAB1UHVibGlzaGluZyBhIHBsYW4gdGhyb3VnaCBgcGxhbi1yZWdpc3RyeWA6IHRoZSBgUGxhbmAgZW50cnkgYW5kIHRoZQptZXJjaGFudCBhbmQgdG9rZW4gaW5kZXggZW50cmllcyB3cml0dGVuIHdpdGggaXQuAAAAAAAABFBsYW4AAAAAAAAAbU9wZW5pbmcgYSB2YXVsdCBiYWxhbmNlIGZvciBvbmUgdG9rZW46IHRoZSBgQmFsYW5jZWAgZW50cnkgYW5kIHRoZQpwZXItdG9rZW4gY2Fw" +
+        "IGFuZCBsaW1pdCBlbnRyaWVzIGJlc2lkZSBpdC4AAAAAAAAFVmF1bHQAAAAAAAAAAAAApE9wZW5pbmcgYSBtYW5kYXRlIHRocm91Z2ggYHN1YnNjcmlwdGlvbmA6IHRoZSBgTWFuZGF0ZWAgZW50cnksIGl0cwpzdWJzY3JpYmVyLCBtZXJjaGFudCBhbmQgcGxhbiBpbmRleCBzbG90cywgdGhlIHNlYXQgY291bnRlciBhbmQgdGhlCm1lcmNoYW50LXNsb3QgcG9zaXRpb24gZW50cnkuAAAAB01hbmRhdGUA",
         "AAAAAQAAADVSZWFkLW9ubHkgZGVwbG95bWVudCBpZGVudGl0eSBhbmQgd2lyaW5nIGluZm9ybWF0aW9uLgAAAAAAAAAAAAAOQ29udHJhY3RIZWFsdGgAAAAAAAUAAAA6TGlua2VkIHBsYW4gcmVnaXN0cnkgY29udHJhY3QsIGlmIHRoaXMgY29udHJhY3Qga25vd3Mgb25lLgAAAAAACHJlZ2lzdHJ5AAAD6AAAABMAAAA5TGlua2VkIHN1YnNjcmlwdGlvbiBjb250cmFjdCwgaWYgdGhpcyBjb250cmFjdCBrbm93cyBvbmUuAAAA" +
         "AAAADHN1YnNjcmlwdGlvbgAAA+gAAAATAAAAQ0xpbmtlZCB0b2tlbiBjb250cmFjdCwgaWYgdGhlIGRlcGxveW1lbnQgaGFzIGEgc2luZ2xlIGdsb2JhbCB0b2tlbi4AAAAABXRva2VuAAAAAAAD6AAAABMAAAAyTGlua2VkIHZhdWx0IGNvbnRyYWN0LCBpZiB0aGlzIGNvbnRyYWN0IGtub3dzIG9uZS4AAAAAAAV2YXVsdAAAAAAAA+gAAAATAAAAGkNvbnRyYWN0IHNlbWFudGljIHZlcnNpb24uAAAAAAAHdmVyc2lvbgAAAAAQ",
       ]),
@@ -1455,6 +1479,7 @@ export class Client extends ContractClient {
     debit_multi_mandate : this.txFromJson<Result<null, Error>>,
     debit_split_mandate : this.txFromJson<Result<null, Error>>,
     withdrawal_cosigner : this.txFromJson<string | null>,
+    estimate_storage_cost : this.txFromJson<bigint>,
     low_balance_threshold : this.txFromJson<bigint>,
     set_allowlist_enabled : this.txFromJson<Result<null, Error>>,
     set_snapshot_interval : this.txFromJson<Result<null, Error>>,

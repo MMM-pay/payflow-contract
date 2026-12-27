@@ -685,10 +685,11 @@ export interface MandateTerms {
   next_charge: bigint;
   /**
    * Estimated ledger sequence at which `next_charge` arrives, assuming
-   * `SECONDS_PER_LEDGER`-second ledgers (#360). Never earlier than the
+   * `SECONDS_PER_LEDGER`-second ledgers (#360). This is the ledger at which
+   * `charge` would accept the next charge as due. Never earlier than the
    * current ledger.
    */
-  next_charge_ledger?: number;
+  next_charge_ledger: number;
   /**
    * Whether a pause currently prevents charging.
    */
@@ -800,7 +801,7 @@ export interface MandateSummary {
    * `SECONDS_PER_LEDGER`-second ledgers (#360). Never earlier than the
    * current ledger.
    */
-  next_charge_ledger?: number;
+  next_charge_ledger: number;
   /**
    * Billing period in seconds.
    */
@@ -1695,6 +1696,55 @@ export interface ProtocolPausedEvent {
 }
 
 /**
+ * Structured notification (#486): emitted when a settled charge leaves its
+ * mandate with no further charge possible, so the mandate expires.
+ *
+ * A capped mandate reaches this on the charge that meets its `max_charges` or
+ * its `max_total`; [`MandateCompleted`] records the same settlement, and both
+ * ride in the same transaction. An off-chain system that renews subscribers or
+ * keeps a dunning list can act on this one event instead of recomputing every
+ * mandate's remaining schedule. Open-ended mandates never emit it.
+ */
+export interface MandateExpiringEvent {
+  name: "MandateExpiring";
+  data: {
+    /**
+     * ID of the mandate that expires.
+     */
+    mandate_id: bigint;
+    /**
+     * Subscriber who will not be charged again under this mandate.
+     */
+    subscriber: string;
+    /**
+     * Merchant that stops receiving charges under this mandate.
+     */
+    merchant: string;
+    /**
+     * Plan the mandate billed against.
+     */
+    plan_id?: bigint;
+    /**
+     * Token the mandate billed in.
+     */
+    token?: string;
+    /**
+     * Charges settled under the mandate, including this final one.
+     */
+    charges_made?: number;
+    /**
+     * Unix seconds of the final settled charge.
+     */
+    last_charge?: bigint;
+    /**
+     * `true` when the mandate ended at its charge cap, `false` when it ended
+     * at its spend cap.
+     */
+    max_charges_reached?: boolean;
+  };
+}
+
+/**
  * Emitted when a subscriber upgrades a mandate onto another plan via
  * `upgrade_mandate` (or `upgrade`).
  *
@@ -2062,6 +2112,30 @@ export interface CommittedRevenueChangedEvent {
     period?: bigint;
   };
 }
+
+/**
+ * A Payflow operation whose ledger-storage rent can be estimated (#487).
+ *
+ * Each variant names the entries a successful call creates and then keeps
+ * alive for [`PERSIST_BUMP`] ledgers (90 days). See [`estimate_storage_cost`].
+ */
+ export type StorageOperation =
+  /**
+   * Publishing a plan through `plan-registry`: the `Plan` entry and the
+   * merchant and token index entries written with it.
+   */
+  { tag: "Plan"; values: void } |
+  /**
+   * Opening a vault balance for one token: the `Balance` entry and the
+   * per-token cap and limit entries beside it.
+   */
+  { tag: "Vault"; values: void } |
+  /**
+   * Opening a mandate through `subscription`: the `Mandate` entry, its
+   * subscriber, merchant and plan index slots, the seat counter and the
+   * merchant-slot position entry.
+   */
+  { tag: "Mandate"; values: void };
 
 /**
  * Read-only deployment identity and wiring information.

@@ -8,7 +8,7 @@ This page is the integration reference for the errors returned by the contracts 
 
 The Rust enums remain the source of truth: [plan-registry errors](../contracts/plan-registry/src/error.rs), [subscription errors](../contracts/subscription/src/error.rs), and [vault errors](../contracts/vault/src/error.rs). Error variants are append-only so existing client mappings remain stable.
 
-## Plan registry (101–143)
+## Plan registry (101–145)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -46,7 +46,6 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 132 | `PreChargeNoticeTooLong` | `set_plan_pre_charge_notice` was given a notice window longer than `MAX_PRE_CHARGE_NOTICE_LEDGERS` (#437). |
 | 133 | `SubscriptionCallFailed` | `delete_plan` could not cancel the plan's mandates through the subscription contract; nothing is deleted. |
 | 134 | `InvalidExpiryLedger` | `set_plan_expiry` was given an expiry ledger that is not in the future (#479). |
-| 144 | `InvalidActivationLedger` | `set_plan_activation_ledger` was given an activation ledger that is not in the future (#216). |
 | 135 | `InvalidSetupFee` | A setup fee is negative or would overflow when added to the plan's charge (#217). |
 | 136 | `MerchantOwnerProposalNotFound` | `accept_merchant_owner` was called without a pending catalogue-ownership proposal (#219). |
 | 137 | `NotPendingMerchantOwner` | The accepting address is not the proposed merchant owner (#219). |
@@ -55,6 +54,8 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 141 | `TemplateIdOverflow` | The template ID counter is exhausted; no template is created (#470). |
 | 142 | `InvalidTombstoneReason` | `soft_delete_plan` was given an empty reason or one longer than `MAX_TOMBSTONE_REASON_LEN` bytes (#218). |
 | 143 | `PlanSoftDeleted` | `soft_delete_plan` was called for a plan that is already soft-deleted, or `set_plan_active(true)` tried to reactivate one (#218). |
+| 144 | `InvalidActivationLedger` | `set_plan_activation_ledger` was given an activation ledger that is not in the future (#216). |
+| 145 | `PlanFeeBpsTooHigh` | `set_plan_fee_bps` or `create_plans` was given a fee above `MAX_FEE_BPS` (#224). |
 
 ## Subscription (301–374)
 

@@ -49,6 +49,7 @@ fn every_error_code_is_in_the_plan_registry_range() {
         (Error::InvalidTombstoneReason, 42),
         (Error::PlanSoftDeleted, 43),
         (Error::InvalidActivationLedger, 44),
+        (Error::PlanFeeBpsTooHigh, 45),
     ];
 
     let mut seen = std::vec::Vec::new();

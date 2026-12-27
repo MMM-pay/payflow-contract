@@ -70,6 +70,10 @@ pub struct PlanParams {
     pub trial_period_secs: u64,
     /// One-time setup fee added to the first charge (#217). `0` means none.
     pub setup_fee: i128,
+    /// Per-plan protocol fee override in basis points (#224), at most
+    /// `MAX_FEE_BPS`. `None` uses the subscription contract's global fee;
+    /// `Some(0)` makes the plan fee-free.
+    pub fee_bps: Option<u32>,
 }
 
 /// Billing pattern a merchant can publish a plan from by supplying only a

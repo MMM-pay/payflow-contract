@@ -96,8 +96,10 @@ subscriber pays.
   vault in one burst. `next_charge` advances to `now + period`, not
   `next_charge + period`.
 - The protocol fee is capped at 10% (`MAX_FEE_BPS = 1000`) and is integer basis
-  points, frozen into each mandate when it is opened. An admin fee change only
-  applies to new mandates, and only after a minimum delay set at deployment
+  points, frozen into each mandate when it is opened. A merchant may set a
+  per-plan fee override with `set_plan_fee_bps`, also bounded by `MAX_FEE_BPS`,
+  for promotional pricing; it only applies to new mandates. An admin fee change
+  only applies to new mandates, and only after a minimum delay set at deployment
   (72 hours by default). There is no floating point anywhere in the contracts.
 - A keeper tip is capped at 5% of the merchant's share (`MAX_KEEPER_BPS = 500`)
   and comes out of that share, never out of the subscriber's payment. It is

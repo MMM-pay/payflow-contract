@@ -43,6 +43,8 @@
 //! | `set_plan_active` | 0 | 0 | 1 (Plan) + 1 (PlanTombstone when activating) | 1 (Plan) | Extends persistent TTL; cannot reactivate a soft-deleted plan (#218) |
 //! | `set_plan_charges_paused` | 0 | 0 | 1 (Plan) | 1 (PlanChargesPaused) | Extends persistent TTL |
 //! | `set_plan_grace_period` | 0 | 0 | 1 (Plan) | 1 (PlanGracePeriod) | Extends persistent TTL |
+//! | `set_plan_fee_bps` | 0 | 0 | 1 (Plan) | 1 (PlanFeeBps) | Merchant auth (#224); extends persistent TTL |
+//! | `plan_fee_bps` | 0 | 0 | 1 (Plan) + 1 (PlanFeeBps) | 0 | Refreshes PlanFeeBps TTL on access |
 //! | `set_successor` | 0 | 0 | 2 (Plan ×2) | 1 (Plan) | Extends persistent TTL |
 //! | `set_profile` | 0 | 0 | 0 | 1 (Profile) | Extends persistent TTL |
 //! | `profile` | 0 | 0 | 1 (Profile) | 0 | |
@@ -98,7 +100,7 @@ pub use error::Error;
 pub use events::{
     ContractUpgraded, MerchantOwnershipProposed, MerchantPlanTransferred, PlanActivationSet,
     PlanCategoriesSet, PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanExpired,
-    PlanExpirySet, PlanGracePeriodSet, PlanMaxSubscribersSet, PlanMetadataUpdated,
+    PlanExpirySet, PlanFeeBpsSet, PlanGracePeriodSet, PlanMaxSubscribersSet, PlanMetadataUpdated,
     PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet,
     PlanRenamed, PlanSetupFeeSet, PlanSoftDeleted, PlanStatusChanged, PlanSuccessorSet,
     PlanTagsSet, PlanTemplateCreated, PlanTransferred, PlanTrialPeriodSet, PlansCreated,
@@ -111,7 +113,7 @@ pub use types::{
     PlanTemplate, PlanTombstone, Profile, UpgradeRecord,
 };
 
-use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
+use payflow_shared::{MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
 use soroban_sdk::{
     contract, contractimpl, Address, BytesN, ContractExecutable, Env, String, Symbol, Vec,
 };
@@ -196,18 +198,18 @@ mod contract {
         contract, contractimpl, Address, BytesN, ContractExecutable, ContractHealth,
         ContractUpgraded, DataKey, Env, Error, MerchantOwnershipProposed, MerchantPlanTransferred,
         Plan, PlanActivationSet, PlanCategoriesSet, PlanChargeTerms, PlanChargesPausedChanged,
-        PlanCore, PlanCreated, PlanDeleted, PlanExpired, PlanExpirySet, PlanGracePeriodSet,
-        PlanListing, PlanMaxSubscribersSet, PlanMeta, PlanMetadata, PlanMetadataUpdated,
-        PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanParams, PlanPartialChargeSet,
-        PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet, PlanSoftDeleted, PlanStatusChanged,
-        PlanSuccessorSet, PlanTagsSet, PlanTemplate, PlanTemplateCreated, PlanTombstone,
-        PlanTransferred, PlanTrialPeriodSet, PlansCreated, Profile, ProfileUpdated, String,
-        SubscriptionContractClient, Symbol, UpgradeRecord, Vec, INSTANCE_BUMP, INSTANCE_THRESHOLD,
-        MAX_ACCEPTED_TOKENS, MAX_BATCH_PLANS, MAX_CATEGORIES, MAX_CATEGORY_LEN,
-        MAX_DESCRIPTION_LEN, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE, MAX_PRE_CHARGE_NOTICE_LEDGERS,
-        MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_TOMBSTONE_REASON_LEN, MAX_URL_LEN, MIN_CHARGE_AMOUNT,
-        MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD, TEMPLATE_ANNUAL, TEMPLATE_MONTHLY,
-        TEMPLATE_QUARTERLY,
+        PlanCore, PlanCreated, PlanDeleted, PlanExpired, PlanExpirySet, PlanFeeBpsSet,
+        PlanGracePeriodSet, PlanListing, PlanMaxSubscribersSet, PlanMeta, PlanMetadata,
+        PlanMetadataUpdated, PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanParams,
+        PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet,
+        PlanSoftDeleted, PlanStatusChanged, PlanSuccessorSet, PlanTagsSet, PlanTemplate,
+        PlanTemplateCreated, PlanTombstone, PlanTransferred, PlanTrialPeriodSet, PlansCreated,
+        Profile, ProfileUpdated, String, SubscriptionContractClient, Symbol, UpgradeRecord, Vec,
+        INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_ACCEPTED_TOKENS, MAX_BATCH_PLANS, MAX_CATEGORIES,
+        MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE,
+        MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_TOMBSTONE_REASON_LEN,
+        MAX_URL_LEN, MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
+        TEMPLATE_ANNUAL, TEMPLATE_MONTHLY, TEMPLATE_QUARTERLY,
     };
     use payflow_common::{load_instance_or_err, load_or_err};
 
@@ -353,6 +355,9 @@ mod contract {
         /// plan later cannot shorten a window an open mandate was promised.
         /// `None` disables the window.
         ///
+        /// A plan published here starts with no per-plan fee override; set a
+        /// promotional fee with [`PlanRegistry::set_plan_fee_bps`] (#224).
+        ///
         /// # Auth
         /// Requires authorization from `merchant`.
         ///
@@ -419,6 +424,7 @@ mod contract {
                 allow_partial_charge: false,
                 trial_period_secs: 0,
                 setup_fee: 0,
+                fee_bps: None,
             };
             let subscription = Self::read_subscription_contract(&env)?;
             Self::validate_plan(&env, &params, &subscription)?;
@@ -1132,6 +1138,7 @@ mod contract {
             p.remove(&DataKey::PlanMetadata(plan_id));
             p.remove(&DataKey::PlanTrialPeriod(plan_id));
             p.remove(&DataKey::PlanSetupFee(plan_id));
+            p.remove(&DataKey::PlanFeeBps(plan_id));
             p.remove(&DataKey::PlanTombstone(plan_id));
 
             // The plan's details travel with the call: the subscription
@@ -1470,6 +1477,86 @@ mod contract {
             // while the plan is in use (#247).
             p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
             Ok(ledgers)
+        }
+
+        /// Set, change or clear a plan's protocol fee override (#224).
+        ///
+        /// `Some(fee_bps)` makes every mandate opened after this call pay that
+        /// fee instead of the subscription contract's global fee, which is how
+        /// a merchant runs a promotional or partner rate. The value must be at
+        /// most the shared protocol ceiling [`MAX_FEE_BPS`] (10%); `Some(0)`
+        /// makes the plan fee-free. `None` clears the override so new mandates
+        /// use the global fee again. The subscription contract clamps the value
+        /// again at sign-up, so a registry that failed to enforce the cap still
+        /// cannot freeze a fee above policy.
+        ///
+        /// The chosen rate is copied into each mandate when it opens and never
+        /// re-read: changing the override affects only mandates opened after
+        /// the change, never existing subscribers.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanFeeBpsSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanFeeBpsTooHigh`] if `fee_bps` is above
+        /// [`MAX_FEE_BPS`], [`Error::PlanNotFound`] if the plan does not exist,
+        /// or [`Error::NotPlanOwner`] if `merchant` does not own it.
+        pub fn set_plan_fee_bps(
+            env: Env,
+            merchant: Address,
+            plan_id: u64,
+            fee_bps: Option<u32>,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(&env, &merchant, Error::InvalidAddress)?;
+            merchant.require_auth();
+            if let Some(bps) = fee_bps {
+                if bps > MAX_FEE_BPS {
+                    return Err(Error::PlanFeeBpsTooHigh);
+                }
+            }
+
+            let plan = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+
+            let key = DataKey::PlanFeeBps(plan_id);
+            let p = env.storage().persistent();
+            match fee_bps {
+                Some(bps) => {
+                    p.set(&key, &bps);
+                    p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+                }
+                None => p.remove(&key),
+            }
+
+            PlanFeeBpsSet {
+                merchant,
+                plan_id,
+                fee_bps,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// A plan's protocol fee override in basis points (#224), or `None`
+        /// when the plan uses the subscription contract's global fee. A
+        /// `Some(0)` is a real override: new mandates pay no protocol fee.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist.
+        pub fn plan_fee_bps(env: Env, plan_id: u64) -> Result<Option<u32>, Error> {
+            let _ = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
+            let key = DataKey::PlanFeeBps(plan_id);
+            let p = env.storage().persistent();
+            let fee_bps = p.get::<_, u32>(&key);
+            if fee_bps.is_some() {
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            }
+            Ok(fee_bps)
         }
 
         /// Set the minimum number of billing periods a mandate must complete
@@ -2757,6 +2844,9 @@ mod contract {
             if params.setup_fee < 0 || params.amount.checked_add(params.setup_fee).is_none() {
                 return Err(Error::InvalidSetupFee);
             }
+            if params.fee_bps.is_some_and(|bps| bps > MAX_FEE_BPS) {
+                return Err(Error::PlanFeeBpsTooHigh);
+            }
             Self::validate_categories(&params.categories)?;
             if params.accepted_tokens.is_empty() {
                 return Err(Error::InvalidAcceptedTokens);
@@ -2860,6 +2950,11 @@ mod contract {
                 p.set(&key, &params.setup_fee);
                 p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
             }
+            if let Some(fee_bps) = params.fee_bps {
+                let key = DataKey::PlanFeeBps(id);
+                p.set(&key, &fee_bps);
+                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            }
 
             for token in params.accepted_tokens.iter() {
                 let token_count_key = DataKey::TokenPlanCount(token.clone());
@@ -2899,6 +2994,17 @@ mod contract {
                     merchant: merchant.clone(),
                     plan_id: id,
                     categories: params.categories.clone(),
+                }
+                .publish(env);
+            }
+
+            // A per-plan fee override is announced separately too, so
+            // `PlanCreated` keeps its layout (#224).
+            if let Some(fee_bps) = params.fee_bps {
+                PlanFeeBpsSet {
+                    merchant: merchant.clone(),
+                    plan_id: id,
+                    fee_bps: Some(fee_bps),
                 }
                 .publish(env);
             }

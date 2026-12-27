@@ -61,7 +61,7 @@ Plan registry, for one plan:
 |---|---|---:|
 | `Plan(id)` | always | 1 |
 | `PlanIndex(id)`, `MerchantPlan` slot, one `TokenPlan` slot per accepted token | always | 2 + tokens |
-| `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanMinimumCommitment(id)`, `PlanPreChargeNotice(id)`, `PlanExpiryLedger(id)`, `PlanActivationLedger(id)`, `PlanMetadata(id)`, `PlanTrialPeriod(id)`, `PlanSetupFee(id)` | when the merchant set that option | 0–9 |
+| `PlanChargesPaused(id)`, `PlanGracePeriod(id)`, `PlanMinimumCommitment(id)`, `PlanPreChargeNotice(id)`, `PlanExpiryLedger(id)`, `PlanActivationLedger(id)`, `PlanMetadata(id)`, `PlanTrialPeriod(id)`, `PlanSetupFee(id)`, `PlanFeeBps(id)` | when the merchant set that option | 0–10 |
 | `PlanExpiryNotified(id)` | after the plan's expiry was announced (#479) | 0–1 |
 | `PlanTombstone(id)` | after the plan was soft-deleted (#218) | 0–1 |
 | `PlanOwnerProposal(id)` | while an ownership transfer is pending | 0–1 |

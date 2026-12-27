@@ -13,6 +13,11 @@
 
 use soroban_sdk::{contracttype, Address, String, Symbol};
 
+/// Hard ceiling on the protocol fee and on any per-plan fee override, in basis
+/// points of each charge: 10%. Both the subscription contract's global fee and
+/// a plan's own promotional fee must stay at or below this policy ceiling.
+pub const MAX_FEE_BPS: u32 = 1_000;
+
 /// Largest keeper tip a plan may set, in basis points of the merchant's share:
 /// 5%. The tip is paid out of the merchant's share and never out of the
 /// subscriber's, so this cap bounds what a merchant can spend on keepers, not

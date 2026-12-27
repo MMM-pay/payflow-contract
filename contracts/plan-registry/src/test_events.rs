@@ -428,6 +428,21 @@ fn plan_max_subscribers_set_layout() {
 }
 
 #[test]
+fn plan_fee_bps_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_fee_bps_set",
+        super::PlanFeeBpsSet::spec_xdr(),
+        &super::PlanFeeBpsSet {
+            merchant: address(&env),
+            plan_id: 7,
+            fee_bps: Some(250),
+        },
+    );
+}
+
+#[test]
 fn plan_template_created_layout() {
     let env = Env::default();
     snapshot(
