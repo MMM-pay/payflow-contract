@@ -38,6 +38,7 @@
 //! | `snapshot_interval` | 1 (`SnapshotIntervalLedgers`) | 0 | 0 | 0 | |
 //! | `get_balance_at` / `balance_snapshot_at` | 0 | 0 | 0 | 0 | One temporary read (`BalanceSnapshots`) (#481) |
 //! | `withdraw_all` | 0 | 0 | 1 (Balance) | 1 (Balance) | Extends persistent TTL; token transfer |
+//! | `sweep_dust` | 0 | 0 | 2 (Balance, `ReservedTotal`) | 2 (Balance, `OperationWindow`) | Owner auth, sub-threshold free balance only (#206); token transfer |
 //! | `set_withdrawal_cosigner` | 0 | 0 | 1 (`WithdrawalCosigner`) | 1 (`WithdrawalCosigner`) | Subscriber auth, plus the current co-signer's when replacing one (#433) |
 //! | `remove_withdrawal_cosigner` | 0 | 0 | 1 (`WithdrawalCosigner`) | 1 (removes `WithdrawalCosigner`) | Subscriber and co-signer auth (#433) |
 //! | `withdrawal_cosigner` | 0 | 0 | 1 (`WithdrawalCosigner`) | 0 | |
@@ -114,7 +115,7 @@ mod test_zero_address;
 pub use error::Error;
 pub use events::{
     ContractUpgraded, CooldownWithdrawal, Debit, DelegatedDeposit, Deposit, DepositCapSet,
-    EmergencyWithdraw, LargeWithdrawalThresholdSet, LowBalance, LowBalanceThresholdSet,
+    DustSwept, EmergencyWithdraw, LargeWithdrawalThresholdSet, LowBalance, LowBalanceThresholdSet,
     MinBalanceSet, OperatorSet, PausedEvent, RecoveryCancelled, RecoveryCompleted,
     RecoveryInitiated, ReserveSet, SnapshotIntervalSet, TokenAllowlistUpdated, UnpausedEvent,
     VaultTransfer, Withdraw, WithdrawTo, WithdrawalCosignerSet,
@@ -141,7 +142,7 @@ const PERSIST_THRESHOLD: u32 = PERSIST_BUMP - DAY_IN_LEDGERS;
 /// this long.
 pub const VAULT_OPERATION_WINDOW_SECS: u64 = 60;
 
-/// Maximum deposit, `deposit_for`, withdraw and `withdraw_all` calls one
+/// Maximum deposit, `deposit_for`, withdraw, `withdraw_all` and `sweep_dust` calls one
 /// (user, token) pair may make in a single operation window (#314). The limit
 /// is deliberately generous for normal use: a subscriber can deposit and
 /// withdraw several times a minute, but cannot loop the pair indefinitely to
@@ -199,7 +200,7 @@ mod contract {
     use super::{
         contract, contractimpl, token, Address, BalanceSnapshot, BytesN, CommittedVsFreeBalance,
         ContractExecutable, ContractHealth, ContractUpgraded, CooldownWithdrawal, DataKey, Debit,
-        DelegatedDeposit, Deposit, DepositCapSet, EmergencyWithdraw, Env, Error,
+        DelegatedDeposit, Deposit, DepositCapSet, DustSwept, EmergencyWithdraw, Env, Error,
         LargeWithdrawalThresholdSet, LowBalance, LowBalanceThresholdSet, MinBalanceSet,
         OperationWindow, OperatorSet, PausedEvent, PendingRecovery, RecoveryCancelled,
         RecoveryCompleted, RecoveryConfig, RecoveryInitiated, ReserveSet, ReserveUpdate,
@@ -1084,11 +1085,100 @@ mod contract {
             Ok(amount)
         }
 
+        /// Sweep a sub-threshold leftover balance back to the subscriber.
+        ///
+        /// After a mandate ends or a charge settles, a balance too small to
+        /// fund another period can sit stranded: withdrawing it takes the
+        /// same call as withdrawing a fortune, and a client automating
+        /// cleanup does not want to exit a vault that turned out to be
+        /// funded after all. This takes the whole unreserved balance in one
+        /// call, but only while it is at most `threshold` — the largest
+        /// amount the caller is willing to call dust, in the token's
+        /// smallest unit. Above that it refuses and moves nothing, so the
+        /// guard is checked against the balance at execution time, not the
+        /// balance the caller read earlier.
+        ///
+        /// Reserved funds are never swept: a reserve stays behind exactly
+        /// as with [`Vault::withdraw_all`], and the threshold applies to the
+        /// unreserved part only. The admin's minimum balance (#432) does
+        /// not apply, for the same reason it does not apply to
+        /// `withdraw_all`: this is a deliberate exit of what is left, and
+        /// a minimum would strand precisely the dust this exists to clear.
+        /// Withdrawals stay allowed while paused (#204), and so does this.
+        ///
+        /// # Auth
+        /// Requires authorization from `user`. When the amount swept is
+        /// above the large-withdrawal threshold, a `user` with a co-signer
+        /// also needs the co-signer's authorization for this exact call
+        /// (#433), so a generous `threshold` cannot slip a large exit past
+        /// the co-signer.
+        ///
+        /// # Events
+        /// Emits [`DustSwept`] followed by [`Withdraw`] for a non-empty
+        /// sweep, and nothing at all for an empty one.
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidAmount`] if `threshold <= 0`,
+        /// [`Error::BalanceAboveDustThreshold`] if the unreserved balance
+        /// exceeds `threshold`, [`Error::ZeroAddress`] if `user` or
+        /// `token` is the zero address (#236), or
+        /// [`Error::RateLimitExceeded`] if the (user, token) pair has used
+        /// its deposit/withdraw budget for this window (#314). An empty
+        /// unreserved balance returns `0` without a token transfer.
+        pub fn sweep_dust(
+            env: Env,
+            user: Address,
+            token: Address,
+            threshold: i128,
+        ) -> Result<i128, Error> {
+            payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
+            user.require_auth();
+            if threshold <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+
+            let balance = Self::read_balance(&env, &user, &token);
+            let reserved = Self::read_reserved_total(&env, &user, &token);
+            let amount = balance - reserved;
+            if amount <= 0 {
+                // Nothing free to sweep: no transfer, no event, no state
+                // change, and no rate-limit budget spent.
+                return Ok(0);
+            }
+            if amount > threshold {
+                return Err(Error::BalanceAboveDustThreshold);
+            }
+            Self::require_cosigner_for(&env, &user, amount);
+
+            Self::record_operation(&env, &user, &token)?;
+
+            Self::write_balance(&env, &user, &token, reserved);
+
+            Self::transfer_out(&env, &token, &user, amount)?;
+
+            DustSwept {
+                user: user.clone(),
+                token: token.clone(),
+                amount,
+                threshold,
+                balance: reserved,
+            }
+            .publish(&env);
+            Withdraw {
+                user,
+                token,
+                amount,
+                balance: reserved,
+            }
+            .publish(&env);
+            Ok(amount)
+        }
+
         /// Designate `cosigner` as the second signer `subscriber`'s large
         /// withdrawals need (#433).
         ///
-        /// Once a co-signer is set, any `withdraw`, `withdraw_to` or
-        /// `withdraw_all` that moves more than
+        /// Once a co-signer is set, any `withdraw`, `withdraw_to`,
+        /// `withdraw_all` or `sweep_dust` that moves more than
         /// [`large_withdrawal_threshold`](Self::large_withdrawal_threshold)
         /// needs both the subscriber's and the co-signer's authorization of
         /// that exact call. Withdrawals at or below the threshold, and
@@ -2466,7 +2556,7 @@ mod contract {
         /// Activate the emergency pause (#204). While paused, all debit
         /// operations (`debit`, `debit_split`, `debit_split_mandate`,
         /// `debit_multi_mandate`) are blocked, but subscriber withdrawals
-        /// (`withdraw`, `withdraw_to`, `withdraw_all`) continue to work, and
+        /// (`withdraw`, `withdraw_to`, `withdraw_all`, `sweep_dust`) continue to work, and
         /// admin controls are unaffected.
         ///
         /// # Auth

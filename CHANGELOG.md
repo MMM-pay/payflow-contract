@@ -9,17 +9,15 @@ change the contract interface.
 
 ### Added
 
-- **#224: per-plan protocol fee override within a protocol-set ceiling.**
-  New plan-registry entry points `set_plan_fee_bps(merchant, plan_id, fee_bps)`
-  and `plan_fee_bps(plan_id)` let a merchant set, change or clear a
-  promotional fee for a plan. The value is bounded by the shared protocol
-  ceiling `MAX_FEE_BPS` (1,000 bps = 10%) and may be `Some(0)` for a fee-free
-  plan; `None` returns the plan to the subscription contract's global fee. The
-  subscription contract freezes the resolved rate into each new mandate at
-  sign-up, so existing mandates never reprice and new ones settle at the
-  override. Adds `PlanFeeBpsSet` event and `PlanFeeBpsTooHigh` (registry error
-  145), plus optional `fee_bps` on `PlanParams` for `create_plans`. `Plan`
-  keeps its layout; the override is a side key. Regenerate bindings.
+- **#206: sweep dust below a threshold back to the owner.** New vault entry
+  point `sweep_dust(user, token, threshold)` withdraws the whole unreserved
+  balance in one call, but only while it is at most `threshold`; above that
+  it refuses with the new error `BalanceAboveDustThreshold` (246) and moves
+  nothing, so automated cleanup cannot exit a funded vault. Reserved funds
+  stay behind, the minimum balance does not apply (as with `withdraw_all`),
+  and the co-signer and rate-limit protections stay in force. Emits
+  `DustSwept` followed by `Withdraw`. Regenerate bindings.
+
 - **#216: schedule a plan to activate at a future ledger.** New merchant entry
   points `plan-registry:set_plan_activation_ledger(merchant, plan_id,
   Option<u32>)`, `plan_activation_ledger` and `plan_activated`, with event

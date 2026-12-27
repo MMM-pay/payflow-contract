@@ -230,7 +230,14 @@ export const Error = {
    * already configured. The pointer is fixed once set so the admin cannot
    * redirect debits to another contract (#212).
    */
-  245 : { message: "SubscriptionAlreadySet" }
+  245 : { message: "SubscriptionAlreadySet" },
+  /**
+   * `sweep_dust` was called while the subscriber's unreserved balance
+   * for the token is above the threshold they called dust (#206). The
+   * sweep refuses rather than taking a meaningful balance, so a caller
+   * sweeping leftovers cannot accidentally exit a funded vault.
+   */
+  246 : { message: "BalanceAboveDustThreshold" }
 }
 
 /**
@@ -430,6 +437,39 @@ export interface WithdrawEvent {
     amount?: bigint;
     /**
      * Remaining spendable balance of the subscriber for this token.
+     */
+    balance?: bigint;
+  };
+}
+
+/**
+ * Emitted alongside `Withdraw` when a subscriber sweeps a sub-threshold
+ * leftover balance back to themselves with `sweep_dust` (#206). The
+ * `Withdraw` carries the movement for balance indexers; this records the
+ * threshold the caller accepted as dust.
+ */
+export interface DustSweptEvent {
+  name: "DustSwept";
+  data: {
+    /**
+     * Account that swept the dust.
+     */
+    user: string;
+    /**
+     * Token contract address of the swept asset.
+     */
+    token: string;
+    /**
+     * Amount of tokens swept: the whole unreserved balance.
+     */
+    amount?: bigint;
+    /**
+     * Threshold the caller passed; `amount` never exceeds it.
+     */
+    threshold?: bigint;
+    /**
+     * Remaining balance of the subscriber for this token: whatever stays
+     * reserved for mandates.
      */
     balance?: bigint;
   };
@@ -947,5 +987,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | LowBalanceEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | PausedEventEvent | DepositCapSetEvent | MinBalanceSetEvent | UnpausedEventEvent | VaultTransferEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | RecoveryCancelledEvent | RecoveryCompletedEvent | RecoveryInitiatedEvent | CooldownWithdrawalEvent | SnapshotIntervalSetEvent | TokenAllowlistUpdatedEvent | WithdrawalCosignerSetEvent | LowBalanceThresholdSetEvent | LargeWithdrawalThresholdSetEvent;
+    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | DustSweptEvent | LowBalanceEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | PausedEventEvent | DepositCapSetEvent | MinBalanceSetEvent | UnpausedEventEvent | VaultTransferEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | RecoveryCancelledEvent | RecoveryCompletedEvent | RecoveryInitiatedEvent | CooldownWithdrawalEvent | SnapshotIntervalSetEvent | TokenAllowlistUpdatedEvent | WithdrawalCosignerSetEvent | LowBalanceThresholdSetEvent | LargeWithdrawalThresholdSetEvent;
     

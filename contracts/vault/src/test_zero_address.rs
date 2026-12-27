@@ -172,6 +172,20 @@ fn every_address_argument_refuses_the_zero_address() {
         );
         assert!(
             matches!(
+                c.try_sweep_dust(&zero, &real, &100i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "sweep_dust accepted a zero `user` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_sweep_dust(&real, &zero, &100i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "sweep_dust accepted a zero `token` ({strkey})"
+        );
+        assert!(
+            matches!(
                 c.try_set_withdrawal_cosigner(&zero, &real),
                 Err(Ok(Error::ZeroAddress))
             ),

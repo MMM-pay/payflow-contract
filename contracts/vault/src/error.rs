@@ -145,6 +145,11 @@ pub enum Error {
     /// already configured. The pointer is fixed once set so the admin cannot
     /// redirect debits to another contract (#212).
     SubscriptionAlreadySet = 245,
+    /// `sweep_dust` was called while the subscriber's unreserved balance
+    /// for the token is above the threshold they called dust (#206). The
+    /// sweep refuses rather than taking a meaningful balance, so a caller
+    /// sweeping leftovers cannot accidentally exit a funded vault.
+    BalanceAboveDustThreshold = 246,
 }
 
 impl From<Error> for ErrorCode {
