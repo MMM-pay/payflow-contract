@@ -352,3 +352,21 @@ fn recovery_cancelled_layout() {
         },
     );
 }
+
+#[test]
+fn dust_swept_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "dust_swept",
+        super::DustSwept::spec_xdr(),
+        &super::DustSwept {
+            user: a.clone(),
+            token: a,
+            amount: 37,
+            threshold: 100,
+            balance: 970,
+        },
+    );
+}

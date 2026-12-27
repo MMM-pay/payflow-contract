@@ -132,7 +132,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 375 | `PlanNotYetActive` | A new subscription or upgrade was rejected because the plan's activation ledger has not been reached yet (#216). |
 | 374 | `DuplicateSubscriber` | `subscribe_batch` was given the same subscriber more than once (#473). |
 
-## Vault (201–235)
+## Vault (201–246)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -170,6 +170,17 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 232 | `VaultOwnerMismatch` | A cross-vault transfer or trust registration was attempted between vaults with different admins/owners. |
 | 233 | `VaultNotTrusted` | `credit_from_vault` was called by a vault that the destination's admin has not registered as a trusted peer. |
 | 234 | `InvalidSnapshotInterval` | `set_snapshot_interval` was given an interval longer than 30 days of ledgers (#481). |
-| 235 | `SubscriptionAlreadySet` | `set_subscription` was called after a subscription contract was already configured; the pointer is one-time fixed wiring (#212). |
+| 235 | `Paused` | A debit was attempted while the vault is in emergency pause (#204); withdrawals stay allowed. |
+| 236 | `AlreadyPaused` | `pause` was called while the vault is already paused (#204). |
+| 237 | `NotPaused` | `unpause` was called while the vault is not paused (#204). |
+| 238 | `InvalidRecoveryConfig` | The constructor was given a social-recovery configuration that cannot hold (#506). |
+| 239 | `RecoveryNotConfigured` | A recovery entry point was called on a vault deployed without recovery addresses (#506). |
+| 240 | `NotRecoveryAddress` | A signer offered to `initiate_recovery` is not a configured recovery address (#506). |
+| 241 | `InsufficientRecoverySignatures` | `initiate_recovery` was given fewer signers than the configured threshold (#506). |
+| 242 | `DuplicateRecoverySigner` | The same recovery address appears more than once in one `initiate_recovery` call (#506). |
+| 243 | `NoPendingRecovery` | `complete_recovery` or `cancel_recovery` was called with no recovery pending (#506). |
+| 244 | `RecoveryDelayNotElapsed` | `complete_recovery` was called before the configured delay elapsed (#506). |
+| 245 | `SubscriptionAlreadySet` | `set_subscription` was called after a subscription contract was already configured; the pointer is one-time fixed wiring (#212). |
+| 246 | `BalanceAboveDustThreshold` | `sweep_dust` was called while the unreserved balance exceeds the caller's dust threshold (#206); nothing moves. |
 
 When adding a new error, append it to the relevant enum and update this catalog in the same change. Clients should match on the numeric code and handle unknown future codes gracefully.

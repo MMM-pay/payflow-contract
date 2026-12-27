@@ -498,6 +498,7 @@ Emitted when a mandate enters its grace period after a failed charge (#469). The
 | `past_due_since` | `u64` |  | Unix seconds when the mandate was marked past due. |
 | `grace_period_secs` | `u64` |  | Frozen grace window in seconds. Zero never emits this event. |
 | `expires_at` | `u64` |  | Unix seconds when the grace period ends and cancellation is allowed. |
+
 ### `MandateActivated` (`mandate_activated`)
 
 Emitted once, on the first settled charge of a mandate created with a future activation ledger (#508). Mandates created without one are active from creation and never emit this event.
@@ -877,6 +878,18 @@ Emitted when the admin sets the per-token deposit cap of a subscriber.
 | `user` | `Address` | yes | Account whose deposit cap was updated. |
 | `token` | `Address` | yes | Token contract address subject to the cap. |
 | `cap` | `i128` |  | The new cap. Zero means unlimited. |
+
+### `DustSwept` (`dust_swept`)
+
+Emitted alongside `Withdraw` when a subscriber sweeps a sub-threshold leftover balance back to themselves with `sweep_dust` (#206). The `Withdraw` carries the movement for balance indexers; this records the threshold the caller accepted as dust.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `user` | `Address` | yes | Account that swept the dust. |
+| `token` | `Address` | yes | Token contract address of the swept asset. |
+| `amount` | `i128` |  | Amount of tokens swept: the whole unreserved balance. |
+| `threshold` | `i128` |  | Threshold the caller passed; `amount` never exceeds it. |
+| `balance` | `i128` |  | Remaining balance of the subscriber for this token: whatever stays reserved for mandates. |
 
 ### `EmergencyWithdraw` (`emergency_withdraw`)
 

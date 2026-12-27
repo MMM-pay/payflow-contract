@@ -92,6 +92,28 @@ pub struct Withdraw {
     pub balance: i128,
 }
 
+/// Emitted alongside `Withdraw` when a subscriber sweeps a sub-threshold
+/// leftover balance back to themselves with `sweep_dust` (#206). The
+/// `Withdraw` carries the movement for balance indexers; this records the
+/// threshold the caller accepted as dust.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DustSwept {
+    /// Account that swept the dust.
+    #[topic]
+    pub user: Address,
+    /// Token contract address of the swept asset.
+    #[topic]
+    pub token: Address,
+    /// Amount of tokens swept: the whole unreserved balance.
+    pub amount: i128,
+    /// Threshold the caller passed; `amount` never exceeds it.
+    pub threshold: i128,
+    /// Remaining balance of the subscriber for this token: whatever stays
+    /// reserved for mandates.
+    pub balance: i128,
+}
+
 /// Emitted when a subscriber pulls funds out to a destination other than
 /// themselves. The subscriber authorizes the call; the destination does not
 /// need to.

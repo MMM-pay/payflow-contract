@@ -9,6 +9,15 @@ change the contract interface.
 
 ### Added
 
+- **#206: sweep dust below a threshold back to the owner.** New vault entry
+  point `sweep_dust(user, token, threshold)` withdraws the whole unreserved
+  balance in one call, but only while it is at most `threshold`; above that
+  it refuses with the new error `BalanceAboveDustThreshold` (246) and moves
+  nothing, so automated cleanup cannot exit a funded vault. Reserved funds
+  stay behind, the minimum balance does not apply (as with `withdraw_all`),
+  and the co-signer and rate-limit protections stay in force. Emits
+  `DustSwept` followed by `Withdraw`. Regenerate bindings.
+
 - **#216: schedule a plan to activate at a future ledger.** New merchant entry
   points `plan-registry:set_plan_activation_ledger(merchant, plan_id,
   Option<u32>)`, `plan_activation_ledger` and `plan_activated`, with event
