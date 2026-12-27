@@ -98,10 +98,10 @@ mod test_zero_address;
 pub use error::Error;
 pub use events::{
     ContractUpgraded, MerchantOwnershipProposed, MerchantPlanTransferred, PlanCategoriesSet,
-    PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanExpired, PlanExpirySet,
-    PlanFeeBpsSet, PlanGracePeriodSet, PlanMaxSubscribersSet, PlanMetadataUpdated,
-    PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet,
-    PlanRenamed, PlanSetupFeeSet, PlanSoftDeleted, PlanStatusChanged, PlanSuccessorSet, PlanTagsSet,
+    PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanExpired, PlanExpirySet, PlanFeeBpsSet,
+    PlanGracePeriodSet, PlanMaxSubscribersSet, PlanMetadataUpdated, PlanMinimumCommitmentSet,
+    PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed,
+    PlanSetupFeeSet, PlanSoftDeleted, PlanStatusChanged, PlanSuccessorSet, PlanTagsSet,
     PlanTemplateCreated, PlanTransferred, PlanTrialPeriodSet, PlansCreated, ProfileUpdated,
 };
 pub use interfaces::SubscriptionContractClient;

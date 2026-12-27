@@ -8574,9 +8574,9 @@ fn create_plans_can_publish_a_plan_with_a_fee_override() {
     params.fee_bps = Some(250);
     let ids = client.create_plans(&merchant, &soroban_sdk::vec![&env, params]);
     let plan_id = ids.get_unchecked(0);
-    assert_eq!(client.plan_fee_bps(&plan_id), Some(250));
+    // Read the events before another call replaces the event log.
     let events = env.events().all().filter_by_contract(&client.address);
-    assert!(events.contains(
+    assert!(events.events().contains(
         &PlanFeeBpsSet {
             merchant: merchant.clone(),
             plan_id,
@@ -8584,6 +8584,7 @@ fn create_plans_can_publish_a_plan_with_a_fee_override() {
         }
         .to_xdr(&env, &client.address)
     ));
+    assert_eq!(client.plan_fee_bps(&plan_id), Some(250));
 
     let mut bad = batch_plan(&env, &token, 1_000, "Too High");
     bad.fee_bps = Some(MAX_FEE_BPS + 1);
@@ -8602,10 +8603,7 @@ fn delete_plan_removes_a_fee_override() {
     let id = publish(&env, &client, &merchant, false);
     client.set_plan_fee_bps(&merchant, &id, &Some(250));
     client.delete_plan(&merchant, &id);
-    assert_eq!(
-        client.try_plan_fee_bps(&id),
-        Err(Ok(Error::PlanNotFound))
-    );
+    assert_eq!(client.try_plan_fee_bps(&id), Err(Ok(Error::PlanNotFound)));
 }
 
 // Merchant-set seat cap (#214). The subscription contract enforces it; its

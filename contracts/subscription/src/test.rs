@@ -14738,8 +14738,7 @@ fn plan_fee_override_is_frozen_into_new_mandates() {
     assert_eq!(result.merchant_amount + result.fee, PRICE);
 
     // Changing or clearing the override never repriced the open mandate.
-    w.registry
-        .set_plan_fee_bps(&w.merchant, &plan_id, &Some(0));
+    w.registry.set_plan_fee_bps(&w.merchant, &plan_id, &Some(0));
     assert_eq!(w.sub.get_mandate(&first).fee_bps, 250);
 
     // Some(0) is a real override: the new mandate pays no protocol fee.
