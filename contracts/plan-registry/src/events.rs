@@ -398,6 +398,22 @@ pub struct PlanSetupFeeSet {
     pub setup_fee: i128,
 }
 
+/// Emitted when a merchant soft-deletes a plan (#218): the plan stops taking
+/// new subscribers and cannot be reactivated, while its record stays readable
+/// for existing mandates and history. Existing mandates keep charging.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanSoftDeleted {
+    /// Merchant that owned the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan that was soft-deleted.
+    #[topic]
+    pub plan_id: u64,
+    /// Merchant-supplied reason for retiring the plan.
+    pub reason: String,
+}
+
 /// Emitted when a merchant sets, changes or removes a plan's seat cap (#214).
 /// Only sign-ups after the change are checked against the new cap; mandates
 /// that are already open are never closed by it.

@@ -11,8 +11,8 @@
       "reason": "170,469 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after adding MandateExpiring (#486) and estimate_storage_cost (#487) + ~5%, rounded up to the next KiB. It is still over the 131,072-byte network limit and cannot be deployed until it shrinks; lower this to 131072 or less once it does."
     },
     "payflow_vault": {
-      "max_bytes": 92160,
-      "reason": "87,445 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after adding estimate_storage_cost (#487) + ~5%, rounded up to the next KiB."
+      "max_bytes": 99328,
+      "reason": "94,306 bytes measured in CI (ubuntu-24.04) 2026-12-26 after adding optional social recovery (#506): the M-of-N signer validation, the pending-recovery record and its three entry points. Plus ~5%, rounded up to the next KiB. Still well under the 131,072-byte network limit."
     }
   }
 }

@@ -112,6 +112,12 @@ pub enum Error {
     /// The next template ID cannot be represented: the counter is at
     /// `u64::MAX` (#470). No template is written.
     TemplateIdOverflow = 141,
+    /// `soft_delete_plan` was given an empty reason or one longer than
+    /// `MAX_TOMBSTONE_REASON_LEN` bytes (#218).
+    InvalidTombstoneReason = 142,
+    /// `soft_delete_plan` was called for a plan that is already soft-deleted,
+    /// or `set_plan_active(true)` tried to reactivate one (#218).
+    PlanSoftDeleted = 143,
 }
 
 impl From<Error> for ErrorCode {
