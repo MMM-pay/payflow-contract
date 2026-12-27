@@ -3,16 +3,16 @@
   "network_limit_bytes": 131072,
   "contracts": {
     "payflow_plan_registry": {
-      "max_bytes": 99328,
-      "reason": "94,593 bytes measured locally (Windows, stellar-cli 30.1.0) 2026-12-25 after adding plan templates (#470) + ~5%, rounded up to the next KiB."
+      "max_bytes": 105472,
+      "reason": "100,192 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main (plan soft-delete #541 and plan versioning) and adding estimate_storage_cost (#487) + ~5%, rounded up to the next KiB."
     },
     "payflow_subscription": {
-      "max_bytes": 169984,
-      "reason": "168,959 bytes measured in CI (ubuntu-24.04) 2026-12-26 after soft-delete plans and the completed event reference (#541). The next whole KiB, 168,960, is one byte above that measurement and would break main on the next commit that touches the contract, so this is the KiB after it. It remains 37,887 bytes over the 131,072-byte network limit and cannot be deployed until it shrinks; lower this to 131072 or less once it does."
+      "max_bytes": 181248,
+      "reason": "172,467 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main and adding MandateExpiring (#486) and estimate_storage_cost (#487) + ~5%, rounded up to the next KiB. It is still over the 131,072-byte network limit and cannot be deployed until it shrinks; lower this to 131072 or less once it does."
     },
     "payflow_vault": {
-      "max_bytes": 99328,
-      "reason": "94,306 bytes measured in CI (ubuntu-24.04) 2026-12-26 after adding optional social recovery (#506): the M-of-N signer validation, the pending-recovery record and its three entry points. Plus ~5%, rounded up to the next KiB. Still well under the 131,072-byte network limit."
+      "max_bytes": 102400,
+      "reason": "97,227 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main (social recovery #506 and vault balance changes) and adding estimate_storage_cost (#487) + ~5%, rounded up to the next KiB. Still well under the 131,072-byte network limit."
     }
   }
 }

@@ -46,6 +46,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 132 | `PreChargeNoticeTooLong` | `set_plan_pre_charge_notice` was given a notice window longer than `MAX_PRE_CHARGE_NOTICE_LEDGERS` (#437). |
 | 133 | `SubscriptionCallFailed` | `delete_plan` could not cancel the plan's mandates through the subscription contract; nothing is deleted. |
 | 134 | `InvalidExpiryLedger` | `set_plan_expiry` was given an expiry ledger that is not in the future (#479). |
+| 144 | `InvalidActivationLedger` | `set_plan_activation_ledger` was given an activation ledger that is not in the future (#216). |
 | 135 | `InvalidSetupFee` | A setup fee is negative or would overflow when added to the plan's charge (#217). |
 | 136 | `MerchantOwnerProposalNotFound` | `accept_merchant_owner` was called without a pending catalogue-ownership proposal (#219). |
 | 137 | `NotPendingMerchantOwner` | The accepting address is not the proposed merchant owner (#219). |
@@ -128,6 +129,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 371 | `FeeNotEffective` | The pending fee change has not reached its `effective_at` ledger. |
 | 372 | `NotYetActive` | `charge`, `charge_extra`, `flag_failed_charge` or `mark_past_due` ran before the mandate's `start_ledger` (#508). |
 | 373 | `PlanExpired` | A new subscription was rejected because the plan's expiry ledger has been reached (#479); existing mandates keep charging. |
+| 375 | `PlanNotYetActive` | A new subscription or upgrade was rejected because the plan's activation ledger has not been reached yet (#216). |
 | 374 | `DuplicateSubscriber` | `subscribe_batch` was given the same subscriber more than once (#473). |
 
 ## Vault (201–235)

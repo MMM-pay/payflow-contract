@@ -189,7 +189,22 @@ export const Error = {
    * The next template ID cannot be represented: the counter is at
    * `u64::MAX` (#470). No template is written.
    */
-  141 : { message: "TemplateIdOverflow" }
+  141 : { message: "TemplateIdOverflow" },
+  /**
+   * `soft_delete_plan` was given an empty reason or one longer than
+   * `MAX_TOMBSTONE_REASON_LEN` bytes (#218).
+   */
+  142 : { message: "InvalidTombstoneReason" },
+  /**
+   * `soft_delete_plan` was called for a plan that is already soft-deleted,
+   * or `set_plan_active(true)` tried to reactivate one (#218).
+   */
+  143 : { message: "PlanSoftDeleted" },
+  /**
+   * `set_plan_activation_ledger` was given an activation ledger that is
+   * not in the future (#216).
+   */
+  144 : { message: "InvalidActivationLedger" }
 }
 
 /**
@@ -524,6 +539,25 @@ export interface PlanDeletedEvent {
  * the next successful read emits it. Mandates opened before the expiry are
  * unaffected and keep charging.
  */
+export interface PlanActivationSetEvent {
+  name: "PlanActivationSet";
+  data: {
+    /**
+     * Ledger sequence from which the plan accepts new subscribers, or
+     * `null` when the schedule was cleared.
+     */
+    activation_ledger?: number | null;
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose activation ledger changed.
+     */
+    plan_id: bigint;
+  };
+}
+
 export interface PlanExpiredEvent {
   name: "PlanExpired";
   data: {
@@ -1195,5 +1229,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlanTagsSetEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | MerchantPlanTransferredEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent | MerchantOwnershipProposedEvent;
+    export type ContractEvent = PlanActivationSetEvent | PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlanTagsSetEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | MerchantPlanTransferredEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent | MerchantOwnershipProposedEvent;
     

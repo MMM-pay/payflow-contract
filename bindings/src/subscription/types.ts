@@ -355,7 +355,12 @@ export const Error = {
   /**
    * `subscribe_batch` was given the same subscriber more than once (#473).
    */
-  374 : { message: "DuplicateSubscriber" }
+  374 : { message: "DuplicateSubscriber" },
+  /**
+   * A new subscription or upgrade was rejected because the plan's
+   * activation ledger has not been reached yet (#216).
+   */
+  375 : { message: "PlanNotYetActive" }
 }
 
 /**
@@ -675,6 +680,12 @@ export interface MandateTerms {
    */
   next_charge: bigint;
   /**
+   * Estimated ledger sequence at which `next_charge` arrives, assuming
+   * `SECONDS_PER_LEDGER`-second ledgers (#360). Never earlier than the
+   * current ledger.
+   */
+  next_charge_ledger?: number;
+  /**
    * Whether a pause currently prevents charging.
    */
   paused: boolean;
@@ -780,6 +791,12 @@ export interface MandateSummary {
    * Unix seconds when the next charge falls due.
    */
   next_charge: bigint;
+  /**
+   * Estimated ledger sequence at which `next_charge` arrives, assuming
+   * `SECONDS_PER_LEDGER`-second ledgers (#360). Never earlier than the
+   * current ledger.
+   */
+  next_charge_ledger?: number;
   /**
    * Billing period in seconds.
    */

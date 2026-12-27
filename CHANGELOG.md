@@ -9,6 +9,21 @@ change the contract interface.
 
 ### Added
 
+- **#216: schedule a plan to activate at a future ledger.** New merchant entry
+  points `plan-registry:set_plan_activation_ledger(merchant, plan_id,
+  Option<u32>)`, `plan_activation_ledger` and `plan_activated`, with event
+  `PlanActivationSet`. `Some(ledger)` must be after the current sequence or
+  the call fails with `InvalidActivationLedger` (144). Before that ledger the
+  subscription contract rejects new sign-ups and upgrades with
+  `PlanNotYetActive` (375); from the ledger on the plan is subscribable while
+  active. Stored under `DataKey::PlanActivationLedger(id)` so `Plan` keeps its
+  layout, and an older registry is read as having no schedule. Regenerate
+  bindings.
+- **#360: `next_charge_ledger` in mandate views.** `MandateTerms` (returned by
+  `mandate_terms` and its new `mandate_info` alias) and `MandateSummary` now
+  carry `next_charge_ledger: u32`, the estimated ledger at which `charge`
+  would accept the next charge as due, from `next_charge` at
+  `SECONDS_PER_LEDGER` (5) seconds a ledger. Regenerate bindings.
 - **#214: a merchant can change a plan's subscriber cap after publishing it.**
   `create_plan` already took `max_subscribers`, but nothing could change it
   later. New merchant entry point `set_plan_max_subscribers` (`0` = unlimited)
@@ -180,7 +195,13 @@ change the contract interface.
   leaves the balance below it emits `LowBalance` with the `deficit` to deposit,
   after the charge's `Debit` events. Each alert adds 200 bytes of events, so a
   `charge_batch` of 4 in which every charge alerts can exceed the
-  per-transaction event limit; the default batch of 3 still fits.
+  per-transaction event limit; the default batch still fits.
+- **#486: `DEFAULT_CHARGE_BATCH` is now 2.** A charge that completes its
+  mandate also emits `MandateExpiring`, so a default batch of 3 completing
+  charges would exceed the network's 16 KiB per-transaction event limit. The
+  new default of 2 fits even when every charge refers, completes and raises a
+  low-balance alert; operators can still set a limit up to `MAX_CHARGE_BATCH`
+  (4) for plain charges.
 - **#473: `subscription:subscribe_batch(subscribers, plan_id, token,
   max_charges, max_total, referrer)`** opens up to `MAX_SUBSCRIBE_BATCH` (7)
   mandates on one plan in one transaction, all or none. Every subscriber

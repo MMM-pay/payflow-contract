@@ -20,6 +20,7 @@ are valid.
 | **Active** | `Plan.active == true` | `create_plan`, `create_plans`, `set_plan_active(true)` | Accepts new subscriptions while the deadlines below allow it |
 | **Deactivated** (`retired` is a convention, not a stored flag) | `Plan.active == false` | `set_plan_active(false)`, `deactivate_page` | No new subscriptions (`PlanInactive`); open mandates keep charging |
 | **Availability-closed** | `Plan.available_until != 0 && now >= available_until` | Time passing; the cutoff is set at creation and cannot be moved | No new subscriptions (`PlanInactive`); `active` is unchanged |
+| **Scheduled** | `plan_activation_ledger(id) == Some(ledger)` and current ledger `< ledger` (`plan_activated(id) == false`) | `set_plan_activation_ledger` | No new subscriptions or upgrades (`PlanNotYetActive`); `active` is unchanged |
 | **Expired** | `plan_expired(id) == true` (ledger sequence `>=` expiry ledger) | `set_plan_expiry` plus time passing | No new subscriptions (`PlanExpired`); `active` is unchanged |
 | **Charging paused** (orthogonal flag) | `plan_charges_paused(id) == true` | `set_plan_charges_paused(true)` / alias `set_plan_paused(true)` | Settling charges is refused (`PlanChargesPaused`); new sign-ups are still allowed |
 | **Deleted** (terminal) | Plan record removed | `delete_plan` | Plan ID is never reused; every plan read returns `PlanNotFound`; one page of mandates is cancelled in the same call |
