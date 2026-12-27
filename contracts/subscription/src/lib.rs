@@ -191,8 +191,9 @@ const PERSIST_THRESHOLD: u32 = PERSIST_BUMP - DAY_IN_LEDGERS;
 pub const BPS_DENOMINATOR: i128 = 10_000;
 
 /// Hard ceiling on the protocol fee: 10%. Prevents an admin from setting a
-/// confiscatory fee on mandates that are already open.
-pub const MAX_FEE_BPS: u32 = 1_000;
+/// confiscatory fee on mandates that are already open. Shared with the plan
+/// registry so a per-plan fee override cannot exceed the same policy ceiling.
+pub use payflow_shared::MAX_FEE_BPS;
 
 /// Fee-change delay used by a contract upgraded in place from a version without
 /// one, and the `scripts/deploy.sh` default: 72 hours of 5-second ledgers
@@ -948,9 +949,17 @@ mod contract {
                 }
             }
 
+            // A plan may carry its own promotional fee override, bounded by
+            // MAX_FEE_BPS (#224). Without one, the protocol fee in force now
+            // applies. Either way the chosen rate is frozen into this mandate.
+            let plan_fee_bps = Self::read_plan_fee_bps(&env, &registry, plan_id);
+
             // Last fallible step, so a fee activated here is never left behind
             // by a sign-up that then fails.
-            let fee_bps = Self::settle_fee(&env)?;
+            let fee_bps = match plan_fee_bps {
+                Some(fee) => fee.min(MAX_FEE_BPS),
+                None => Self::settle_fee(&env)?,
+            };
 
             // The registry already caps this, but clamp again here: the mandate's
             // tip must never exceed MAX_KEEPER_BPS even if the registry contract
@@ -5109,6 +5118,17 @@ mod contract {
             match PlanRegistryClient::new(env, registry).try_plan_setup_fee(&plan_id) {
                 Ok(Ok(setup_fee)) => setup_fee,
                 _ => 0,
+            }
+        }
+
+        /// The plan's own protocol fee override (#224), or `None` when the plan
+        /// uses the subscription contract's global fee. A registry deployed
+        /// before this getter existed is read as `None`, so the two contracts
+        /// can be upgraded in either order.
+        fn read_plan_fee_bps(env: &Env, registry: &Address, plan_id: u64) -> Option<u32> {
+            match PlanRegistryClient::new(env, registry).try_plan_fee_bps(&plan_id) {
+                Ok(Ok(fee_bps)) => fee_bps,
+                _ => None,
             }
         }
 

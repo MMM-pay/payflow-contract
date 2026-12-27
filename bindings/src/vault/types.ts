@@ -939,6 +939,30 @@ export interface LargeWithdrawalThresholdSetEvent {
 }
 
 /**
+ * A Payflow operation whose ledger-storage rent can be estimated (#487).
+ *
+ * Each variant names the entries a successful call creates and then keeps
+ * alive for [`PERSIST_BUMP`] ledgers (90 days). See [`estimate_storage_cost`].
+ */
+ export type StorageOperation =
+  /**
+   * Publishing a plan through `plan-registry`: the `Plan` entry and the
+   * merchant and token index entries written with it.
+   */
+  { tag: "Plan"; values: void } |
+  /**
+   * Opening a vault balance for one token: the `Balance` entry and the
+   * per-token cap and limit entries beside it.
+   */
+  { tag: "Vault"; values: void } |
+  /**
+   * Opening a mandate through `subscription`: the `Mandate` entry, its
+   * subscriber, merchant and plan index slots, the seat counter and the
+   * merchant-slot position entry.
+   */
+  { tag: "Mandate"; values: void };
+
+/**
  * Read-only deployment identity and wiring information.
  */
 export interface ContractHealth {

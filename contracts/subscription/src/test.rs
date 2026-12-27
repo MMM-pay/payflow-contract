@@ -11100,6 +11100,7 @@ mod deterministic_ids {
                 allow_partial_charge: false,
                 trial_period_secs: 0,
                 setup_fee: 0,
+                fee_bps: None,
             }
         }
 
@@ -14880,6 +14881,62 @@ fn clearing_a_plan_expiry_lets_subscribers_back_in() {
         .sub
         .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
     assert_eq!(w.sub.get_mandate(&id).plan_id, plan_id);
+}
+
+// Per-plan protocol fee overrides (#224).
+
+#[test]
+fn plan_fee_override_is_frozen_into_new_mandates() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_fee_bps(&w.merchant, &plan_id, &Some(250));
+    assert_eq!(w.registry.plan_fee_bps(&plan_id), Some(250));
+
+    let first_user = w.subscriber(100_000);
+    let first = w
+        .sub
+        .subscribe(&first_user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    assert_eq!(w.sub.get_mandate(&first).fee_bps, 250);
+
+    // The promotional rate is what the charge actually withholds.
+    let result = w.sub.charge(&w.keeper, &first);
+    let expected_fee = PRICE * 250 / BPS_DENOMINATOR;
+    assert_eq!(result.fee, expected_fee);
+    assert_eq!(result.merchant_amount + result.fee, PRICE);
+
+    // Changing or clearing the override never repriced the open mandate.
+    w.registry.set_plan_fee_bps(&w.merchant, &plan_id, &Some(0));
+    assert_eq!(w.sub.get_mandate(&first).fee_bps, 250);
+
+    // Some(0) is a real override: the new mandate pays no protocol fee.
+    let zero_user = w.subscriber(100_000);
+    let zero = w
+        .sub
+        .subscribe(&zero_user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    assert_eq!(w.sub.get_mandate(&zero).fee_bps, 0);
+    let zero_result = w.sub.charge(&w.keeper, &zero);
+    assert_eq!(zero_result.fee, 0);
+
+    // Clearing the override returns new mandates to the global fee.
+    w.registry.set_plan_fee_bps(&w.merchant, &plan_id, &None);
+    let default_user = w.subscriber(100_000);
+    let default = w
+        .sub
+        .subscribe(&default_user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    assert_eq!(w.sub.get_mandate(&default).fee_bps, FEE_BPS);
+}
+
+#[test]
+fn plan_fee_override_above_policy_is_rejected_by_the_registry() {
+    let w = world();
+    let plan_id = w.plan();
+    assert_eq!(
+        w.registry
+            .try_set_plan_fee_bps(&w.merchant, &plan_id, &Some(MAX_FEE_BPS + 1)),
+        Err(Ok(payflow_plan_registry::Error::PlanFeeBpsTooHigh))
+    );
+    assert_eq!(w.registry.plan_fee_bps(&plan_id), None);
 }
 
 // Per-plan trial and setup fee configuration (#217).

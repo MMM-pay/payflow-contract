@@ -43,6 +43,16 @@ Emitted when a plan is transferred as part of a catalogue ownership handover (#2
 | `plan_id` | `u64` | yes | Plan being transferred. |
 | `new_owner` | `Address` |  | New owner of the plan. |
 
+### `PlanActivationSet` (`plan_activation_set`)
+
+Emitted when a merchant schedules, moves or clears the ledger at which a plan becomes subscribable (#216). `None` means the plan is subscribable whenever it is active.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose activation ledger changed. |
+| `activation_ledger` | `Option<u32>` |  | Ledger sequence from which the plan accepts new subscribers, or `None` when the schedule was cleared. |
+
 ### `PlanCategoriesSet` (`plan_categories_set`)
 
 Emitted when a merchant sets or replaces a plan's category tags (#434), including when a batch-created plan is published with tags. An empty `categories` means the tags were cleared.
@@ -116,6 +126,16 @@ Emitted when a merchant sets, moves or clears a plan's expiry ledger (#479). `No
 | `merchant` | `Address` | yes | Merchant that owns the plan. |
 | `plan_id` | `u64` | yes | Plan whose expiry changed. |
 | `expiry_ledger` | `Option<u32>` |  | Ledger sequence at which the plan stops accepting new subscribers, or `None` when the expiry was cleared. |
+
+### `PlanFeeBpsSet` (`plan_fee_bps_set`)
+
+Emitted when a merchant sets, changes or clears a plan's protocol fee override (#224). The override applies only to mandates opened after the change; open mandates keep the fee frozen at their sign-up. `None` means the plan uses the subscription contract's global fee again.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose fee override changed. |
+| `fee_bps` | `Option<u32>` |  | New override in basis points, at most `MAX_FEE_BPS`, or `None` when the override was cleared. |
 
 ### `PlanGracePeriodSet` (`plan_grace_period_set`)
 
@@ -734,18 +754,6 @@ Emitted when the admin allows new mandates again (#425).
 | Field | Type | Topic | Description |
 | --- | --- | --- | --- |
 | `admin` | `Address` | yes | Admin account that resumed mandate creation. |
-
-### `PlanActivationSet` (`plan_activation_set`)
-
-Emitted when a merchant schedules, moves or clears the ledger at which a plan
-becomes subscribable (#216). `activation_ledger` is `None` when the schedule
-was cleared.
-
-| Field | Type | Topics | Description |
-|---|---|---|---|
-| `merchant` | `Address` | yes | Merchant that owns the plan. |
-| `plan_id` | `u64` | yes | Plan whose activation ledger changed. |
-| `activation_ledger` | `Option<u32>` |  | Ledger sequence from which the plan accepts new subscribers, or `None` when the schedule was cleared. |
 
 ### `ReferralPaid` (`referral_paid`)
 

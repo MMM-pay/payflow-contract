@@ -18,7 +18,7 @@ open mandate.
 | **`amount`** (price per period) | Copied from `plan.amount` | Cannot reprice an open mandate. The merchant must create a new plan and upgrade subscribers. |
 | **`period`** (billing interval in seconds) | Copied from `plan.period` | Same as above — the mandate keeps its original period. |
 | **`token`** (SEP-41 contract address) | Copied from the subscriber's chosen token | The mandate can only be upgraded to another plan that accepts the same frozen token. |
-| **`fee_bps`** (protocol fee in basis points) | Copied at subscribe; capped at `MAX_FEE_BPS = 1_000` (10%) | An admin fee change only takes effect at its `effective_at` ledger and **applies only to new mandates**. Open mandates keep their frozen `fee_bps`. |
+| **`fee_bps`** (protocol fee in basis points) | Copied at subscribe from the plan's override when set, otherwise from the global fee; capped at `MAX_FEE_BPS = 1_000` (10%) | An admin fee change or a `set_plan_fee_bps` change only applies to new mandates. Open mandates keep their frozen `fee_bps`. |
 | **`keeper_bps`** (keeper tip in bps of merchant share) | Copied; capped at `MAX_KEEPER_BPS = 500` (5%) | Same as `fee_bps`: an admin change only affects new mandates. |
 | **`referral_bps`** (referral share in bps of merchant share) | Copied; capped at `MAX_REFERRAL_BPS = 2_000` (20%) | Same: only new mandates see the updated rate. |
 | **`payout`** (address receiving merchant's share) | Copied from `plan.payout` | A plan-owner transfer or `set_payout` change never redirects an open mandate's funds. |
@@ -44,7 +44,8 @@ affect any open mandates that already exist.
 | `plan.available_until` | Yes | Stops new sign-ups after this time; existing mandates are unaffected. |
 | `plan.charges_paused` | Yes (via `set_plan_charges_paused`) | Blocks `charge` for all mandates on the plan **without cancelling** them. Resuming restores the same mandates. |
 | `plan.max_subscribers` | Yes (via `set_plan_max_subscribers`) | Affects whether new mandates can be opened; does not evict existing ones. |
-| `set_fee_bps` (admin) | Yes, with `min_fee_delay` | Only applies to mandates opened **from** the effective ledger onward. |
+| `plan.fee_bps` override | Yes (via `set_plan_fee_bps`) | New mandates use the override (at most `MAX_FEE_BPS`); open mandates keep their frozen `fee_bps`. `None` returns new mandates to the global fee. |
+| `set_fee_bps` (admin) | Yes, with `min_fee_delay` | Only applies to mandates opened **from** the effective ledger onward, and only when the plan has no override. |
 
 ## Examples
 
