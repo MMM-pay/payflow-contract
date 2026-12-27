@@ -15695,6 +15695,10 @@ const SUBSCRIPTION_PERMISSIONLESS: &[&str] = &[
     "estimated_end_detail",
     // Lifecycle cranks: they only apply a deadline the ledger has passed.
     "expire_past_due",
+    // Applies a dispute deadline the ledger has passed, so it takes no
+    // signature by design (#483); dispute_charge and resolve_dispute carry
+    // the authorization.
+    "finalize_dispute",
     "extend_merchant_mandates_ttl",
     "fee_bps",
     "first_failed_charge",
@@ -15740,6 +15744,13 @@ const SUBSCRIPTION_PERMISSIONLESS: &[&str] = &[
     "calculate_proration",
     "activate_fee",
     "estimate_storage_cost", // pure view (#487)
+    // Pure views over the spend-limit and dispute records (#480, #483). They
+    // read one storage entry and return it, so there is nothing to authorize;
+    // the writers (set_spend_limit, dispute_charge, resolve_dispute,
+    // set_dispute_timeout) carry the authorization and are swept above.
+    "mandate_spend_limit",
+    "dispute_timeout",
+    "mandate_dispute",
 ];
 
 /// Every `pub fn` inside the `#[contractimpl]` block, minus the
@@ -15964,6 +15975,19 @@ fn every_mutating_entry_point_rejects_an_unauthenticated_call() {
     );
     rejected!("pause_protocol", w.sub.try_pause_protocol(&stranger));
     rejected!("unpause_protocol", w.sub.try_unpause_protocol(&stranger));
+    rejected!(
+        "set_spend_limit",
+        w.sub.try_set_spend_limit(&user, &id, &PRICE, &100)
+    );
+    rejected!("dispute_charge", w.sub.try_dispute_charge(&user, &id));
+    rejected!(
+        "resolve_dispute",
+        w.sub.try_resolve_dispute(&w.merchant, &id, &0)
+    );
+    rejected!(
+        "set_dispute_timeout",
+        w.sub.try_set_dispute_timeout(&stranger, &100)
+    );
 
     assert_sweep_matches_source(
         "subscription",
@@ -16764,12 +16788,14 @@ fn a_charge_over_the_rolling_window_ceiling_is_refused() {
     w.env.ledger().set_sequence_number(1_000);
     let ceiling = PRICE + PRICE / 2;
     w.sub.set_spend_limit(&user, &id, &ceiling, &100);
-    assert_eq!(w.sub.mandate_spend_limit(&id).amount, ceiling);
-    assert_eq!(w.sub.mandate_spend_limit(&id).window_ledgers, 100);
+    // Read the events before the views below: the test env reports only the
+    // most recent invocation's events, so a view call in between clears them.
     assert!(w
         .event_names()
         .iter()
         .any(|name| name == "spend_limit_changed"));
+    assert_eq!(w.sub.mandate_spend_limit(&id).amount, ceiling);
+    assert_eq!(w.sub.mandate_spend_limit(&id).window_ledgers, 100);
 
     // The first charge settles and uses two thirds of the window.
     w.sub.charge(&w.keeper, &id);

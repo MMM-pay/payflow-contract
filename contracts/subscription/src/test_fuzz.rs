@@ -36,7 +36,17 @@ use payflow_common::{
 /// enough that the whole module stays a few milliseconds under `cargo test`.
 const ROUNDS: u32 = 2_000;
 
-/// Keeper and referral ceilings the contracts enforce.
+/// Fee, keeper and referral ceilings the contracts enforce.
+///
+/// `split_mandate_fee` clamps the keeper and referral rates itself, so those
+/// two are passed in as ceilings and may be drawn freely. It does *not* clamp
+/// `fee_bps` - its documentation puts that on the caller, and the subscription
+/// contract enforces `MAX_FEE_BPS` at sign-up and again at charge time. So the
+/// fee rate is drawn inside its real domain: above `BPS_DENOMINATOR` the fee
+/// exceeds the gross, the merchant gross goes negative, and the tip and
+/// referral computed from it follow it negative. That is out of the function's
+/// documented domain, not a defect in it.
+const MAX_FEE_BPS: u32 = 1_000;
 const MAX_KEEPER_BPS: u32 = 500;
 const MAX_REFERRAL_BPS: u32 = 1_000;
 
@@ -87,13 +97,13 @@ fn amount(fuzz: &mut Fuzz) -> i128 {
 /// every share matches its own basis-point calculation.
 #[test]
 fn fuzz_fee_math_conserves_the_gross_amount() {
-    let mut fuzz = Fuzz::new(0x0FE_E00_1);
+    let mut fuzz = Fuzz::new(0x0F_EE_00_01);
     for _ in 0..ROUNDS {
         let gross = amount(&mut fuzz);
-        let fee_bps = fuzz.bounded(i128::from(u32::MAX)) as u32;
+        let fee_bps = fuzz.bounded(i128::from(MAX_FEE_BPS)) as u32;
         let keeper_bps = fuzz.bounded(i128::from(u32::MAX)) as u32;
         let referral_bps = fuzz.bounded(i128::from(u32::MAX)) as u32;
-        let has_referrer = fuzz.u32() % 2 == 0;
+        let has_referrer = fuzz.u32().is_multiple_of(2);
 
         // An overflowing split is refused, never wrapped; the branch below
         // skips it.
@@ -147,7 +157,7 @@ fn fuzz_fee_math_conserves_the_gross_amount() {
 /// downgrade, an elapsed period or a zero period.
 #[test]
 fn fuzz_proration_never_exceeds_the_price_difference() {
-    let mut fuzz = Fuzz::new(0x9A0_2_C1);
+    let mut fuzz = Fuzz::new(0x9A_02_C1);
     for _ in 0..ROUNDS {
         let old_amount = fuzz.bounded(i128::MAX >> 16);
         let new_amount = fuzz.bounded(i128::MAX >> 16);
@@ -177,7 +187,7 @@ fn fuzz_proration_never_exceeds_the_price_difference() {
 /// reports an overflow.
 #[test]
 fn fuzz_period_arithmetic_is_checked_and_monotonic() {
-    let mut fuzz = Fuzz::new(0x7E71_0D);
+    let mut fuzz = Fuzz::new(0x7E_71_0D);
     for _ in 0..ROUNDS {
         let now = fuzz.next_u64();
         let period = fuzz.next_u64();
