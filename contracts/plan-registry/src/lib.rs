@@ -95,13 +95,13 @@ mod test_zero_address;
 
 pub use error::Error;
 pub use events::{
-    ContractUpgraded, MerchantOwnershipProposed, MerchantPlanTransferred, PlanCategoriesSet,
-    PlanActivationSet, PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanExpired,
-    PlanExpirySet,
-    PlanGracePeriodSet, PlanMaxSubscribersSet, PlanMetadataUpdated, PlanMinimumCommitmentSet,
-    PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed,
-    PlanSetupFeeSet, PlanSoftDeleted, PlanStatusChanged, PlanSuccessorSet, PlanTagsSet,
-    PlanTemplateCreated, PlanTransferred, PlanTrialPeriodSet, PlansCreated, ProfileUpdated,
+    ContractUpgraded, MerchantOwnershipProposed, MerchantPlanTransferred, PlanActivationSet,
+    PlanCategoriesSet, PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanExpired,
+    PlanExpirySet, PlanGracePeriodSet, PlanMaxSubscribersSet, PlanMetadataUpdated,
+    PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet,
+    PlanRenamed, PlanSetupFeeSet, PlanSoftDeleted, PlanStatusChanged, PlanSuccessorSet,
+    PlanTagsSet, PlanTemplateCreated, PlanTransferred, PlanTrialPeriodSet, PlansCreated,
+    ProfileUpdated,
 };
 pub use interfaces::SubscriptionContractClient;
 pub use payflow_shared::ContractHealth;
@@ -195,9 +195,8 @@ mod contract {
         contract, contractimpl, Address, BytesN, ContractExecutable, ContractHealth,
         ContractUpgraded, DataKey, Env, Error, MerchantOwnershipProposed, MerchantPlanTransferred,
         Plan, PlanActivationSet, PlanCategoriesSet, PlanChargeTerms, PlanChargesPausedChanged,
-        PlanCore, PlanCreated,
-        PlanDeleted, PlanExpired, PlanExpirySet, PlanGracePeriodSet, PlanListing,
-        PlanMaxSubscribersSet, PlanMeta, PlanMetadata, PlanMetadataUpdated,
+        PlanCore, PlanCreated, PlanDeleted, PlanExpired, PlanExpirySet, PlanGracePeriodSet,
+        PlanListing, PlanMaxSubscribersSet, PlanMeta, PlanMetadata, PlanMetadataUpdated,
         PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanParams, PlanPartialChargeSet,
         PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet, PlanSoftDeleted, PlanStatusChanged,
         PlanSuccessorSet, PlanTagsSet, PlanTemplate, PlanTemplateCreated, PlanTombstone,

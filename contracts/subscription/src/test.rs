@@ -4554,8 +4554,7 @@ fn refund_event_links_the_refund_to_the_mandate() {
 
     w.sub.refund(&w.merchant, &id, &1_234);
 
-    let last = w.env.events().all().events().last().cloned().unwrap();
-    let ContractEventBody::V0(body) = &last.body;
+    let body = event_by_topic(&w.env, "refunded").expect("refund must emit a refunded event");
     let ScVal::Symbol(ScSymbol(name)) = &body.topics[0] else {
         panic!("topic 0 is not a symbol");
     };
@@ -16574,4 +16573,177 @@ fn fuzz_mutating_functions_reject_absent_and_wrong_signers() {
             w.sub.try_accept_admin(wrong)
         );
     }
+}
+
+#[test]
+fn deactivated_plan_rejects_new_mandates_but_serves_reads() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry.set_plan_active(&w.merchant, &plan_id, &false);
+    let user = w.subscriber(100_000);
+
+    // Sign-up is refused, through the plain and scheduled entry points.
+    assert_eq!(
+        w.sub
+            .try_subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>),
+        Err(Ok(Error::PlanInactive))
+    );
+    let now = w.env.ledger().timestamp();
+    assert_eq!(
+        w.sub.try_subscribe_at(
+            &user,
+            &plan_id,
+            &w.token,
+            &0,
+            &0,
+            &now,
+            &None,
+            &None::<Address>,
+        ),
+        Err(Ok(Error::PlanInactive))
+    );
+    assert_eq!(w.sub.subscriber_mandate_count(&user), 0);
+
+    // Reads keep working: the plan record, indexes and listings are intact.
+    let plan = w.registry.get_plan(&plan_id);
+    assert!(!plan.active);
+    assert_eq!(plan.id, plan_id);
+    assert_eq!(
+        w.registry.merchant_plans(&w.merchant, &0, &10),
+        soroban_sdk::vec![&w.env, plan_id]
+    );
+    assert_eq!(
+        w.registry.token_plans(&w.token, &0, &10),
+        soroban_sdk::vec![&w.env, plan_id]
+    );
+    let listing = w
+        .registry
+        .list_plans(&0, &10, &None)
+        .get(0)
+        .expect("deactivated plan must stay listed");
+    assert_eq!(listing.id, plan_id);
+    assert!(!listing.active);
+}
+
+#[test]
+fn plan_scheduled_activation_rejects_early_subscribers() {
+    let w = world();
+    w.env.ledger().set_sequence_number(100);
+    let plan_id = w.plan();
+    let activation = 150;
+    w.registry
+        .set_plan_activation_ledger(&w.merchant, &plan_id, &Some(activation));
+    assert_eq!(
+        w.registry.plan_activation_ledger(&plan_id),
+        Some(activation)
+    );
+    assert!(!w.registry.plan_activated(&plan_id));
+
+    let user = w.subscriber(100_000);
+    assert_eq!(
+        w.sub
+            .try_subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>),
+        Err(Ok(Error::PlanNotYetActive))
+    );
+    w.env.ledger().set_sequence_number(activation - 1);
+    assert_eq!(
+        w.sub
+            .try_subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>),
+        Err(Ok(Error::PlanNotYetActive))
+    );
+    assert_eq!(w.sub.subscriber_mandate_count(&user), 0);
+
+    // From the activation ledger on the plan accepts subscribers.
+    w.env.ledger().set_sequence_number(activation);
+    assert!(w.registry.plan_activated(&plan_id));
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    assert_eq!(w.sub.get_mandate(&id).plan_id, plan_id);
+
+    // Clearing the schedule makes a later-plan open immediately.
+    w.registry
+        .set_plan_activation_ledger(&w.merchant, &plan_id, &None);
+    assert_eq!(w.registry.plan_activation_ledger(&plan_id), None);
+    assert!(w.registry.plan_activated(&plan_id));
+}
+
+#[test]
+fn mandate_views_expose_next_charge_ledger() {
+    let w = world();
+    w.env.ledger().set_sequence_number(100);
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let now = w.env.ledger().timestamp();
+    let start = now + MONTH;
+
+    let id = w.sub.subscribe_at(
+        &user,
+        &plan_id,
+        &w.token,
+        &0,
+        &0,
+        &start,
+        &Some(100u32),
+        &None::<Address>,
+    );
+
+    // Immediately after subscribe, next_charge is one period after now and
+    // next_charge_ledger counts that period in ledgers from start_ledger.
+    let expected_ledger = 100 + u32::try_from(MONTH.div_ceil(SECONDS_PER_LEDGER)).unwrap();
+    let terms = w.sub.mandate_terms(&id);
+    assert_eq!(terms.next_charge, start);
+    assert_eq!(terms.next_charge_ledger, expected_ledger);
+    assert_eq!(w.sub.mandate_info(&id), terms);
+
+    let summary = w
+        .sub
+        .subscriber_mandate_summaries(&user, &0, &10)
+        .get(0)
+        .expect("mandate must appear in summaries");
+    assert_eq!(summary.next_charge_ledger, expected_ledger);
+
+    // One ledger before it, charge is not due; at it, charge is due.
+    w.env.ledger().set_sequence_number(expected_ledger - 1);
+    w.env.ledger().set_timestamp(start - 1);
+    assert!(!w.sub.is_due(&id));
+    w.env.ledger().set_sequence_number(expected_ledger);
+    w.env.ledger().set_timestamp(start);
+    assert!(w.sub.is_due(&id));
+}
+
+#[test]
+fn refund_writes_mandate_state_before_calling_the_token() {
+    let w = failing_token_world();
+    w.test_token.set_emit_transfer_events(&true);
+    let plan_id = w.plan_with_keeper(0);
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+
+    w.sub.refund(&w.merchant, &id, &100);
+    let all = w.env.events().all();
+    let events = all.events();
+    let mut names: std::vec::Vec<std::string::String> = std::vec::Vec::new();
+    for event in events {
+        let ContractEventBody::V0(body) = &event.body;
+        if let ScVal::Symbol(name) = &body.topics[0] {
+            names.push(name.to_utf8_string_lossy());
+        }
+    }
+    let mandate_pos = names
+        .iter()
+        .position(|name| name == "mandate_updated")
+        .expect("refund must emit MandateUpdated");
+    let token_pos = names
+        .iter()
+        .position(|name| name == "transfer_observed")
+        .expect("token transfer must emit its observation event");
+    assert!(
+        mandate_pos < token_pos,
+        "refund must record and announce state before calling the token: {names:?}"
+    );
+    assert_eq!(w.sub.get_mandate(&id).refunded, 100);
 }

@@ -3,12 +3,12 @@
   "network_limit_bytes": 131072,
   "contracts": {
     "payflow_plan_registry": {
-      "max_bytes": 99328,
-      "reason": "94,593 bytes measured locally (Windows, stellar-cli 30.1.0) 2026-12-25 after adding plan templates (#470) + ~5%, rounded up to the next KiB."
+      "max_bytes": 107520,
+      "reason": "101,727 bytes measured locally (ubuntu-24.04, stellar-cli 30.1.0) 2026-12-27 after adding scheduled plan activation (#216): the activation ledger field, its setter and its view. Plus ~5%, rounded up to the next KiB. Still under the 131,072-byte network limit."
     },
     "payflow_subscription": {
-      "max_bytes": 167936,
-      "reason": "166,970 bytes measured locally (Windows, stellar-cli 30.1.0) 2026-12-25 after adding transfer_mandate (#471) and subscribe_batch (#473), rounded up to the next KiB with no growth allowance: it was already over the 131,072-byte network limit before them and cannot be deployed until it shrinks. Lower this to 131072 or less once it does."
+      "max_bytes": 171008,
+      "reason": "170,730 bytes measured locally (ubuntu-24.04, stellar-cli 30.1.0) 2026-12-27 after scheduled plan activation (#216), mandate next_charge_ledger reads (#221) and refund CEI hardening (#360), rounded up to the next KiB with no growth allowance: it was already over the 131,072-byte network limit before them and cannot be deployed until it shrinks. Lower this to 131072 or less once it does."
     },
     "payflow_vault": {
       "max_bytes": 99328,

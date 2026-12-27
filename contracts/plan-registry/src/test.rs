@@ -9749,3 +9749,98 @@ fn fuzz_mutating_functions_reject_absent_and_wrong_signers() {
         );
     }
 }
+
+#[test]
+fn set_plan_activation_ledger_schedules_moves_and_clears() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let activation = env.ledger().sequence() + 1_000;
+
+    assert_eq!(client.plan_activation_ledger(&id), None);
+    assert!(client.plan_activated(&id));
+
+    client.set_plan_activation_ledger(&merchant, &id, &Some(activation));
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanActivationSet {
+            merchant: merchant.clone(),
+            plan_id: id,
+            activation_ledger: Some(activation),
+        }
+        .to_xdr(&env, &client.address)]
+    );
+    assert_eq!(client.plan_activation_ledger(&id), Some(activation));
+    assert!(!client.plan_activated(&id));
+
+    // At the activation ledger the plan is open; one ledger earlier it is not.
+    env.ledger().set_sequence_number(activation);
+    assert!(client.plan_activated(&id));
+    env.ledger().set_sequence_number(activation - 1);
+    assert!(!client.plan_activated(&id));
+
+    // Moving it later, then clearing it, both take effect at once.
+    env.ledger().set_sequence_number(100);
+    client.set_plan_activation_ledger(&merchant, &id, &Some(200));
+    assert_eq!(client.plan_activation_ledger(&id), Some(200));
+    client.set_plan_activation_ledger(&merchant, &id, &None);
+    assert_eq!(client.plan_activation_ledger(&id), None);
+    assert!(client.plan_activated(&id));
+}
+
+#[test]
+fn set_plan_activation_ledger_rejects_a_ledger_that_is_not_in_the_future() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    env.ledger().set_sequence_number(100);
+
+    for activation in [99, 100] {
+        assert_eq!(
+            client.try_set_plan_activation_ledger(&merchant, &id, &Some(activation)),
+            Err(Ok(Error::InvalidActivationLedger)),
+            "activation {activation} at sequence 100 should be rejected"
+        );
+    }
+    assert_eq!(client.plan_activation_ledger(&id), None);
+    client.set_plan_activation_ledger(&merchant, &id, &Some(101));
+    assert_eq!(client.plan_activation_ledger(&id), Some(101));
+}
+
+#[test]
+fn only_the_plan_owner_can_set_the_activation_ledger() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let other = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let activation = env.ledger().sequence() + 100;
+
+    assert_eq!(
+        client.try_set_plan_activation_ledger(&other, &id, &Some(activation)),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_activation_ledger(&merchant, &999, &Some(activation)),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.plan_activation_ledger(&id), None);
+}
+
+#[test]
+fn set_plan_activation_ledger_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let activation = env.ledger().sequence() + 100;
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_activation_ledger(&merchant, &id, &Some(activation))
+        .is_err());
+    env.mock_all_auths();
+    assert_eq!(client.plan_activation_ledger(&id), None);
+}

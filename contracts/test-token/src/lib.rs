@@ -13,7 +13,8 @@
 #![deny(missing_docs)]
 
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, panic_with_error, Address, Env, String,
+    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, Address,
+    Env, String,
 };
 
 const DAY_IN_LEDGERS: u32 = 17_280;
@@ -70,10 +71,25 @@ mod types {
 pub use types::{DataKey, Error};
 
 #[allow(missing_docs)]
+mod events {
+    use super::contractevent;
+
+    /// Emitted by `transfer` when the opt-in observation flag is enabled (#233).
+    #[contractevent]
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct TransferObserved {
+        /// Amount transferred.
+        pub amount: i128,
+    }
+}
+
+pub use events::TransferObserved;
+
+#[allow(missing_docs)]
 mod contract {
     use super::{
         contract, contractimpl, panic_with_error, Address, DataKey, Env, Error, String,
-        INSTANCE_BUMP, INSTANCE_THRESHOLD, PERSIST_BUMP, PERSIST_THRESHOLD,
+        TransferObserved, INSTANCE_BUMP, INSTANCE_THRESHOLD, PERSIST_BUMP, PERSIST_THRESHOLD,
     };
 
     /// A test-only token contract that can be configured to fail transfers.
@@ -333,10 +349,7 @@ mod contract {
             }
 
             if Self::emit_transfer_events(env.clone()) {
-                env.events().publish(
-                    (soroban_sdk::Symbol::new(&env, "transfer_observed"),),
-                    amount,
-                );
+                TransferObserved { amount }.publish(&env);
             }
         }
 

@@ -2693,7 +2693,7 @@ mod contract {
             Refunded {
                 mandate_id,
                 subscriber: mandate.subscriber.clone(),
-                merchant,
+                merchant: merchant.clone(),
                 amount,
                 refunded_total: mandate.refunded,
             }
@@ -4295,7 +4295,8 @@ mod contract {
             if !plan.active {
                 return Err(Error::PlanInactive);
             }
-            if let Some(activation) = Self::read_plan_activation_ledger(env, &registry, new_plan_id) {
+            if let Some(activation) = Self::read_plan_activation_ledger(env, &registry, new_plan_id)
+            {
                 if env.ledger().sequence() < activation {
                     return Err(Error::PlanNotYetActive);
                 }
@@ -4508,11 +4509,7 @@ mod contract {
 
         /// The plan's activation ledger (#216), or `None` when it has no
         /// schedule. Same upgrade-order fallback as `read_plan_expiry_ledger`.
-        fn read_plan_activation_ledger(
-            env: &Env,
-            registry: &Address,
-            plan_id: u64,
-        ) -> Option<u32> {
+        fn read_plan_activation_ledger(env: &Env, registry: &Address, plan_id: u64) -> Option<u32> {
             match PlanRegistryClient::new(env, registry).try_plan_activation_ledger(&plan_id) {
                 Ok(Ok(activation)) => activation,
                 _ => None,
