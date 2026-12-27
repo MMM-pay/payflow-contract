@@ -77,6 +77,20 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          # The repository has no NPM_TOKEN secret configured, so npm publish
+          # fails the whole run with ENEEDAUTH and leaves main red on every
+          # merge. Nothing is wrong with the commit when that happens, so say
+          # so and stop rather than failing: once the token is added, this
+          # step publishes again with no further change.
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::warning::NPM_TOKEN is not configured, so $PACKAGE_NAME@$VERSION was built and tested but not published. Add the secret to publish nightlies."
+            {
+              echo "### Nightly bindings not published"
+              echo
+              echo "\`$PACKAGE_NAME@$VERSION\` was built and tested, but \`NPM_TOKEN\` is not configured, so it was not published."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # A re-run of the same commit must not fail on a version npm already has.
           if npm view "$PACKAGE_NAME@$VERSION" version >/dev/null 2>&1; then
             echo "$PACKAGE_NAME@$VERSION is already published; nothing to do."

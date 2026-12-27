@@ -68,6 +68,13 @@ pub enum DataKey {
     /// Ledger sequence at which the (user, token) exit window closes (#430).
     /// Temporary storage: it expires with the window it describes.
     CooldownEndsAt(Address, Address),
+    /// Optional social-recovery configuration fixed at deployment: recovery
+    /// addresses, M-of-N threshold and recovery delay. Absent means recovery
+    /// is disabled (#506).
+    RecoveryConfig,
+    /// Pending recovery request awaiting its time delay (#506). Absent means
+    /// no recovery is in progress.
+    PendingRecovery,
     /// Complete list of tokens approved for deposit (#421). Absent or empty
     /// means every token is allowed.
     AllowedTokens,
@@ -86,4 +93,7 @@ pub enum DataKey {
     /// are blocked but subscriber withdrawals stay allowed. Absent means
     /// false (not paused). Instance storage.
     Paused,
+    /// (user, token) balance below which a charge emits `LowBalance` (#472).
+    /// Absent means 0: no alert.
+    LowBalanceThreshold(Address, Address),
 }

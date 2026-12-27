@@ -65,9 +65,10 @@ pub enum Error {
     /// The pause has exceeded its maximum length and must be expired with
     /// `expire_pause`, not resumed or extended.
     PauseExpired = 324,
-    /// A batch subscription was given more plans than `MAX_BATCH_PLANS`.
+    /// `subscribe_batch` was given more subscribers than
+    /// `MAX_SUBSCRIBE_BATCH` (#473).
     BatchTooLarge = 325,
-    /// A batch subscription was given no plans.
+    /// `subscribe_batch` was given no subscribers (#473).
     EmptyBatch = 326,
     /// `subscribe_at` was given a `start` before the current ledger timestamp
     /// or more than `MAX_START_OFFSET` (one year) after it, or a `start_ledger`
@@ -146,11 +147,15 @@ pub enum Error {
     /// A `discount_bps` of `10_000` or greater would make the charge amount zero
     /// or negative, which is not a valid price (#37).
     InvalidDiscount = 349,
-    /// A mandate has entered the `PastDue` lifecycle state: it has missed a
-    /// charge and the subscriber's vault balance is too low to settle it (#34).
+    /// A mandate is `PastDue` and its frozen grace window has elapsed without
+    /// a successful charge (#34, #469). `charge` and `charge_extra` refuse to
+    /// revive it; the lapse is finalised by `expire_past_due`, a repeated
+    /// `mark_past_due` or `flag_failed_charge`.
     MandatePastDue = 350,
-    /// `mark_past_due` was called on a mandate that is not currently due, or
-    /// whose vault balance is sufficient to cover the charge (#34).
+    /// `mark_past_due` was called on a mandate that is not currently due,
+    /// whose vault balance is sufficient to cover the charge, or on a
+    /// `PastDue` mandate whose grace window has not elapsed; or
+    /// `expire_past_due` ran before the grace window elapsed (#34, #469).
     NotPastDue = 351,
     /// A mandate was submitted for `report_usage` but it does not belong to
     /// the calling merchant (#35).
@@ -209,6 +214,11 @@ pub enum Error {
     /// been reached (#479). Mandates opened before the expiry are unaffected
     /// and keep charging.
     PlanExpired = 373,
+    /// `subscribe_batch` was given the same subscriber more than once (#473).
+    DuplicateSubscriber = 374,
+    /// A new subscription or upgrade was rejected because the plan's
+    /// activation ledger has not been reached yet (#216).
+    PlanNotYetActive = 375,
 }
 
 impl From<Error> for ErrorCode {

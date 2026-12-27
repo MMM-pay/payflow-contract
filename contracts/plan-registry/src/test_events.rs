@@ -335,6 +335,21 @@ fn plan_deleted_layout() {
 }
 
 #[test]
+fn plan_soft_deleted_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_soft_deleted",
+        super::PlanSoftDeleted::spec_xdr(),
+        &super::PlanSoftDeleted {
+            merchant: address(&env),
+            plan_id: 7,
+            reason: String::from_str(&env, "superseded by v2"),
+        },
+    );
+}
+
+#[test]
 fn plan_expiry_set_layout() {
     let env = Env::default();
     snapshot(
@@ -422,6 +437,39 @@ fn plan_max_subscribers_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             max_subscribers: 25,
+        },
+    );
+}
+
+#[test]
+fn plan_fee_bps_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_fee_bps_set",
+        super::PlanFeeBpsSet::spec_xdr(),
+        &super::PlanFeeBpsSet {
+            merchant: address(&env),
+            plan_id: 7,
+            fee_bps: Some(250),
+        },
+    );
+}
+
+#[test]
+fn plan_template_created_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "plan_template_created",
+        super::PlanTemplateCreated::spec_xdr(),
+        &super::PlanTemplateCreated {
+            admin: address(&env),
+            template_id: 1,
+            name: soroban_sdk::String::from_str(&env, "Monthly"),
+            description: soroban_sdk::String::from_str(&env, "Billed every 30 days"),
+            period: 2_592_000,
+            keeper_bps: 50,
         },
     );
 }

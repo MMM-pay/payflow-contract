@@ -92,6 +92,7 @@ fn batch_plan(env: &Env, token: &Address, amount: i128, name: &str) -> PlanParam
         allow_partial_charge: false,
         trial_period_secs: 0,
         setup_fee: 0,
+        fee_bps: None,
     }
 }
 
@@ -4210,6 +4211,50 @@ fn create_plans_rejects_an_empty_batch() {
     assert_eq!(client.merchant_plan_count(&merchant), 0);
 }
 
+/// A plan's accepted-token list is capped at `MAX_ACCEPTED_TOKENS` (#234), so
+/// the duplicate check at creation and every later loop over the list (index
+/// writes, `delete_plan`'s mandate scan, committed-revenue recomputation) has a
+/// hard iteration bound. Without the cap this call creates the plan.
+#[test]
+fn create_plans_rejects_more_accepted_tokens_than_the_cap() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let mut params = batch_plan(&env, &Address::generate(&env), 1_000, "Too many tokens");
+    let mut tokens = soroban_sdk::Vec::new(&env);
+    for _ in 0..=MAX_ACCEPTED_TOKENS {
+        tokens.push_back(Address::generate(&env));
+    }
+    params.accepted_tokens = tokens;
+    let plans = soroban_sdk::vec![&env, params];
+
+    assert_eq!(
+        client.try_create_plans(&merchant, &plans),
+        Err(Ok(Error::TooManyAcceptedTokens))
+    );
+    assert_eq!(client.next_plan_id(), 1);
+    assert_eq!(client.merchant_plan_count(&merchant), 0);
+}
+
+#[test]
+fn create_plans_accepts_the_maximum_accepted_tokens() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let mut params = batch_plan(&env, &Address::generate(&env), 1_000, "At the cap");
+    let mut tokens = soroban_sdk::Vec::new(&env);
+    for _ in 0..MAX_ACCEPTED_TOKENS {
+        tokens.push_back(Address::generate(&env));
+    }
+    params.accepted_tokens = tokens;
+    let plans = soroban_sdk::vec![&env, params];
+
+    let ids = client.create_plans(&merchant, &plans);
+
+    assert_eq!(
+        client.get_plan(&ids.get_unchecked(0)).accepted_tokens.len(),
+        MAX_ACCEPTED_TOKENS
+    );
+}
+
 #[test]
 fn create_plans_accepts_the_maximum_batch_size() {
     let (env, client, _admin) = setup();
@@ -4495,6 +4540,7 @@ fn view_registry() -> (Env, PlanRegistryClient<'static>, Address, Address, [u64;
     client.set_plan_grace_period(&merchant, &paused, &86_400);
     let retired = simple_plan(&env, &client, &merchant, &token);
     client.set_plan_active(&merchant, &retired, &false);
+    client.soft_delete_plan(&merchant, &retired, &String::from_str(&env, "retired"));
     client.set_profile(
         &merchant,
         &String::from_str(&env, "Acme"),
@@ -4534,7 +4580,12 @@ fn every_registry_view_leaves_storage_events_and_auth_untouched() {
         assert_read_only(env, "plan_grace_period", || c.plan_grace_period(&id));
         assert_read_only(env, "plan_expiry_ledger", || c.plan_expiry_ledger(&id));
         assert_read_only(env, "plan_expired", || c.plan_expired(&id));
+        assert_read_only(env, "plan_activation_ledger", || {
+            c.plan_activation_ledger(&id)
+        });
+        assert_read_only(env, "plan_activated", || c.plan_activated(&id));
         assert_read_only(env, "plan_metadata", || c.plan_metadata(&id));
+        assert_read_only(env, "plan_tombstone", || c.plan_tombstone(&id));
     }
 
     // Pages past the end and unknown keys.
@@ -4575,6 +4626,9 @@ fn registry_views_need_no_signature() {
     assert_read_only(env, "token_plans (unsigned)", || {
         c.token_plans(&token, &0, &10)
     });
+    assert_read_only(env, "plan_tombstone (unsigned)", || {
+        c.plan_tombstone(&active)
+    });
     assert_read_only(env, "next_plan_id (unsigned)", || c.next_plan_id());
 }
 
@@ -4602,6 +4656,12 @@ fn failing_registry_views_are_side_effect_free_too() {
     assert_eq!(
         assert_read_only(env, "plan_grace_period (missing)", || {
             c.try_plan_grace_period(&missing)
+        }),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(
+        assert_read_only(env, "plan_tombstone (missing)", || {
+            c.try_plan_tombstone(&missing)
         }),
         Err(Ok(Error::PlanNotFound))
     );
@@ -6935,6 +6995,134 @@ fn delete_plan_requires_merchant_auth() {
     assert_eq!(client.get_plan(&id).id, id);
 }
 
+#[test]
+fn soft_delete_plan_keeps_the_plan_readable_and_records_the_reason() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, true);
+    let reason = String::from_str(&env, "superseded by v2");
+    let ledger = env.ledger().sequence();
+
+    client.soft_delete_plan(&merchant, &id, &reason);
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanSoftDeleted {
+            merchant: merchant.clone(),
+            plan_id: id,
+            reason: reason.clone(),
+        }
+        .to_xdr(&env, &client.address)]
+    );
+
+    // The plan record stays readable, but it is inactive.
+    let plan = client.get_plan(&id);
+    assert!(!plan.active);
+    assert_eq!(plan.merchant, merchant);
+    assert_eq!(plan.name, String::from_str(&env, "Plan"));
+    assert!(plan.allow_partial_charge);
+
+    // The charge terms stay readable, which is what lets open mandates keep
+    // charging after the plan is retired.
+    let terms = client.plan_charge_terms(&id);
+    assert_eq!(terms.merchant, merchant);
+    assert!(!terms.charges_paused);
+
+    assert_eq!(
+        client.plan_tombstone(&id),
+        Some(PlanTombstone {
+            reason: reason.clone(),
+            deleted_at_ledger: ledger,
+        })
+    );
+    assert_eq!(
+        client.merchant_plans(&merchant, &0, &10),
+        soroban_sdk::vec![&env, id]
+    );
+
+    // A soft-deleted plan cannot be reactivated or soft-deleted again.
+    assert_eq!(
+        client.try_set_plan_active(&merchant, &id, &true),
+        Err(Ok(Error::PlanSoftDeleted))
+    );
+    assert!(!client.get_plan(&id).active);
+    assert_eq!(
+        client.try_soft_delete_plan(&merchant, &id, &String::from_str(&env, "again")),
+        Err(Ok(Error::PlanSoftDeleted))
+    );
+    assert_eq!(client.plan_tombstone(&id).unwrap().reason, reason);
+}
+
+#[test]
+fn soft_delete_plan_checks_the_reason_and_the_plan() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+
+    // Empty and over-long reasons are rejected before anything is written.
+    assert_eq!(
+        client.try_soft_delete_plan(&merchant, &id, &String::from_str(&env, "")),
+        Err(Ok(Error::InvalidTombstoneReason))
+    );
+    let too_long = String::from_str(&env, &"x".repeat(MAX_TOMBSTONE_REASON_LEN as usize + 1));
+    assert_eq!(
+        client.try_soft_delete_plan(&merchant, &id, &too_long),
+        Err(Ok(Error::InvalidTombstoneReason))
+    );
+    assert!(client.get_plan(&id).active);
+    assert_eq!(client.plan_tombstone(&id), None);
+
+    // Unknown plans and other merchants are rejected too.
+    assert_eq!(
+        client.try_soft_delete_plan(&merchant, &999, &String::from_str(&env, "gone")),
+        Err(Ok(Error::PlanNotFound))
+    );
+    let other = Address::generate(&env);
+    assert_eq!(
+        client.try_soft_delete_plan(&other, &id, &String::from_str(&env, "gone")),
+        Err(Ok(Error::NotPlanOwner))
+    );
+
+    // A reason at the exact byte limit is accepted.
+    let at_limit = String::from_str(&env, &"x".repeat(MAX_TOMBSTONE_REASON_LEN as usize));
+    client.soft_delete_plan(&merchant, &id, &at_limit);
+    assert_eq!(client.plan_tombstone(&id).unwrap().reason, at_limit);
+}
+
+#[test]
+fn soft_delete_plan_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    env.set_auths(&[]);
+    assert!(client
+        .try_soft_delete_plan(&merchant, &id, &String::from_str(&env, "retired"))
+        .is_err());
+    assert!(client.get_plan(&id).active);
+    assert_eq!(client.plan_tombstone(&id), None);
+}
+
+#[test]
+fn soft_delete_plan_is_a_view_of_the_tombstone_not_a_replacement_for_delete() {
+    let (env, client, _) = setup();
+    client.set_subscription_contract(&env.register(SubscriptionStub, ()));
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    client.soft_delete_plan(&merchant, &id, &String::from_str(&env, "retired"));
+
+    // Hard delete still removes the record and its tombstone.
+    assert_eq!(client.delete_plan(&merchant, &id), 7);
+    env.as_contract(&client.address, || {
+        assert_eq!(
+            env.storage()
+                .persistent()
+                .get::<_, PlanTombstone>(&DataKey::PlanTombstone(id)),
+            None
+        );
+    });
+    assert_eq!(client.try_get_plan(&id), Err(Ok(Error::PlanNotFound)));
+    assert_eq!(client.try_plan_tombstone(&id), Err(Ok(Error::PlanNotFound)));
+}
+
 // ---------------------------------------------------------------- #442
 // Addresses validated inside the plan parameters rather than at the entry
 // point: accepted tokens and the payout. The entry-point arguments are
@@ -7422,23 +7610,34 @@ fn propose_merchant_owner_requires_merchant_auth() {
     let new_owner = Address::generate(&env);
     let token = Address::generate(&env);
 
-    let id = simple_plan(&env, &client, &merchant, &token);
-    let _ = id;
+    let _ = simple_plan(&env, &client, &merchant, &token);
 
-    // Without mock_all_auths this would fail auth; with it on, proposing for
-    // someone else's catalogue just sets a proposal on their behalf. The key
-    // property is that `merchant.require_auth()` gates the call, so in a real
-    // deployment only the merchant can propose their own transfer.
+    env.set_auths(&[]);
+    assert!(client
+        .try_propose_merchant_owner(&merchant, &new_owner)
+        .is_err());
+    // No proposal was written without the merchant's authorization.
+    env.mock_all_auths();
+    assert_eq!(
+        client.try_accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE),
+        Err(Ok(Error::MerchantOwnerProposalNotFound))
+    );
+}
+
+#[test]
+fn accept_merchant_owner_requires_new_owner_auth() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
     client.propose_merchant_owner(&merchant, &new_owner);
 
-    // Confirm the proposal was emitted as an event.
-    let last = env.events().all().events().last().cloned().unwrap();
-    let ContractEventBody::V0(body) = &last.body;
-    let ScVal::Symbol(ScSymbol(name)) = &body.topics[0] else {
-        panic!("topic 0 is not a symbol");
-    };
-    let expected: soroban_sdk::xdr::StringM<32> = "merchant_ownership_proposed".try_into().unwrap();
-    assert_eq!(name, &expected);
+    env.set_auths(&[]);
+    assert!(client
+        .try_accept_merchant_owner(&merchant, &new_owner, &0u32, &MAX_PAGE)
+        .is_err());
+    assert_eq!(client.get_plan(&id).merchant, merchant);
 }
 
 /// #219: a stale proposal cannot be accepted after a replacement proposal is accepted.
@@ -7860,6 +8059,159 @@ fn only_the_plan_owner_can_set_metadata() {
 }
 
 #[test]
+fn set_plan_trial_period_is_merchant_controlled() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let other = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+
+    assert_eq!(client.plan_trial_period(&id), 0);
+    client.set_plan_trial_period(&merchant, &id, &604_800);
+    assert_eq!(client.plan_trial_period(&id), 604_800);
+    assert_eq!(
+        client.try_set_plan_trial_period(&other, &id, &1),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_trial_period(&merchant, &999, &1),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(
+        client.try_plan_trial_period(&999),
+        Err(Ok(Error::PlanNotFound))
+    );
+
+    // Zero disables the trial again.
+    client.set_plan_trial_period(&merchant, &id, &0);
+    assert_eq!(client.plan_trial_period(&id), 0);
+}
+
+#[test]
+fn set_plan_trial_period_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_trial_period(&merchant, &id, &604_800)
+        .is_err());
+    assert_eq!(client.plan_trial_period(&id), 0);
+}
+
+#[test]
+fn set_plan_setup_fee_is_validated_and_merchant_controlled() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let other = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+
+    assert_eq!(client.plan_setup_fee(&id), 0);
+    client.set_plan_setup_fee(&merchant, &id, &500);
+    assert_eq!(client.plan_setup_fee(&id), 500);
+    assert_eq!(
+        client.try_set_plan_setup_fee(&other, &id, &500),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_setup_fee(&merchant, &999, &500),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(
+        client.try_set_plan_setup_fee(&merchant, &id, &-1),
+        Err(Ok(Error::InvalidSetupFee))
+    );
+    assert_eq!(
+        client.try_set_plan_setup_fee(&merchant, &id, &i128::MAX),
+        Err(Ok(Error::InvalidSetupFee))
+    );
+    assert_eq!(
+        client.try_plan_setup_fee(&999),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.plan_setup_fee(&id), 500);
+}
+
+#[test]
+fn set_plan_setup_fee_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+
+    env.set_auths(&[]);
+    assert!(client.try_set_plan_setup_fee(&merchant, &id, &500).is_err());
+    assert_eq!(client.plan_setup_fee(&id), 0);
+}
+
+#[test]
+fn set_plan_minimum_commitment_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_minimum_commitment(&merchant, &id, &3)
+        .is_err());
+    assert_eq!(client.plan_minimum_commitment(&id), 0);
+}
+
+#[test]
+fn set_subscription_contract_requires_admin_auth() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register(PlanRegistry, (admin.clone(),));
+    let client = PlanRegistryClient::new(&env, &id);
+    let subscription = Address::generate(&env);
+
+    env.set_auths(&[]);
+    assert!(client.try_set_subscription_contract(&subscription).is_err());
+
+    env.mock_all_auths();
+    client.set_subscription_contract(&subscription);
+}
+
+#[test]
+fn propose_plan_owner_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_propose_plan_owner(&merchant, &id, &new_owner)
+        .is_err());
+    // No proposal was written.
+    env.mock_all_auths();
+    assert_eq!(
+        client.try_accept_plan_owner(&new_owner, &id),
+        Err(Ok(Error::PendingOwnershipNotFound))
+    );
+}
+
+#[test]
+fn accept_plan_owner_requires_new_owner_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = simple_plan(&env, &client, &merchant, &token);
+    client.propose_plan_owner(&merchant, &id, &new_owner);
+
+    env.set_auths(&[]);
+    assert!(client.try_accept_plan_owner(&new_owner, &id).is_err());
+    assert_eq!(client.get_plan(&id).merchant, merchant);
+}
+
+#[test]
 fn set_plan_metadata_requires_merchant_auth() {
     let (env, client, _) = setup();
     let merchant = Address::generate(&env);
@@ -7883,6 +8235,7 @@ fn delete_plan_removes_the_expiry_and_metadata() {
     let id = create_test_plan(&env, &client, &merchant, &token);
     client.set_plan_expiry(&merchant, &id, &Some(env.ledger().sequence() + 100));
     client.set_plan_metadata(&merchant, &id, &sample_metadata(&env));
+    client.soft_delete_plan(&merchant, &id, &String::from_str(&env, "retired"));
 
     assert_eq!(client.delete_plan(&merchant, &id), 7);
     env.as_contract(&client.address, || {
@@ -7890,12 +8243,14 @@ fn delete_plan_removes_the_expiry_and_metadata() {
         assert_eq!(p.get::<_, u32>(&DataKey::PlanExpiryLedger(id)), None);
         assert_eq!(p.get::<_, bool>(&DataKey::PlanExpiryNotified(id)), None);
         assert_eq!(p.get::<_, PlanMetadata>(&DataKey::PlanMetadata(id)), None);
+        assert_eq!(p.get::<_, PlanTombstone>(&DataKey::PlanTombstone(id)), None);
     });
     assert_eq!(
         client.try_plan_expiry_ledger(&id),
         Err(Ok(Error::PlanNotFound))
     );
     assert_eq!(client.try_plan_metadata(&id), Err(Ok(Error::PlanNotFound)));
+    assert_eq!(client.try_plan_tombstone(&id), Err(Ok(Error::PlanNotFound)));
 }
 
 // Per-plan trial and setup fee configuration (#217).
@@ -8141,6 +8496,122 @@ fn set_plan_setup_fee_rejects_invalid_values_and_callers() {
     assert_eq!(client.plan_setup_fee(&id), 0);
 }
 
+// Per-plan protocol fee override (#224). The subscription contract freezes the
+// chosen rate into each new mandate; its tests cover the sign-up and charge
+// side.
+
+#[test]
+fn set_plan_fee_bps_changes_only_the_override_and_emits_an_event() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    assert_eq!(client.plan_fee_bps(&id), None);
+
+    for fee in [Some(250u32), Some(0u32), Some(MAX_FEE_BPS), None] {
+        client.set_plan_fee_bps(&merchant, &id, &fee);
+        assert_eq!(
+            env.events().all().filter_by_contract(&client.address),
+            std::vec![PlanFeeBpsSet {
+                merchant: merchant.clone(),
+                plan_id: id,
+                fee_bps: fee,
+            }
+            .to_xdr(&env, &client.address)]
+        );
+        assert_eq!(client.plan_fee_bps(&id), fee);
+        // The override is a side key: the plan record itself is unchanged.
+        assert_eq!(client.get_plan(&id).amount, 1_000);
+    }
+}
+
+#[test]
+fn set_plan_fee_bps_rejects_a_fee_above_the_ceiling() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    client.set_plan_fee_bps(&merchant, &id, &Some(250));
+
+    assert_eq!(
+        client.try_set_plan_fee_bps(&merchant, &id, &Some(MAX_FEE_BPS + 1)),
+        Err(Ok(Error::PlanFeeBpsTooHigh))
+    );
+    assert_eq!(client.plan_fee_bps(&id), Some(250));
+}
+
+#[test]
+fn set_plan_fee_bps_rejects_another_merchant_and_a_missing_plan() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+
+    assert_eq!(
+        client.try_set_plan_fee_bps(&Address::generate(&env), &id, &Some(50)),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_fee_bps(&merchant, &(id + 1), &Some(50)),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(
+        client.try_plan_fee_bps(&(id + 1)),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.plan_fee_bps(&id), None);
+}
+
+#[test]
+fn set_plan_fee_bps_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_fee_bps(&merchant, &id, &Some(50))
+        .is_err());
+    assert_eq!(client.plan_fee_bps(&id), None);
+}
+
+#[test]
+fn create_plans_can_publish_a_plan_with_a_fee_override() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let mut params = batch_plan(&env, &token, 1_000, "Promo Plan");
+    params.fee_bps = Some(250);
+    let ids = client.create_plans(&merchant, &soroban_sdk::vec![&env, params]);
+    let plan_id = ids.get_unchecked(0);
+    // Read the events before another call replaces the event log.
+    let events = env.events().all().filter_by_contract(&client.address);
+    assert!(events.events().contains(
+        &PlanFeeBpsSet {
+            merchant: merchant.clone(),
+            plan_id,
+            fee_bps: Some(250),
+        }
+        .to_xdr(&env, &client.address)
+    ));
+    assert_eq!(client.plan_fee_bps(&plan_id), Some(250));
+
+    let mut bad = batch_plan(&env, &token, 1_000, "Too High");
+    bad.fee_bps = Some(MAX_FEE_BPS + 1);
+    assert_eq!(
+        client.try_create_plans(&merchant, &soroban_sdk::vec![&env, bad]),
+        Err(Ok(Error::PlanFeeBpsTooHigh))
+    );
+    assert_eq!(client.next_plan_id(), 2);
+}
+
+#[test]
+fn delete_plan_removes_a_fee_override() {
+    let (env, client, _) = setup();
+    client.set_subscription_contract(&env.register(SubscriptionStub, ()));
+    let merchant = Address::generate(&env);
+    let id = publish(&env, &client, &merchant, false);
+    client.set_plan_fee_bps(&merchant, &id, &Some(250));
+    client.delete_plan(&merchant, &id);
+    assert_eq!(client.try_plan_fee_bps(&id), Err(Ok(Error::PlanNotFound)));
+}
+
 // Merchant-set seat cap (#214). The subscription contract enforces it; its
 // tests cover the sign-up side.
 
@@ -8235,4 +8706,1266 @@ fn the_seat_cap_follows_the_plan_to_its_new_owner() {
     );
     client.set_plan_max_subscribers(&new_owner, &id, &9);
     assert_eq!(client.get_plan(&id).max_subscribers, 9);
+}
+
+// ---------------------------------------------------------------- #470
+// Plan templates: a merchant supplies only a token and a price.
+
+const DAY: u64 = 86_400;
+
+#[test]
+fn a_new_registry_has_monthly_quarterly_and_annual_templates() {
+    let (env, client, _admin) = setup();
+    for (id, name, days) in [
+        (TEMPLATE_MONTHLY, "Monthly", 30),
+        (TEMPLATE_QUARTERLY, "Quarterly", 90),
+        (TEMPLATE_ANNUAL, "Annual", 365),
+    ] {
+        let template = client.get_plan_template(&id);
+        assert_eq!(template.id, id);
+        assert_eq!(template.name, String::from_str(&env, name));
+        assert_eq!(template.period, days * DAY);
+        assert_eq!(template.keeper_bps, 0);
+    }
+    assert_eq!(client.next_plan_template_id(), 4);
+}
+
+#[test]
+fn a_plan_from_a_template_equals_the_same_plan_published_by_hand() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let template = client.get_plan_template(&TEMPLATE_QUARTERLY);
+
+    let from_template =
+        client.create_plan_from_template(&merchant, &TEMPLATE_QUARTERLY, &token, &5_000);
+    let by_hand = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &5_000,
+        &template.period,
+        &template.name,
+        &template.description,
+        &template.keeper_bps,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+
+    let plan = client.get_plan(&from_template);
+    assert_eq!(plan.period, 90 * DAY);
+    assert_eq!(plan.amount, 5_000);
+    assert_eq!(plan.payout, merchant);
+    let mut expected = client.get_plan(&by_hand);
+    expected.id = from_template;
+    assert_eq!(plan, expected);
+    assert_eq!(
+        client.merchant_plans(&merchant, &0, &10),
+        soroban_sdk::vec![&env, from_template, by_hand]
+    );
+    assert_eq!(
+        client.token_plans(&token, &0, &10),
+        soroban_sdk::vec![&env, from_template, by_hand]
+    );
+}
+
+#[test]
+fn an_admin_template_carries_its_terms_into_the_plan() {
+    let (env, client, admin) = setup();
+    let name = String::from_str(&env, "Weekly");
+    let description = String::from_str(&env, "Billed every 7 days");
+
+    let id = client.create_plan_template(&name, &description, &(7 * DAY), &50);
+    let event = PlanTemplateCreated {
+        admin,
+        template_id: id,
+        name: name.clone(),
+        description: description.clone(),
+        period: 7 * DAY,
+        keeper_bps: 50,
+    };
+    assert_eq!(
+        env.events().all().events().last().unwrap(),
+        &event.to_xdr(&env, &client.address)
+    );
+    assert_eq!(id, 4);
+    assert_eq!(client.next_plan_template_id(), 5);
+
+    let merchant = Address::generate(&env);
+    let plan_id =
+        client.create_plan_from_template(&merchant, &id, &Address::generate(&env), &1_000);
+    let plan = client.get_plan(&plan_id);
+    assert_eq!(plan.name, name);
+    assert_eq!(plan.description, description);
+    assert_eq!(plan.period, 7 * DAY);
+    assert_eq!(plan.keeper_bps, 50);
+}
+
+#[test]
+fn templates_are_unchanged_by_later_templates_and_plan_edits() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let before = client.get_plan_template(&TEMPLATE_MONTHLY);
+
+    let plan_id = client.create_plan_from_template(
+        &merchant,
+        &TEMPLATE_MONTHLY,
+        &Address::generate(&env),
+        &1_000,
+    );
+    client.set_plan_name(&merchant, &plan_id, &String::from_str(&env, "Pro"));
+    // The same name again gets a new ID instead of replacing the original.
+    let second = client.create_plan_template(&before.name, &before.description, &DAY, &0);
+
+    assert_ne!(second, TEMPLATE_MONTHLY);
+    assert_eq!(client.get_plan_template(&TEMPLATE_MONTHLY), before);
+}
+
+#[test]
+fn create_plan_from_template_rejects_an_unknown_template_and_bad_terms() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+
+    for id in [0, 4] {
+        assert_eq!(
+            client.try_create_plan_from_template(&merchant, &id, &token, &1_000),
+            Err(Ok(Error::TemplateNotFound))
+        );
+        assert_eq!(
+            client.try_get_plan_template(&id),
+            Err(Ok(Error::TemplateNotFound))
+        );
+    }
+    assert_eq!(
+        client.try_create_plan_from_template(&merchant, &TEMPLATE_MONTHLY, &token, &0),
+        Err(Ok(Error::InvalidAmount))
+    );
+    assert_eq!(
+        client.try_create_plan_from_template(
+            &merchant,
+            &TEMPLATE_MONTHLY,
+            &token,
+            &(MIN_CHARGE_AMOUNT - 1)
+        ),
+        Err(Ok(Error::AmountTooLow))
+    );
+    assert_eq!(
+        client.try_create_plan_from_template(&merchant, &TEMPLATE_MONTHLY, &client.address, &1_000),
+        Err(Ok(Error::InvalidToken))
+    );
+    assert_eq!(client.next_plan_id(), 1);
+}
+
+#[test]
+fn create_plan_template_rejects_invalid_terms_without_using_an_id() {
+    let (env, client, _admin) = setup();
+    let ok = String::from_str(&env, "ok");
+    let long = |len: u32| String::from_str(&env, &"x".repeat(len as usize));
+
+    assert_eq!(
+        client.try_create_plan_template(&long(MAX_NAME_LEN + 1), &ok, &DAY, &0),
+        Err(Ok(Error::NameTooLong))
+    );
+    assert_eq!(
+        client.try_create_plan_template(&ok, &long(MAX_DESCRIPTION_LEN + 1), &DAY, &0),
+        Err(Ok(Error::DescriptionTooLong))
+    );
+    assert_eq!(
+        client.try_create_plan_template(&ok, &ok, &(MIN_PERIOD - 1), &0),
+        Err(Ok(Error::InvalidPeriod))
+    );
+    assert_eq!(
+        client.try_create_plan_template(&ok, &ok, &DAY, &(MAX_KEEPER_BPS + 1)),
+        Err(Ok(Error::KeeperBpsTooHigh))
+    );
+    env.as_contract(&client.address, || {
+        env.storage()
+            .instance()
+            .set(&DataKey::NextPlanTemplateId, &u64::MAX);
+    });
+    assert_eq!(
+        client.try_create_plan_template(&ok, &ok, &DAY, &0),
+        Err(Ok(Error::TemplateIdOverflow))
+    );
+    assert_eq!(client.next_plan_template_id(), u64::MAX);
+}
+
+#[test]
+fn a_registry_upgraded_without_templates_numbers_them_from_one() {
+    let (env, client, _admin) = setup();
+    // What a registry deployed before #470 has in storage: no template keys.
+    env.as_contract(&client.address, || {
+        env.storage()
+            .instance()
+            .remove(&DataKey::NextPlanTemplateId);
+        for id in [TEMPLATE_MONTHLY, TEMPLATE_QUARTERLY, TEMPLATE_ANNUAL] {
+            env.storage()
+                .persistent()
+                .remove(&DataKey::PlanTemplate(id));
+        }
+    });
+    assert_eq!(client.next_plan_template_id(), 1);
+    let text = String::from_str(&env, "Monthly");
+    assert_eq!(
+        client.create_plan_template(&text, &text, &(30 * DAY), &0),
+        TEMPLATE_MONTHLY
+    );
+}
+
+#[test]
+fn create_plan_template_requires_admin_auth() {
+    let (env, client, _admin) = setup();
+    let text = String::from_str(&env, "Weekly");
+    let intruder = Address::generate(&env);
+    env.mock_auths(&[MockAuth {
+        address: &intruder,
+        invoke: &MockAuthInvoke {
+            contract: &client.address,
+            fn_name: "create_plan_template",
+            args: (&text, &text, 7 * DAY, 0u32).into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(client
+        .try_create_plan_template(&text, &text, &(7 * DAY), &0)
+        .is_err());
+    assert_eq!(client.next_plan_template_id(), 4);
+}
+
+#[test]
+fn create_plan_from_template_requires_merchant_auth() {
+    let (env, client, admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    // Not even the admin that owns the templates can publish for a merchant.
+    let authorize = |signer: &Address| {
+        env.mock_auths(&[MockAuth {
+            address: signer,
+            invoke: &MockAuthInvoke {
+                contract: &client.address,
+                fn_name: "create_plan_from_template",
+                args: (&merchant, TEMPLATE_MONTHLY, &token, 1_000i128).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        client.try_create_plan_from_template(&merchant, &TEMPLATE_MONTHLY, &token, &1_000)
+    };
+    assert!(authorize(&admin).is_err());
+    assert_eq!(client.merchant_plan_count(&merchant), 0);
+    assert_eq!(authorize(&merchant), Ok(Ok(1)));
+}
+
+// ---------------------------------------------------------------------------
+// Unauthenticated-call sweep (#449)
+// ---------------------------------------------------------------------------
+
+/// Reads: no signature, nothing to sweep.
+const REGISTRY_PERMISSIONLESS: &[&str] = &[
+    "__constructor",
+    "admin",
+    "get_plan",
+    "health",
+    "list_plans",
+    "list_plans_by_token",
+    "merchant_plan_count",
+    "merchant_plan_listings",
+    "merchant_plans",
+    "next_plan_id",
+    "plan_charge_terms",
+    "plan_charges_paused",
+    "plan_grace_period",
+    "plan_minimum_commitment",
+    "plan_paused",
+    "pre_charge_notice_ledgers",
+    "profile",
+    "token_plan_count",
+    "token_plan_listings",
+    "token_plans",
+    "upgrade_history",
+    "version",
+    "get_plan_template",
+    "next_plan_template_id",
+    "plan_tags",
+    "list_plans_by_tag",
+    "plan_trial_period",
+    "plan_setup_fee",
+    "plan_fee_bps",
+    "plan_expiry_ledger",
+    "plan_expired",
+    "plan_activation_ledger",
+    "plan_activated",
+    "plan_metadata",
+    "plan_tombstone",        // view (#218)
+    "estimate_storage_cost", // pure view (#487)
+];
+
+/// Every `pub fn` inside the `#[contractimpl]` block, minus the
+/// permissionless ones. Parsed from the contract's own source so an entry
+/// point added to `lib.rs` is picked up with no test change (#449).
+fn mutating_entry_points(
+    source: &str,
+    permissionless: &[&str],
+) -> std::vec::Vec<std::string::String> {
+    let mut names = std::vec::Vec::new();
+    let mut in_impl = false;
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed == "#[contractimpl]" {
+            in_impl = true;
+            continue;
+        }
+        if !in_impl {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("pub fn ") {
+            if let Some(name) = rest.split('(').next() {
+                let name = name.trim();
+                if !name.is_empty()
+                    && !permissionless.contains(&name)
+                    && !names.iter().any(|seen: &std::string::String| seen == name)
+                {
+                    names.push(std::string::String::from(name));
+                }
+            }
+        }
+    }
+    names
+}
+
+/// Assert the sweep's case list matches the contract source exactly.
+fn assert_sweep_matches_source(
+    contract: &str,
+    source: &str,
+    permissionless: &[&str],
+    covered: &[&str],
+) {
+    for name in mutating_entry_points(source, permissionless) {
+        assert!(
+            covered.contains(&name.as_str()),
+            "{contract}: `{name}` is a mutating entry point with no unauthenticated-call case. \
+             Add it to the sweep, or to the permissionless allowlist if it needs no auth."
+        );
+    }
+    for name in covered {
+        assert!(
+            source.contains(&std::format!("pub fn {name}(")),
+            "{contract}: the sweep covers `{name}`, which no longer exists in lib.rs"
+        );
+    }
+}
+
+/// Every mutating entry point must be rejected by the host when no
+/// authorization is supplied, rather than evaluated and turned down by
+/// contract logic (#449).
+#[test]
+fn every_mutating_entry_point_rejects_an_unauthenticated_call() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let stranger = Address::generate(&env);
+    let wasm_hash = soroban_sdk::BytesN::from_array(&env, &[0u8; 32]);
+
+    let plan_id = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &1_000,
+        &2_592_000,
+        &String::from_str(&env, "Pro Monthly"),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    let successor_id = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &2_000,
+        &2_592_000,
+        &String::from_str(&env, "Pro Annual"),
+        &String::from_str(&env, ""),
+        &0,
+        &Symbol::new(&env, ""),
+        &String::from_str(&env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+
+    let mut covered: std::vec::Vec<&'static str> = std::vec::Vec::new();
+    macro_rules! rejected {
+        ($name:literal, $call:expr) => {{
+            assert!(
+                matches!($call, Err(Err(_))),
+                concat!(
+                    $name,
+                    ": an unauthenticated call was not rejected by the host"
+                )
+            );
+            covered.push($name);
+        }};
+    }
+
+    env.mock_auths(&[]);
+
+    rejected!(
+        "create_plan",
+        client.try_create_plan(
+            &merchant,
+            &soroban_sdk::vec![&env, token.clone()],
+            &1_000,
+            &2_592_000,
+            &String::from_str(&env, "Another"),
+            &String::from_str(&env, ""),
+            &0,
+            &Symbol::new(&env, ""),
+            &String::from_str(&env, ""),
+            &0u64,
+            &0u32,
+            &None::<Address>,
+            &0u32,
+            &None::<u32>,
+        )
+    );
+    rejected!(
+        "create_plans",
+        client.try_create_plans(
+            &merchant,
+            &soroban_sdk::vec![&env, batch_plan(&env, &token, 1_000, "Batched")]
+        )
+    );
+    rejected!(
+        "set_plan_name",
+        client.try_set_plan_name(&merchant, &plan_id, &String::from_str(&env, "Renamed"))
+    );
+    rejected!(
+        "set_plan_active",
+        client.try_set_plan_active(&merchant, &plan_id, &false)
+    );
+    rejected!(
+        "set_plan_paused",
+        client.try_set_plan_paused(&merchant, &plan_id, &true)
+    );
+    rejected!(
+        "soft_delete_plan",
+        client.try_soft_delete_plan(&merchant, &plan_id, &String::from_str(&env, "superseded"))
+    );
+    rejected!(
+        "set_plan_charges_paused",
+        client.try_set_plan_charges_paused(&merchant, &plan_id, &true)
+    );
+    rejected!(
+        "set_plan_grace_period",
+        client.try_set_plan_grace_period(&merchant, &plan_id, &86_400)
+    );
+    rejected!(
+        "set_plan_minimum_commitment",
+        client.try_set_plan_minimum_commitment(&merchant, &plan_id, &3)
+    );
+    rejected!(
+        "set_plan_partial_charge",
+        client.try_set_plan_partial_charge(&merchant, &plan_id, &true)
+    );
+    rejected!(
+        "set_plan_pre_charge_notice",
+        client.try_set_plan_pre_charge_notice(&merchant, &plan_id, &17_280)
+    );
+    rejected!(
+        "set_plan_categories",
+        client.try_set_plan_categories(
+            &merchant,
+            &plan_id,
+            &soroban_sdk::vec![&env, String::from_str(&env, "saas")]
+        )
+    );
+    rejected!(
+        "set_successor",
+        client.try_set_successor(&merchant, &plan_id, &successor_id)
+    );
+    rejected!(
+        "set_profile",
+        client.try_set_profile(
+            &merchant,
+            &String::from_str(&env, "Acme"),
+            &String::from_str(&env, "https://acme.test")
+        )
+    );
+    rejected!("delete_plan", client.try_delete_plan(&merchant, &plan_id));
+    rejected!(
+        "deactivate_page",
+        client.try_deactivate_page(&merchant, &0, &10)
+    );
+    rejected!(
+        "propose_plan_owner",
+        client.try_propose_plan_owner(&merchant, &plan_id, &stranger)
+    );
+    rejected!(
+        "accept_plan_owner",
+        client.try_accept_plan_owner(&stranger, &plan_id)
+    );
+    rejected!(
+        "set_subscription_contract",
+        client.try_set_subscription_contract(&stranger)
+    );
+    rejected!("propose_admin", client.try_propose_admin(&stranger));
+    rejected!("accept_admin", client.try_accept_admin(&stranger));
+    rejected!("upgrade_wasm", client.try_upgrade_wasm(&wasm_hash));
+
+    // Entry points main added after this sweep was written: #470 templates,
+    // #434 tags, #214 subscriber caps, #217 trial and setup fee, #475
+    // expiry, #474 metadata, #476 merchant handover.
+    rejected!(
+        "create_plan_template",
+        client.try_create_plan_template(
+            &String::from_str(&env, "Monthly"),
+            &String::from_str(&env, ""),
+            &2_592_000,
+            &0
+        )
+    );
+    rejected!(
+        "create_plan_from_template",
+        client.try_create_plan_from_template(&merchant, &1, &token, &1_000)
+    );
+    rejected!(
+        "set_plan_tags",
+        client.try_set_plan_tags(
+            &merchant,
+            &plan_id,
+            &soroban_sdk::vec![&env, String::from_str(&env, "saas")]
+        )
+    );
+    rejected!(
+        "set_plan_max_subscribers",
+        client.try_set_plan_max_subscribers(&merchant, &plan_id, &10)
+    );
+    rejected!(
+        "set_plan_trial_period",
+        client.try_set_plan_trial_period(&merchant, &plan_id, &0)
+    );
+    rejected!(
+        "set_plan_setup_fee",
+        client.try_set_plan_setup_fee(&merchant, &plan_id, &0)
+    );
+    rejected!(
+        "set_plan_fee_bps",
+        client.try_set_plan_fee_bps(&merchant, &plan_id, &Some(50u32))
+    );
+    rejected!(
+        "set_plan_expiry",
+        client.try_set_plan_expiry(&merchant, &plan_id, &None::<u32>)
+    );
+    rejected!(
+        "set_plan_activation_ledger",
+        client.try_set_plan_activation_ledger(&merchant, &plan_id, &None::<u32>)
+    );
+    rejected!(
+        "set_plan_metadata",
+        client.try_set_plan_metadata(
+            &merchant,
+            &plan_id,
+            &PlanMetadata {
+                name_hash: None,
+                description_hash: None,
+                image_hash: None,
+            }
+        )
+    );
+    rejected!(
+        "propose_merchant_owner",
+        client.try_propose_merchant_owner(&merchant, &stranger)
+    );
+    rejected!(
+        "accept_merchant_owner",
+        client.try_accept_merchant_owner(&merchant, &stranger, &0, &10)
+    );
+
+    assert_sweep_matches_source(
+        "plan-registry",
+        include_str!("lib.rs"),
+        REGISTRY_PERMISSIONLESS,
+        &covered,
+    );
+
+    // Sanity: the sweep really did change nothing.
+    env.mock_all_auths();
+    assert_eq!(
+        client.get_plan(&plan_id).name,
+        String::from_str(&env, "Pro Monthly")
+    );
+}
+
+// ---------------------------------------------------------------------------
+// #232: fuzz authorization with absent and unrelated signers.
+// ---------------------------------------------------------------------------
+
+/// Configure mock auth so only `signer` signs the exact root invocation.
+fn only_signer<T>(env: &Env, signer: &Address, contract: &Address, fn_name: &str, args: T)
+where
+    T: IntoVal<Env, soroban_sdk::Vec<soroban_sdk::Val>>,
+{
+    env.mock_auths(&[MockAuth {
+        address: signer,
+        invoke: &MockAuthInvoke {
+            contract,
+            fn_name,
+            args: args.into_val(env),
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+/// Same as `only_signer` for invocations with more arguments than a tuple
+/// can carry (`create_plan` takes fourteen).
+fn only_signer_vec(
+    env: &Env,
+    signer: &Address,
+    contract: &Address,
+    fn_name: &str,
+    args: soroban_sdk::Vec<soroban_sdk::Val>,
+) {
+    env.mock_auths(&[MockAuth {
+        address: signer,
+        invoke: &MockAuthInvoke {
+            contract,
+            fn_name,
+            args,
+            sub_invokes: &[],
+        },
+    }]);
+}
+
+macro_rules! expect_rejected {
+    ($label:literal, $call:expr) => {
+        assert!(
+            $call.is_err(),
+            concat!($label, " accepted an unauthorized call")
+        );
+    };
+}
+
+/// Every mutating entry point rejects both calls with no auth at all and
+/// calls signed only by an unrelated account, in a deterministic seeded order
+/// over several unrelated signers.
+#[test]
+fn fuzz_mutating_functions_reject_absent_and_wrong_signers() {
+    let (env, client, _admin) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let name = String::from_str(&env, "Pro Monthly");
+    let empty = String::from_str(&env, "");
+    let symbol = Symbol::new(&env, "");
+
+    let plan_id = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &1_000,
+        &2_592_000,
+        &name,
+        &empty,
+        &0,
+        &symbol,
+        &empty,
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+    let successor = client.create_plan(
+        &merchant,
+        &soroban_sdk::vec![&env, token.clone()],
+        &1_000,
+        &2_592_000,
+        &String::from_str(&env, "Replacement"),
+        &empty,
+        &0,
+        &symbol,
+        &empty,
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    );
+
+    let new_owner = Address::generate(&env);
+    client.propose_plan_owner(&merchant, &plan_id, &new_owner);
+    let next_admin = Address::generate(&env);
+    client.propose_admin(&next_admin);
+    let wasm_hash = env.deployer().upload_contract_wasm(UPGRADE_WASM);
+
+    let categories = soroban_sdk::vec![&env, String::from_str(&env, "saas")];
+    let plans = soroban_sdk::vec![&env, batch_plan(&env, &token, 1_000, "Batch")];
+    let new_subscription = Address::generate(&env);
+    let accepted_tokens = soroban_sdk::vec![&env, token.clone()];
+    let create_plan_args = soroban_sdk::vec![
+        &env,
+        merchant.clone().into_val(&env),
+        accepted_tokens.clone().into_val(&env),
+        1_000i128.into_val(&env),
+        2_592_000u64.into_val(&env),
+        name.clone().into_val(&env),
+        empty.clone().into_val(&env),
+        0u32.into_val(&env),
+        symbol.into_val(&env),
+        empty.clone().into_val(&env),
+        0u64.into_val(&env),
+        0u32.into_val(&env),
+        None::<Address>.into_val(&env),
+        0u32.into_val(&env),
+        None::<u32>.into_val(&env),
+    ];
+
+    let mut seed = 0x0232_91a0_5eed_0001_u64;
+    let witnesses = [
+        Address::generate(&env),
+        Address::generate(&env),
+        Address::generate(&env),
+    ];
+
+    for _pass in 0..3 {
+        let pick = usize::try_from(next_fuzz_u64(&mut seed)).unwrap();
+        let wrong = &witnesses[pick % witnesses.len()];
+
+        // -- merchant plan creation: signs for itself -------------------------
+        env.set_auths(&[]);
+        expect_rejected!(
+            "create_plan",
+            client.try_create_plan(
+                &merchant,
+                &accepted_tokens,
+                &1_000,
+                &2_592_000,
+                &name,
+                &empty,
+                &0,
+                &symbol,
+                &empty,
+                &0u64,
+                &0u32,
+                &None::<Address>,
+                &0u32,
+                &None::<u32>,
+            )
+        );
+        only_signer_vec(
+            &env,
+            wrong,
+            &client.address,
+            "create_plan",
+            create_plan_args.clone(),
+        );
+        expect_rejected!(
+            "create_plan (wrong signer)",
+            client.try_create_plan(
+                &merchant,
+                &accepted_tokens,
+                &1_000,
+                &2_592_000,
+                &name,
+                &empty,
+                &0,
+                &symbol,
+                &empty,
+                &0u64,
+                &0u32,
+                &None::<Address>,
+                &0u32,
+                &None::<u32>,
+            )
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!("create_plans", client.try_create_plans(&merchant, &plans));
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "create_plans",
+            (&merchant, &plans),
+        );
+        expect_rejected!(
+            "create_plans (wrong signer)",
+            client.try_create_plans(&merchant, &plans)
+        );
+
+        // -- merchant plan edits: must own the plan ---------------------------
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_name",
+            client.try_set_plan_name(&merchant, &plan_id, &name)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_name",
+            (&merchant, &plan_id, &name),
+        );
+        expect_rejected!(
+            "set_plan_name (wrong signer)",
+            client.try_set_plan_name(&merchant, &plan_id, &name)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_name (unrelated signer)",
+            client.try_set_plan_name(wrong, &plan_id, &name)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_categories",
+            client.try_set_plan_categories(&merchant, &plan_id, &categories)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_categories",
+            (&merchant, &plan_id, &categories),
+        );
+        expect_rejected!(
+            "set_plan_categories (wrong signer)",
+            client.try_set_plan_categories(&merchant, &plan_id, &categories)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_categories (unrelated signer)",
+            client.try_set_plan_categories(wrong, &plan_id, &categories)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_partial_charge",
+            client.try_set_plan_partial_charge(&merchant, &plan_id, &true)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_partial_charge",
+            (&merchant, &plan_id, &true),
+        );
+        expect_rejected!(
+            "set_plan_partial_charge (wrong signer)",
+            client.try_set_plan_partial_charge(&merchant, &plan_id, &true)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_partial_charge (unrelated signer)",
+            client.try_set_plan_partial_charge(wrong, &plan_id, &true)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!("delete_plan", client.try_delete_plan(&merchant, &plan_id));
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "delete_plan",
+            (&merchant, &plan_id),
+        );
+        expect_rejected!(
+            "delete_plan (wrong signer)",
+            client.try_delete_plan(&merchant, &plan_id)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "delete_plan (unrelated signer)",
+            client.try_delete_plan(wrong, &plan_id)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_active",
+            client.try_set_plan_active(&merchant, &plan_id, &false)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_active",
+            (&merchant, &plan_id, &false),
+        );
+        expect_rejected!(
+            "set_plan_active (wrong signer)",
+            client.try_set_plan_active(&merchant, &plan_id, &false)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_active (unrelated signer)",
+            client.try_set_plan_active(wrong, &plan_id, &false)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_charges_paused",
+            client.try_set_plan_charges_paused(&merchant, &plan_id, &true)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_charges_paused",
+            (&merchant, &plan_id, &true),
+        );
+        expect_rejected!(
+            "set_plan_charges_paused (wrong signer)",
+            client.try_set_plan_charges_paused(&merchant, &plan_id, &true)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_charges_paused (unrelated signer)",
+            client.try_set_plan_charges_paused(wrong, &plan_id, &true)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_paused",
+            client.try_set_plan_paused(&merchant, &plan_id, &true)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_paused",
+            (&merchant, &plan_id, &true),
+        );
+        expect_rejected!(
+            "set_plan_paused (wrong signer)",
+            client.try_set_plan_paused(&merchant, &plan_id, &true)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_paused (unrelated signer)",
+            client.try_set_plan_paused(wrong, &plan_id, &true)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_grace_period",
+            client.try_set_plan_grace_period(&merchant, &plan_id, &3_600u64)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_grace_period",
+            (&merchant, &plan_id, &3_600u64),
+        );
+        expect_rejected!(
+            "set_plan_grace_period (wrong signer)",
+            client.try_set_plan_grace_period(&merchant, &plan_id, &3_600u64)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_grace_period (unrelated signer)",
+            client.try_set_plan_grace_period(wrong, &plan_id, &3_600u64)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_pre_charge_notice",
+            client.try_set_plan_pre_charge_notice(&merchant, &plan_id, &10u32)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_pre_charge_notice",
+            (&merchant, &plan_id, &10u32),
+        );
+        expect_rejected!(
+            "set_plan_pre_charge_notice (wrong signer)",
+            client.try_set_plan_pre_charge_notice(&merchant, &plan_id, &10u32)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_pre_charge_notice (unrelated signer)",
+            client.try_set_plan_pre_charge_notice(wrong, &plan_id, &10u32)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_plan_minimum_commitment",
+            client.try_set_plan_minimum_commitment(&merchant, &plan_id, &1u32)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_plan_minimum_commitment",
+            (&merchant, &plan_id, &1u32),
+        );
+        expect_rejected!(
+            "set_plan_minimum_commitment (wrong signer)",
+            client.try_set_plan_minimum_commitment(&merchant, &plan_id, &1u32)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_plan_minimum_commitment (unrelated signer)",
+            client.try_set_plan_minimum_commitment(wrong, &plan_id, &1u32)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_successor",
+            client.try_set_successor(&merchant, &plan_id, &successor)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_successor",
+            (&merchant, &plan_id, &successor),
+        );
+        expect_rejected!(
+            "set_successor (wrong signer)",
+            client.try_set_successor(&merchant, &plan_id, &successor)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "set_successor (unrelated signer)",
+            client.try_set_successor(wrong, &plan_id, &successor)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_profile",
+            client.try_set_profile(&merchant, &name, &empty)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_profile",
+            (&merchant, &name, &empty),
+        );
+        expect_rejected!(
+            "set_profile (wrong signer)",
+            client.try_set_profile(&merchant, &name, &empty)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "deactivate_page",
+            client.try_deactivate_page(&merchant, &0u32, &10u32)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "deactivate_page",
+            (&merchant, &0u32, &10u32),
+        );
+        expect_rejected!(
+            "deactivate_page (wrong signer)",
+            client.try_deactivate_page(&merchant, &0u32, &10u32)
+        );
+
+        // -- plan ownership transfer ------------------------------------------
+        env.set_auths(&[]);
+        expect_rejected!(
+            "propose_plan_owner",
+            client.try_propose_plan_owner(&merchant, &plan_id, &new_owner)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "propose_plan_owner",
+            (&merchant, &plan_id, &new_owner),
+        );
+        expect_rejected!(
+            "propose_plan_owner (wrong signer)",
+            client.try_propose_plan_owner(&merchant, &plan_id, &new_owner)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "propose_plan_owner (unrelated signer)",
+            client.try_propose_plan_owner(wrong, &plan_id, &new_owner)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!(
+            "accept_plan_owner",
+            client.try_accept_plan_owner(&new_owner, &plan_id)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "accept_plan_owner",
+            (&new_owner, &plan_id),
+        );
+        expect_rejected!(
+            "accept_plan_owner (wrong signer)",
+            client.try_accept_plan_owner(&new_owner, &plan_id)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "accept_plan_owner (unrelated signer)",
+            client.try_accept_plan_owner(wrong, &plan_id)
+        );
+
+        // -- admin functions ---------------------------------------------------
+        env.set_auths(&[]);
+        expect_rejected!(
+            "set_subscription_contract",
+            client.try_set_subscription_contract(&new_subscription)
+        );
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "set_subscription_contract",
+            (&new_subscription,),
+        );
+        expect_rejected!(
+            "set_subscription_contract (wrong signer)",
+            client.try_set_subscription_contract(&new_subscription)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!("propose_admin", client.try_propose_admin(&next_admin));
+        only_signer(
+            &env,
+            wrong,
+            &client.address,
+            "propose_admin",
+            (&next_admin,),
+        );
+        expect_rejected!(
+            "propose_admin (wrong signer)",
+            client.try_propose_admin(&next_admin)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!("accept_admin", client.try_accept_admin(&next_admin));
+        only_signer(&env, wrong, &client.address, "accept_admin", (&next_admin,));
+        expect_rejected!(
+            "accept_admin (wrong signer)",
+            client.try_accept_admin(&next_admin)
+        );
+        env.mock_all_auths();
+        expect_rejected!(
+            "accept_admin (unrelated signer)",
+            client.try_accept_admin(wrong)
+        );
+
+        env.set_auths(&[]);
+        expect_rejected!("upgrade_wasm", client.try_upgrade_wasm(&wasm_hash));
+        only_signer(&env, wrong, &client.address, "upgrade_wasm", (&wasm_hash,));
+        expect_rejected!(
+            "upgrade_wasm (wrong signer)",
+            client.try_upgrade_wasm(&wasm_hash)
+        );
+    }
+}
+
+#[test]
+fn set_plan_activation_ledger_schedules_moves_and_clears() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let activation = env.ledger().sequence() + 1_000;
+
+    assert_eq!(client.plan_activation_ledger(&id), None);
+    assert!(client.plan_activated(&id));
+
+    client.set_plan_activation_ledger(&merchant, &id, &Some(activation));
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        std::vec![PlanActivationSet {
+            merchant: merchant.clone(),
+            plan_id: id,
+            activation_ledger: Some(activation),
+        }
+        .to_xdr(&env, &client.address)]
+    );
+    assert_eq!(client.plan_activation_ledger(&id), Some(activation));
+    assert!(!client.plan_activated(&id));
+
+    // At the activation ledger the plan is open; one ledger earlier it is not.
+    env.ledger().set_sequence_number(activation);
+    assert!(client.plan_activated(&id));
+    env.ledger().set_sequence_number(activation - 1);
+    assert!(!client.plan_activated(&id));
+
+    // Moving it later, then clearing it, both take effect at once.
+    env.ledger().set_sequence_number(100);
+    client.set_plan_activation_ledger(&merchant, &id, &Some(200));
+    assert_eq!(client.plan_activation_ledger(&id), Some(200));
+    client.set_plan_activation_ledger(&merchant, &id, &None);
+    assert_eq!(client.plan_activation_ledger(&id), None);
+    assert!(client.plan_activated(&id));
+}
+
+#[test]
+fn set_plan_activation_ledger_rejects_a_ledger_that_is_not_in_the_future() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    env.ledger().set_sequence_number(100);
+
+    for activation in [99, 100] {
+        assert_eq!(
+            client.try_set_plan_activation_ledger(&merchant, &id, &Some(activation)),
+            Err(Ok(Error::InvalidActivationLedger)),
+            "activation {activation} at sequence 100 should be rejected"
+        );
+    }
+    assert_eq!(client.plan_activation_ledger(&id), None);
+    client.set_plan_activation_ledger(&merchant, &id, &Some(101));
+    assert_eq!(client.plan_activation_ledger(&id), Some(101));
+}
+
+#[test]
+fn only_the_plan_owner_can_set_the_activation_ledger() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let other = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let activation = env.ledger().sequence() + 100;
+
+    assert_eq!(
+        client.try_set_plan_activation_ledger(&other, &id, &Some(activation)),
+        Err(Ok(Error::NotPlanOwner))
+    );
+    assert_eq!(
+        client.try_set_plan_activation_ledger(&merchant, &999, &Some(activation)),
+        Err(Ok(Error::PlanNotFound))
+    );
+    assert_eq!(client.plan_activation_ledger(&id), None);
+}
+
+#[test]
+fn set_plan_activation_ledger_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let token = Address::generate(&env);
+    let id = create_test_plan(&env, &client, &merchant, &token);
+    let activation = env.ledger().sequence() + 100;
+
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_activation_ledger(&merchant, &id, &Some(activation))
+        .is_err());
+    env.mock_all_auths();
+    assert_eq!(client.plan_activation_ledger(&id), None);
 }

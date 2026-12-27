@@ -3,16 +3,16 @@
   "network_limit_bytes": 131072,
   "contracts": {
     "payflow_plan_registry": {
-      "max_bytes": 93184,
-      "reason": "Baseline: 87,925 bytes measured in CI (ubuntu-24.04) 2026-12-25 after the subscriber-cap, plan-tags and split-storage merges + ~5%, rounded up to the next KiB."
+      "max_bytes": 112640,
+      "reason": "106,641 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main (plan activation #216, plan soft-delete #541 and plan versioning) and adding the per-plan fee override (#224): set_plan_fee_bps, plan_fee_bps, the PlanFeeBpsSet event and batch fee_bps validation. Plus ~5%, rounded up to the next KiB. Still under the 131,072-byte network limit."
     },
     "payflow_subscription": {
-      "max_bytes": 162816,
-      "reason": "Baseline: 162,733 bytes measured in CI (ubuntu-24.04) 2026-12-25, rounded up to the next KiB with no growth allowance: it is already over the 131,072-byte network limit and cannot be deployed until it shrinks. Lower this to 131072 or less once it does."
+      "max_bytes": 183296,
+      "reason": "174,364 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main and adding the per-plan fee override read at sign-up (#224), MandateExpiring (#486) and estimate_storage_cost (#487). Plus ~5%, rounded up to the next KiB. It is still over the 131,072-byte network limit and cannot be deployed until it shrinks; lower this to 131072 or less once it does."
     },
     "payflow_vault": {
-      "max_bytes": 87040,
-      "reason": "Baseline: 82,704 bytes measured in CI (ubuntu-24.04) 2026-12-25 after the committed-vs-free-balance and emergency-pause merges + ~5%, rounded up to the next KiB."
+      "max_bytes": 102400,
+      "reason": "97,227 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main (social recovery #506 and vault balance changes) and adding estimate_storage_cost (#487) + ~5%, rounded up to the next KiB. Still well under the 131,072-byte network limit."
     }
   }
 }

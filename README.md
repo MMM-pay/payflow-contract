@@ -1,5 +1,6 @@
 <h1 align="center">Payflow — Contracts</h1>
 
+
 <p align="center">
   <strong>Pull-based recurring payments for Stellar.</strong><br/>
   Soroban contracts that let a merchant charge a subscriber on a schedule,
@@ -95,8 +96,10 @@ subscriber pays.
   vault in one burst. `next_charge` advances to `now + period`, not
   `next_charge + period`.
 - The protocol fee is capped at 10% (`MAX_FEE_BPS = 1000`) and is integer basis
-  points, frozen into each mandate when it is opened. An admin fee change only
-  applies to new mandates, and only after a minimum delay set at deployment
+  points, frozen into each mandate when it is opened. A merchant may set a
+  per-plan fee override with `set_plan_fee_bps`, also bounded by `MAX_FEE_BPS`,
+  for promotional pricing; it only applies to new mandates. An admin fee change
+  only applies to new mandates, and only after a minimum delay set at deployment
   (72 hours by default). There is no floating point anywhere in the contracts.
 - A keeper tip is capped at 5% of the merchant's share (`MAX_KEEPER_BPS = 500`)
   and comes out of that share, never out of the subscriber's payment. It is
@@ -116,9 +119,12 @@ subscriber pays.
 - A merchant can pause charging for one plan without ending its mandates or
   closing it to new subscribers. Pausing only blocks settlement; resuming
   restores the same mandates.
-- A plan's grace window is copied into each mandate at sign-up.
-  `is_in_grace_period` lets a wallet warn the subscriber between the due time
-  and the end of that window. The view never changes or cancels the mandate.
+- A plan's grace window is copied into each mandate at sign-up. When a due
+  charge fails and the mandate is marked past due, `GracePeriodStarted`
+  announces the deadline and `is_in_grace_period` lets a wallet warn the
+  subscriber. A successful `charge` before the deadline restores the mandate;
+  otherwise the window expiring cancels it. The read view itself never changes
+  or cancels the mandate.
 - Vault deposits and withdrawals are limited to 8 operations per `(user,
   token)` in each 60-second window. Charges are not affected, and the window
   resets on a fixed epoch-aligned boundary.
@@ -161,6 +167,9 @@ the trust assumptions and attack surface for charge, vault debit and refund.
 
 See the [event contribution guide](docs/adding-events.md) to add or change a
 typed contract event, test its wire layout and regenerate bindings.
+[`docs/notifications.md`](docs/notifications.md) lists the notification events
+an off-chain service can subscribe to: charge upcoming, charge succeeded,
+charge failed and mandate expiring, with their schemas.
 
 The complete numeric error reference is in [`docs/ERRORS.md`](docs/ERRORS.md), including the trigger condition for every contract error.
 
@@ -185,6 +194,7 @@ consequences) in [`docs/adr/`](docs/adr/index.md):
 - [0005: Permissionless `charge`](docs/adr/0005-permissionless-charge.md)
 - [0006: Prorated upgrade charging](docs/adr/0006-prorated-upgrade-charging.md)
 - [0007: TTL refresh on access for hot keys](docs/adr/0007-ttl-refresh-on-access.md)
+- [0008: Grace period cancellation for failed charges](docs/adr/0008-grace-period-cancellation.md)
 
 Add a new ADR whenever a design choice changes.
 
@@ -227,6 +237,14 @@ by Stellar Wallets Kit) set to **Testnet**.
 Settlement token: the native XLM Stellar Asset Contract
 (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`). The same ids, the admin and the ledger the suite was
 deployed at are in [`deployments/testnet.env`](deployments/testnet.env).
+
+## Testing networks
+
+See [TESTING_NETWORKS.md](docs/TESTING_NETWORKS.md) for guidance on testing on testnet vs Futurenet, including how to get Friendboard XLM, deploy contracts to each network, and run the full test suite.
+
+## Rustdoc
+
+[rustdoc](https://mmm-pay.github.io/payflow-contract/) is published to GitHub Pages on each tag via the `docs` workflow.
 
 ## Quick start
 

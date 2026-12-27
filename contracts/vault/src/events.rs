@@ -110,6 +110,28 @@ pub struct Withdraw {
     pub version: u32,
 }
 
+/// Emitted alongside `Withdraw` when a subscriber sweeps a sub-threshold
+/// leftover balance back to themselves with `sweep_dust` (#206). The
+/// `Withdraw` carries the movement for balance indexers; this records the
+/// threshold the caller accepted as dust.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DustSwept {
+    /// Account that swept the dust.
+    #[topic]
+    pub user: Address,
+    /// Token contract address of the swept asset.
+    #[topic]
+    pub token: Address,
+    /// Amount of tokens swept: the whole unreserved balance.
+    pub amount: i128,
+    /// Threshold the caller passed; `amount` never exceeds it.
+    pub threshold: i128,
+    /// Remaining balance of the subscriber for this token: whatever stays
+    /// reserved for mandates.
+    pub balance: i128,
+}
+
 /// Emitted when a subscriber pulls funds out to a destination other than
 /// themselves. The subscriber authorizes the call; the destination does not
 /// need to.
@@ -251,6 +273,46 @@ pub struct LargeWithdrawalThresholdSet {
     pub version: u32,
 }
 
+/// Emitted when the configured recovery addresses start transferring vault
+/// ownership (#506). The change does not happen yet: `execute_after` is the
+/// Unix timestamp after which `complete_recovery` may apply it, and the
+/// current owner may cancel in the meantime.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecoveryInitiated {
+    /// Current vault owner at the time the recovery started.
+    #[topic]
+    pub owner: Address,
+    /// Address that will become the vault owner when the recovery completes.
+    #[topic]
+    pub new_owner: Address,
+    /// Unix timestamp in seconds after which the recovery can complete.
+    pub execute_after: u64,
+}
+
+/// Emitted when a pending recovery completes its delay and moves vault
+/// ownership to the recovered address (#506).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecoveryCompleted {
+    /// Vault owner before the recovery completed.
+    #[topic]
+    pub old_owner: Address,
+    /// New vault owner after the recovery completed.
+    #[topic]
+    pub new_owner: Address,
+}
+
+/// Emitted when the current vault owner cancels a pending recovery during its
+/// delay (#506).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecoveryCancelled {
+    /// Owner that cancelled the pending recovery.
+    #[topic]
+    pub owner: Address,
+}
+
 /// Emitted when an owner moves funds between two vault contracts that share
 /// the same admin/owner (#485). The move is one atomic operation authorized
 /// once by `user`.
@@ -329,4 +391,42 @@ pub struct UnpausedEvent {
     /// Admin that deactivated the pause.
     #[topic]
     pub admin: Address,
+}
+
+/// Emitted when a subscriber sets, changes or removes the balance below which
+/// their charges raise a [`LowBalance`] alert (#472).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LowBalanceThresholdSet {
+    /// Subscriber whose threshold changed.
+    #[topic]
+    pub user: Address,
+    /// Token the threshold applies to.
+    #[topic]
+    pub token: Address,
+    /// New threshold, in the token's smallest unit. 0 disables the alert.
+    pub threshold: i128,
+}
+
+/// Emitted after a charge that leaves a subscriber's balance below the
+/// threshold they set (#472), so a keeper or frontend can prompt a deposit.
+///
+/// Emitted once per charge, after its `Debit` events, and again on every later
+/// charge that still leaves the balance below the threshold. Withdrawals never
+/// emit it.
+///
+/// Carries only the deficit, to leave room for a full `charge_batch` under the
+/// network's per-transaction event limit. The balance is in the `Debit` just
+/// before it, and the threshold is that balance plus `deficit`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LowBalance {
+    /// Subscriber whose balance is low.
+    #[topic]
+    pub user: Address,
+    /// Token the balance is held in.
+    #[topic]
+    pub token: Address,
+    /// Deposit needed to reach the threshold again: `threshold - balance`.
+    pub deficit: i128,
 }

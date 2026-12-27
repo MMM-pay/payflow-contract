@@ -153,23 +153,63 @@ export const Error = {
    */
   133 : { message: "SubscriptionCallFailed" },
   /**
-   * `set_plan_expiry` was given an expiry ledger that is not in the future
-   * (#479).
+   * `set_plan_expiry` was given an expiry ledger that is not in the
+   * future: the plan would already be expired (#479).
    */
   134 : { message: "InvalidExpiryLedger" },
   /**
-   * A plan setup fee is negative or overflows when added to its charge (#217).
+   * A plan setup fee is negative or overflows when added to its charge.
    */
   135 : { message: "InvalidSetupFee" },
   /**
-   * `accept_merchant_owner` was called without a pending catalogue-ownership
-   * proposal (#219).
+   * `accept_merchant_owner` was called for a merchant with no pending
+   * catalogue-ownership proposal, or after the proposal was already
+   * consumed (#219).
    */
   136 : { message: "MerchantOwnerProposalNotFound" },
   /**
-   * The accepting address is not the proposed merchant owner (#219).
+   * The address accepting ownership is not the one the merchant proposed
+   * in `propose_merchant_owner` (#219).
    */
-  137 : { message: "NotPendingMerchantOwner" }
+  137 : { message: "NotPendingMerchantOwner" },
+  /**
+   * The requested plan version does not exist.
+   */
+  138 : { message: "PlanVersionNotFound" },
+  /**
+   * `create_plan` or `create_plans` was given more than
+   * `MAX_ACCEPTED_TOKENS` accepted tokens (#234). Nothing is written.
+   */
+  139 : { message: "TooManyAcceptedTokens" },
+  /**
+   * The requested plan template does not exist (#470).
+   */
+  140 : { message: "TemplateNotFound" },
+  /**
+   * The next template ID cannot be represented: the counter is at
+   * `u64::MAX` (#470). No template is written.
+   */
+  141 : { message: "TemplateIdOverflow" },
+  /**
+   * `soft_delete_plan` was given an empty reason or one longer than
+   * `MAX_TOMBSTONE_REASON_LEN` bytes (#218).
+   */
+  142 : { message: "InvalidTombstoneReason" },
+  /**
+   * `soft_delete_plan` was called for a plan that is already soft-deleted,
+   * or `set_plan_active(true)` tried to reactivate one (#218).
+   */
+  143 : { message: "PlanSoftDeleted" },
+  /**
+   * `set_plan_activation_ledger` was given an activation ledger that is
+   * not in the future (#216).
+   */
+  144 : { message: "InvalidActivationLedger" },
+  /**
+   * `set_plan_fee_bps` or `create_plans` was given a fee above
+   * `MAX_FEE_BPS` (#224). No override is written.
+   */
+  145 : { message: "PlanFeeBpsTooHigh" }
 }
 
 /**
@@ -230,6 +270,12 @@ export interface PlanParams {
    * Short summary, at most `MAX_DESCRIPTION_LEN` bytes.
    */
   description: string;
+  /**
+   * Per-plan protocol fee override in basis points (#224), at most
+   * `MAX_FEE_BPS`. `None` uses the subscription contract's global fee;
+   * `Some(0)` makes the plan fee-free.
+   */
+  fee_bps: number | null;
   /**
    * Keeper tip in basis points of the merchant share. At most
    * `MAX_KEEPER_BPS`.
@@ -339,6 +385,54 @@ export interface PlanMetadata {
    * SHA-256 of the plan's display name, if the merchant published one.
    */
   name_hash: Uint8Array | null;
+}
+
+/**
+ * Billing pattern a merchant can publish a plan from by supplying only a
+ * token and a price (#470).
+ *
+ * Immutable: no entry point changes or removes a stored template, so an ID a
+ * client has reviewed always means the same terms.
+ */
+export interface PlanTemplate {
+  /**
+   * Short summary given to plans created from this template.
+   */
+  description: string;
+  /**
+   * Template id. Templates are numbered from 1.
+   */
+  id: bigint;
+  /**
+   * Keeper tip in basis points of the merchant share. At most
+   * `MAX_KEEPER_BPS`.
+   */
+  keeper_bps: number;
+  /**
+   * Display name given to plans created from this template.
+   */
+  name: string;
+  /**
+   * Billing period in seconds. At least `MIN_PERIOD`.
+   */
+  period: bigint;
+}
+
+/**
+ * Tombstone recorded when a merchant soft-deletes a plan (#218). The plan
+ * record stays readable; this side entry carries why the plan stopped taking
+ * new subscribers and when. Missing means the plan was not soft-deleted.
+ */
+export interface PlanTombstone {
+  /**
+   * Ledger sequence at which the plan was soft-deleted.
+   */
+  deleted_at_ledger: number;
+  /**
+   * Merchant-supplied reason for retiring the plan. 1 to
+   * `MAX_TOMBSTONE_REASON_LEN` bytes.
+   */
+  reason: string;
 }
 
 /**
@@ -512,6 +606,29 @@ export interface PlanRenamedEvent {
 }
 
 /**
+ * Emitted when a merchant sets or replaces a plan's discovery tags through
+ * `set_plan_tags`. The tags are the same list stored as `categories`, so
+ * `list_plans` can filter on them.
+ */
+export interface PlanTagsSetEvent {
+  name: "PlanTagsSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose tags changed.
+     */
+    plan_id: bigint;
+    /**
+     * The plan's complete new tag list.
+     */
+    tags?: Array<string>;
+  };
+}
+
+/**
  * Emitted once after a successful `create_plans` batch. Individual
  * [`PlanCreated`] events precede it; this event lets an indexer group the
  * plans that were created by one call.
@@ -554,6 +671,31 @@ export interface PlanExpirySetEvent {
      * or `None` when the expiry was cleared.
      */
     expiry_ledger?: number | null;
+  };
+}
+
+/**
+ * Emitted when a merchant sets, changes or clears a plan's protocol fee
+ * override (#224). The override applies only to mandates opened after the
+ * change; open mandates keep the fee frozen at their sign-up. `None` means
+ * the plan uses the subscription contract's global fee again.
+ */
+export interface PlanFeeBpsSetEvent {
+  name: "PlanFeeBpsSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose fee override changed.
+     */
+    plan_id: bigint;
+    /**
+     * New override in basis points, at most `MAX_FEE_BPS`, or `None` when the
+     * override was cleared.
+     */
+    fee_bps?: number | null;
   };
 }
 
@@ -602,6 +744,29 @@ export interface PlanSetupFeeSetEvent {
      * New one-time setup fee in the token's smallest unit. `0` disables it.
      */
     setup_fee?: bigint;
+  };
+}
+
+/**
+ * Emitted when a merchant soft-deletes a plan (#218): the plan stops taking
+ * new subscribers and cannot be reactivated, while its record stays readable
+ * for existing mandates and history. Existing mandates keep charging.
+ */
+export interface PlanSoftDeletedEvent {
+  name: "PlanSoftDeleted";
+  data: {
+    /**
+     * Merchant that owned the plan.
+     */
+    merchant: string;
+    /**
+     * Plan that was soft-deleted.
+     */
+    plan_id: bigint;
+    /**
+     * Merchant-supplied reason for retiring the plan.
+     */
+    reason?: string;
   };
 }
 
@@ -660,6 +825,30 @@ export interface PlanSuccessorSetEvent {
      * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
      */
     version?: number;
+  };
+}
+
+/**
+ * Emitted when a merchant schedules, moves or clears the ledger at which a
+ * plan becomes subscribable (#216). `None` means the plan is subscribable
+ * whenever it is active.
+ */
+export interface PlanActivationSetEvent {
+  name: "PlanActivationSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose activation ledger changed.
+     */
+    plan_id: bigint;
+    /**
+     * Ledger sequence from which the plan accepts new subscribers, or
+     * `None` when the schedule was cleared.
+     */
+    activation_ledger?: number | null;
   };
 }
 
@@ -795,6 +984,41 @@ export interface PlanMetadataUpdatedEvent {
 }
 
 /**
+ * Emitted when a plan template is created (#470), including the monthly,
+ * quarterly and annual templates every new deployment starts with. Templates
+ * are immutable, so this is the only event a template ever has.
+ */
+export interface PlanTemplateCreatedEvent {
+  name: "PlanTemplateCreated";
+  data: {
+    /**
+     * Admin that created the template.
+     */
+    admin: string;
+    /**
+     * ID assigned to the template.
+     */
+    template_id: bigint;
+    /**
+     * Display name given to plans created from the template.
+     */
+    name?: string;
+    /**
+     * Short summary given to plans created from the template.
+     */
+    description?: string;
+    /**
+     * Billing period in seconds.
+     */
+    period?: bigint;
+    /**
+     * Keeper tip in basis points of the merchant share.
+     */
+    keeper_bps?: number;
+  };
+}
+
+/**
  * Emitted when a merchant allows or forbids partial charges on a plan (#429).
  */
 export interface PlanPartialChargeSetEvent {
@@ -886,6 +1110,28 @@ export interface PlanPreChargeNoticeSetEvent {
 }
 
 /**
+ * Emitted when a plan is transferred as part of a catalogue ownership
+ * handover (#219).
+ */
+export interface MerchantPlanTransferredEvent {
+  name: "MerchantPlanTransferred";
+  data: {
+    /**
+     * Merchant whose plan is being transferred.
+     */
+    merchant: string;
+    /**
+     * Plan being transferred.
+     */
+    plan_id: bigint;
+    /**
+     * New owner of the plan.
+     */
+    new_owner?: string;
+  };
+}
+
+/**
  * Emitted when a merchant pauses or resumes charging for one plan (#315).
  * Every mandate against the plan is affected; the plan itself stays active and
  * keeps accepting new subscribers.
@@ -927,6 +1173,49 @@ export interface PlanMinimumCommitmentSetEvent {
     version?: number;
   };
 }
+
+/**
+ * Emitted when a merchant proposes transferring their entire catalogue to a
+ * new owner (#219). The transfer takes effect only once the new owner
+ * accepts with `accept_merchant_owner`.
+ */
+export interface MerchantOwnershipProposedEvent {
+  name: "MerchantOwnershipProposed";
+  data: {
+    /**
+     * Merchant proposing the transfer.
+     */
+    merchant: string;
+    /**
+     * Proposed new owner of all of `merchant`'s plans.
+     */
+    new_owner: string;
+  };
+}
+
+/**
+ * A Payflow operation whose ledger-storage rent can be estimated (#487).
+ *
+ * Each variant names the entries a successful call creates and then keeps
+ * alive for [`PERSIST_BUMP`] ledgers (90 days). See [`estimate_storage_cost`].
+ */
+ export type StorageOperation =
+  /**
+   * Publishing a plan through `plan-registry`: the `Plan` entry and the
+   * merchant and token index entries written with it.
+   */
+  { tag: "Plan"; values: void } |
+  /**
+   * Opening a vault balance for one token: the `Balance` entry and the
+   * per-token cap and limit entries beside it.
+   */
+  { tag: "Vault"; values: void } |
+  /**
+   * Opening a mandate through `subscription`: the `Mandate` entry, its
+   * subscriber, merchant and plan index slots, the seat counter and the
+   * merchant-slot position entry.
+   */
+  { tag: "Mandate"; values: void };
 
 /**
  * A merchant-published charge template. Its billing terms are immutable:
@@ -1105,5 +1394,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent;
+    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlanTagsSetEvent | PlansCreatedEvent | PlanExpirySetEvent | PlanFeeBpsSetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanSoftDeletedEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanActivationSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | MerchantPlanTransferredEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent | MerchantOwnershipProposedEvent;
     

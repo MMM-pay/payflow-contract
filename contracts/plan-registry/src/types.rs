@@ -70,6 +70,31 @@ pub struct PlanParams {
     pub trial_period_secs: u64,
     /// One-time setup fee added to the first charge (#217). `0` means none.
     pub setup_fee: i128,
+    /// Per-plan protocol fee override in basis points (#224), at most
+    /// `MAX_FEE_BPS`. `None` uses the subscription contract's global fee;
+    /// `Some(0)` makes the plan fee-free.
+    pub fee_bps: Option<u32>,
+}
+
+/// Billing pattern a merchant can publish a plan from by supplying only a
+/// token and a price (#470).
+///
+/// Immutable: no entry point changes or removes a stored template, so an ID a
+/// client has reviewed always means the same terms.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTemplate {
+    /// Template id. Templates are numbered from 1.
+    pub id: u64,
+    /// Display name given to plans created from this template.
+    pub name: String,
+    /// Short summary given to plans created from this template.
+    pub description: String,
+    /// Billing period in seconds. At least `MIN_PERIOD`.
+    pub period: u64,
+    /// Keeper tip in basis points of the merchant share. At most
+    /// `MAX_KEEPER_BPS`.
+    pub keeper_bps: u32,
 }
 
 /// A merchant's self-declared profile, shown to subscribers alongside the
@@ -182,6 +207,19 @@ pub struct PlanListing {
     pub active: bool,
     /// Taxonomy tags the merchant attached to the plan (#434).
     pub categories: Vec<String>,
+}
+
+/// Tombstone recorded when a merchant soft-deletes a plan (#218). The plan
+/// record stays readable; this side entry carries why the plan stopped taking
+/// new subscribers and when. Missing means the plan was not soft-deleted.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanTombstone {
+    /// Merchant-supplied reason for retiring the plan. 1 to
+    /// `MAX_TOMBSTONE_REASON_LEN` bytes.
+    pub reason: String,
+    /// Ledger sequence at which the plan was soft-deleted.
+    pub deleted_at_ledger: u32,
 }
 
 /// Hashes of a plan's off-chain presentation metadata (#474): the display

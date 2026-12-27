@@ -223,6 +223,11 @@ pub struct MandateTerms {
     pub paused: bool,
     /// Unix seconds when the next scheduled charge falls due.
     pub next_charge: u64,
+    /// Estimated ledger sequence at which `next_charge` arrives, assuming
+    /// `SECONDS_PER_LEDGER`-second ledgers (#360). This is the ledger at which
+    /// `charge` would accept the next charge as due. Never earlier than the
+    /// current ledger.
+    pub next_charge_ledger: u32,
     /// Minimum number of billing periods to complete before subscriber
     /// cancellation. Mandates opened before this field existed decode to 0.
     pub minimum_commitment: u32,
@@ -370,6 +375,10 @@ pub struct MandateSummary {
     pub status: MandateStatus,
     /// Unix seconds when the next charge falls due.
     pub next_charge: u64,
+    /// Estimated ledger sequence at which `next_charge` arrives, assuming
+    /// `SECONDS_PER_LEDGER`-second ledgers (#360). Never earlier than the
+    /// current ledger.
+    pub next_charge_ledger: u32,
     /// Number of charges successfully executed so far.
     pub charges_made: u32,
     /// Maximum number of charges (0 = unlimited).

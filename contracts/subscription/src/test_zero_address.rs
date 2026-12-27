@@ -244,6 +244,35 @@ fn every_address_argument_refuses_the_zero_address() {
         );
         assert!(
             matches!(
+                c.try_transfer_mandate(&zero, &real, &0u64, &0u32),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "transfer_mandate accepted a zero `subscriber` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_transfer_mandate(&real, &zero, &0u64, &0u32),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "transfer_mandate accepted a zero `new_subscriber` ({strkey})"
+        );
+        let batch = |last: &Address| soroban_sdk::vec![&env, real.clone(), last.clone()];
+        let other = Address::generate(&env);
+        for (subscribers, token, referrer, argument) in [
+            (batch(&zero), &real, None, "subscriber"),
+            (batch(&other), &zero, None, "token"),
+            (batch(&other), &real, Some(zero.clone()), "referrer"),
+        ] {
+            assert!(
+                matches!(
+                    c.try_subscribe_batch(&subscribers, &0u64, token, &0u32, &0i128, &referrer),
+                    Err(Ok(Error::InvalidAddress))
+                ),
+                "subscribe_batch accepted a zero `{argument}` ({strkey})"
+            );
+        }
+        assert!(
+            matches!(
                 c.try_accept_mandate_owner(&zero, &0u64),
                 Err(Ok(Error::InvalidAddress))
             ),

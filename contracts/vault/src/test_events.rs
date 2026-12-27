@@ -286,3 +286,97 @@ fn snapshot_interval_set_layout() {
         },
     );
 }
+
+#[test]
+fn low_balance_threshold_set_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "low_balance_threshold_set",
+        super::LowBalanceThresholdSet::spec_xdr(),
+        &super::LowBalanceThresholdSet {
+            user: a.clone(),
+            token: a,
+            threshold: 5_000,
+        },
+    );
+}
+
+#[test]
+fn low_balance_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "low_balance",
+        super::LowBalance::spec_xdr(),
+        &super::LowBalance {
+            user: a.clone(),
+            token: a,
+            deficit: 3_750,
+        },
+    );
+}
+
+#[test]
+fn recovery_initiated_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "recovery_initiated",
+        super::RecoveryInitiated::spec_xdr(),
+        &super::RecoveryInitiated {
+            owner: a.clone(),
+            new_owner: a,
+            execute_after: 1_000_086_400,
+        },
+    );
+}
+
+#[test]
+fn recovery_completed_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "recovery_completed",
+        super::RecoveryCompleted::spec_xdr(),
+        &super::RecoveryCompleted {
+            old_owner: a.clone(),
+            new_owner: a,
+        },
+    );
+}
+
+#[test]
+fn recovery_cancelled_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "recovery_cancelled",
+        super::RecoveryCancelled::spec_xdr(),
+        &super::RecoveryCancelled {
+            owner: address(&env),
+        },
+    );
+}
+
+#[test]
+fn dust_swept_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "dust_swept",
+        super::DustSwept::spec_xdr(),
+        &super::DustSwept {
+            user: a.clone(),
+            token: a,
+            amount: 37,
+            threshold: 100,
+            balance: 970,
+        },
+    );
+}
