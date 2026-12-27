@@ -14,7 +14,12 @@ charge_success = { cpu_instructions = 1_647_430, memory_bytes = 577_256, write_e
 charge_missing_auth = { cpu_instructions = 41_274, memory_bytes = 29_862, write_entries = 0, write_bytes = 0 }
 
 # charge_vault_failure: charge fails due to vault balance issue
-charge_vault_failure = { cpu_instructions = 494_295, memory_bytes = 244_529, write_entries = 1, write_bytes = 0 }
+# Up from 494,295 / 244,529: charge now reads the mandate's spend limit and
+# any open dispute (#480, #483) before it reaches the vault, so the work
+# ahead of the failure costs more. The successful paths absorbed the same
+# two reads within their 5% tolerance; this one is cheap enough that they
+# show up as a 11.6% increase.
+charge_vault_failure = { cpu_instructions = 550_508, memory_bytes = 263_722, write_entries = 1, write_bytes = 0 }
 
 # simulate_charge: simulates what charge would do
 simulate_charge = { cpu_instructions = 372_676, memory_bytes = 197_084, write_entries = 0, write_bytes = 0 }

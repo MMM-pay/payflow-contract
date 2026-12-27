@@ -9,6 +9,38 @@ change the contract interface.
 
 ### Added
 
+- **#480: rolling-window spending limits per mandate.** New subscriber entry
+  point `set_spend_limit(subscriber, mandate_id, amount, window_ledgers)` sets
+  the most one mandate may settle inside a window of ledgers; `amount = 0`
+  clears it. A charge that would cross the ceiling is refused with
+  `SpendLimitExceeded` (376) before the vault debit, and a settled charge that
+  lands exactly on the ceiling emits `SpendLimitReached`. Setting a limit
+  restarts the window. Views: `mandate_spend_limit`. Event:
+  `SpendLimitChanged`. State lives in side keys `MandateSpendLimit` /
+  `MandateSpendWindow`, so the shared `Mandate` layout is unchanged. This is
+  per mandate and separate from the vault's per-`(user, token)` limit.
+- **#483: dispute resolution.** New subscriber entry point `dispute_charge`
+  flags a charge under a mandate: the disputed amount is recorded on chain and
+  the mandate cannot be charged while the dispute is open. The merchant answers
+  with `resolve_dispute(merchant, mandate_id, refund_amount)`, which refunds up
+  to the disputed amount from its own wallet (counted against the same
+  collected-revenue ceiling as `refund`) and reopens the mandate to charging.
+  If it never answers, anyone may call `finalize_dispute` after the resolution
+  timeout, which closes the dispute and cancels the mandate so no further
+  charge can settle. The admin sets the timeout in ledgers with
+  `set_dispute_timeout` (`dispute_timeout` reads it; default
+  `DEFAULT_DISPUTE_TIMEOUT_LEDGERS`, ceiling `MAX_DISPUTE_TIMEOUT_LEDGERS`),
+  and `mandate_dispute` reads an open dispute. Events: `DisputeOpened`,
+  `DisputeResolved`, `DisputeTimeoutChanged`. State lives in the side key
+  `MandateDispute`. New errors `MandateDisputed` (378), `NoOpenDispute` (379),
+  `DisputeAlreadyOpen` (380), `DisputeNotExpired` (381),
+  `InvalidDisputeTimeout` (382) and `NothingToDispute` (383).
+- **#488: numeric fuzz tests.** `contracts/subscription/src/test_fuzz.rs` runs
+  deterministic property loops over the fee split, proration and period
+  arithmetic, including `0`, `1`, `i128::MAX`, `i128::MIN` and `u64::MAX`,
+  asserting that shares add back up to the gross, proration never exceeds the
+  price difference and a schedule either advances by one period or reports an
+  overflow. No new dependency: the generator is a seeded xorshift.
 - **#206: sweep dust below a threshold back to the owner.** New vault entry
   point `sweep_dust(user, token, threshold)` withdraws the whole unreserved
   balance in one call, but only while it is at most `threshold`; above that

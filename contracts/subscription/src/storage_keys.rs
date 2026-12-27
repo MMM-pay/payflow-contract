@@ -123,4 +123,17 @@ pub enum DataKey {
     /// One-time setup fee frozen into a mandate at sign-up (#217), in the
     /// token's smallest unit. Missing means zero or already paid.
     MandateSetupFee(u64),
+    /// Rolling-window spending limit set by the subscriber on one mandate
+    /// (#480). Missing means the mandate has no limit. Appended last so the
+    /// keys above keep their serialized variant indices.
+    MandateSpendLimit(u64),
+    /// Progress of a mandate's rolling spend window (#480): the ledger the
+    /// current window opened at and how much settled inside it. Missing means
+    /// nothing has settled in the current window.
+    MandateSpendWindow(u64),
+    /// Open dispute on a mandate (#483). Missing means no dispute is open.
+    MandateDispute(u64),
+    /// Ledgers a dispute waits for the merchant to answer before it can be
+    /// finalized (#483). Missing means `DEFAULT_DISPUTE_TIMEOUT_LEDGERS`.
+    DisputeTimeout,
 }

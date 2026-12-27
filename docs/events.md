@@ -457,6 +457,39 @@ Emitted when a merchant attaches a discount to a mandate (#37).
 | `discount_bps` | `u32` |  | Discount in basis points of the mandate's amount (e.g. 1000 = 10% off). |
 | `discount_charges` | `u32` |  | Number of charges for which the discount applies. |
 
+### `DisputeOpened` (`dispute_opened`)
+
+Emitted when a subscriber flags a charge under a mandate as disputed (#483). While the dispute is open the mandate cannot be charged.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate under dispute. |
+| `subscriber` | `Address` | yes | Subscriber who opened the dispute. |
+| `merchant` | `Address` | yes | Merchant that has to answer it. |
+| `amount` | `i128` |  | Disputed amount, recorded as held pending resolution. |
+| `opened_at` | `u64` |  | Unix seconds the dispute was opened. |
+| `resolve_by_ledger` | `u32` |  | Last ledger in which the merchant may resolve it. |
+
+### `DisputeResolved` (`dispute_resolved`)
+
+Emitted when a dispute is closed, by the merchant or by its timeout (#483).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate whose dispute closed. |
+| `subscriber` | `Address` | yes | Subscriber of the mandate. |
+| `outcome` | `DisputeOutcome` |  | How the dispute closed. |
+| `refunded` | `i128` |  | Amount the merchant refunded. `0` when it refunded nothing or the dispute timed out; a timeout cannot move the merchant's funds. |
+
+### `DisputeTimeoutChanged` (`dispute_timeout_changed`)
+
+Emitted when the admin changes the dispute resolution timeout (#483).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin that made the change. |
+| `ledger_count` | `u32` |  | New timeout in ledgers. |
+
 ### `ExtraChargeCapChanged` (`extra_charge_cap_changed`)
 
 Emitted when a subscriber sets, changes or revokes the one-off charge cap.
@@ -755,6 +788,30 @@ Emitted when a subscriber changes the seat count on their mandate. The new seat 
 | `subscriber` | `Address` | yes | Subscriber who made the change. |
 | `old_seats` | `u32` |  | Seat count before the change. |
 | `new_seats` | `u32` |  | Seat count after the change, effective from the next charge. |
+
+### `SpendLimitChanged` (`spend_limit_changed`)
+
+Emitted when a subscriber sets, changes or clears the rolling spending limit of a mandate (#480).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate whose limit changed. |
+| `subscriber` | `Address` | yes | Subscriber who set the limit. |
+| `amount` | `i128` |  | New ceiling per window, or `0` when the limit was cleared. |
+| `window_ledgers` | `u32` |  | New window length in ledgers, or `0` when the limit was cleared. |
+
+### `SpendLimitReached` (`spend_limit_reached`)
+
+Emitted when a settled charge brings a mandate's rolling-window spend to its ceiling (#480). A charge that would go past the ceiling is rejected with `SpendLimitExceeded`, and the rejection rolls back the `SpendLimitReached` it would have published, so this event marks the charge that landed exactly on the limit. The next charge is refused until the window rolls over.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate that reached its window ceiling. |
+| `subscriber` | `Address` | yes | Subscriber of the mandate. |
+| `amount` | `i128` |  | The window ceiling. |
+| `spent` | `i128` |  | Total settled inside the window, equal to `amount`. |
+| `window_start_ledger` | `u32` |  | Ledger sequence at which the current window opened. |
+| `window_ledgers` | `u32` |  | Window length in ledgers. |
 
 ### `Subscribed` (`subscribed`)
 

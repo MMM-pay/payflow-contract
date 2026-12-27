@@ -57,7 +57,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 144 | `InvalidActivationLedger` | `set_plan_activation_ledger` was given an activation ledger that is not in the future (#216). |
 | 145 | `PlanFeeBpsTooHigh` | `set_plan_fee_bps` or `create_plans` was given a fee above `MAX_FEE_BPS` (#224). |
 
-## Subscription (301–374)
+## Subscription (301–383)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -130,8 +130,16 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 371 | `FeeNotEffective` | The pending fee change has not reached its `effective_at` ledger. |
 | 372 | `NotYetActive` | `charge`, `charge_extra`, `flag_failed_charge` or `mark_past_due` ran before the mandate's `start_ledger` (#508). |
 | 373 | `PlanExpired` | A new subscription was rejected because the plan's expiry ledger has been reached (#479); existing mandates keep charging. |
-| 375 | `PlanNotYetActive` | A new subscription or upgrade was rejected because the plan's activation ledger has not been reached yet (#216). |
 | 374 | `DuplicateSubscriber` | `subscribe_batch` was given the same subscriber more than once (#473). |
+| 375 | `PlanNotYetActive` | A new subscription or upgrade was rejected because the plan's activation ledger has not been reached yet (#216). |
+| 376 | `SpendLimitExceeded` | A charge would push the mandate past the ceiling of its rolling spend window (#480); nothing settles until the window rolls over. |
+| 377 | `InvalidWindow` | `set_spend_limit` was given a negative ceiling, or a non-zero ceiling with a zero ledger window (#480). |
+| 378 | `MandateDisputed` | `charge` or `charge_batch` ran while the mandate had an open dispute (#483). |
+| 379 | `NoOpenDispute` | The dispute entry point ran for a mandate with no open dispute (#483). |
+| 380 | `DisputeAlreadyOpen` | `dispute_charge` ran while a dispute was already open on the mandate (#483). |
+| 381 | `DisputeNotExpired` | `finalize_dispute` ran before the dispute's resolution timeout passed (#483). |
+| 382 | `InvalidDisputeTimeout` | `set_dispute_timeout` was given 0 or more than `MAX_DISPUTE_TIMEOUT_LEDGERS` ledgers (#483). |
+| 383 | `NothingToDispute` | `dispute_charge` ran for a mandate that has never settled a charge (#483). |
 
 ## Vault (201–246)
 
