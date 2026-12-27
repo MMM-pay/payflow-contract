@@ -19,7 +19,17 @@ fn every_address_argument_refuses_the_zero_address() {
     let env = Env::default();
     env.mock_all_auths();
     let real = Address::generate(&env);
-    let id = env.register(Vault, (Address::generate(&env), 10_000u32, 0u32));
+    let id = env.register(
+        Vault,
+        (
+            Address::generate(&env),
+            10_000u32,
+            0u32,
+            soroban_sdk::Vec::<Address>::new(&env),
+            0u32,
+            0u64,
+        ),
+    );
     let c = VaultClient::new(&env, &id);
     for strkey in [ZERO_ACCOUNT_STRKEY, ZERO_CONTRACT_STRKEY] {
         let zero = Address::from_str(&env, strkey);
@@ -477,5 +487,15 @@ fn constructor_refuses_a_zero_admin() {
     let env = Env::default();
     env.mock_all_auths();
     let zero = Address::from_str(&env, ZERO_ACCOUNT_STRKEY);
-    env.register(Vault, (zero.clone(), 10_000u32, 0u32));
+    env.register(
+        Vault,
+        (
+            zero.clone(),
+            10_000u32,
+            0u32,
+            soroban_sdk::Vec::<Address>::new(&env),
+            0u32,
+            0u64,
+        ),
+    );
 }

@@ -39,4 +39,9 @@ pub enum DataKey {
     /// A plan template stored by its unique ID (#470). Written once, never
     /// updated or removed.
     PlanTemplate(u64),
+    /// Tombstone of a soft-deleted plan (#218): the reason it was retired and
+    /// the ledger that happened at. Missing means the plan is not
+    /// soft-deleted. A side key, not a `Plan` field, so plans stored before
+    /// this existed still decode.
+    PlanTombstone(u64),
 }

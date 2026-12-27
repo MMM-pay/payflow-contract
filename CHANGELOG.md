@@ -16,6 +16,25 @@ change the contract interface.
   the cap with `PlanFull` (334) on every sign-up route and on `upgrade`.
   Lowering the cap below the open count closes no mandate; it only stops new
   ones until enough have closed. `Plan` keeps its layout. Regenerate bindings.
+- **#230: complete event reference.** [`docs/events.md`](docs/events.md) is
+  generated from every contract's `events.rs` and now covers every typed
+  event, including the previously missing `MerchantOwnershipProposed` and
+  `MerchantPlanTransferred` and the new `PlanSoftDeleted`. The reference is
+  linked from the README and from `docs/adding-events.md`. Regenerate it with
+  `python3 scripts/generate-events-reference.py`.
+- **#218: soft-delete a plan with a tombstone reason.**
+  `plan-registry:soft_delete_plan(merchant, plan_id, reason)` retires a plan
+  without removing it: `Plan.active` becomes `false` so new subscriptions fail
+  with `PlanInactive`, the record, metadata and indexes stay readable, and
+  open mandates keep charging through `plan_charge_terms`. The reason and the
+  ledger it was retired at are stored under `DataKey::PlanTombstone(id)` and
+  returned by `plan_tombstone(plan_id) -> Option<PlanTombstone>`; `set_plan_active`
+  refuses to reactivate a soft-deleted plan and repeat soft deletes fail, both
+  with the new error `PlanSoftDeleted` (143). An empty or over-long reason
+  (above `MAX_TOMBSTONE_REASON_LEN` = 256 bytes) fails with
+  `InvalidTombstoneReason` (142). Emits `PlanSoftDeleted { merchant, plan_id,
+  reason }`. `delete_plan` remains the hard delete and now also removes the
+  tombstone. Regenerate bindings.
 - **#217: per-plan trial length and setup fee.** `PlanParams` gains
   `trial_period_secs` and `setup_fee` (defaults `0`). They are stored per plan
   under `PlanTrialPeriod(id)` and `PlanSetupFee(id)` so existing `Plan`
@@ -31,6 +50,12 @@ change the contract interface.
 
 ### Security
 
+- **#232: authorization fuzzing across every mutating entry point.** Each of
+  `plan-registry`, `subscription` and `vault` now has a deterministic seeded
+  fuzz test that calls every mutating function with no auth at all, with an
+  unrelated signer, and (where the function acts on stored state) with an
+  unrelated account in the role argument. Every call must be rejected. This
+  is test-only hardening: no externally visible behaviour changes.
 - **#234: the accepted-token list of a plan is capped.** `create_plan` and
   `create_plans` refuse a plan with more than `MAX_ACCEPTED_TOKENS` (10)
   entries with the new error `TooManyAcceptedTokens` (139), before writing
@@ -39,6 +64,19 @@ change the contract interface.
   plan with an unbounded list could exhaust the resources of the calls that
   later read it. Plans stored before this change are unaffected. See
   [`SECURITY.md`](SECURITY.md).
+- **#212: vault admin cannot move subscriber funds through any admin path.**
+  `vault:set_subscription` is now one-time fixed wiring: once set, a second
+  call fails with the new error `SubscriptionAlreadySet` (245), closing the
+  admin repoint-to-a-draining-contract path. `credit_from_vault` now pulls the
+  tokens from the source vault with `transfer_in` and credits only after the
+  exact amount arrives, closing the unbacked-credit path through a same-admin
+  trusted vault; `transfer_between_vaults` pre-authorizes the destination's
+  nested token transfer with `authorize_as_current_contract`. Added
+  `admin_has_no_path_to_user_funds`, which exercises every admin entry point
+  and asserts subscriber balances and vault token holdings do not move, plus
+  regression tests for the fixed subscription pointer and unbacked peer
+  credit. See the behaviour-change note in `SECURITY.md`; cross-vault vaults
+  must be upgraded together.
 - **#442: every entry point that takes an `Address` and returns a `Result`
   refuses the zero account (`GAAAA…WHF`) and zero contract (`CAAAA…BSC4`)
   addresses**, before any other check: `InvalidAddress` in the plan registry
@@ -108,6 +146,16 @@ change the contract interface.
 
 ### Added
 
+- **#469: grace period before mandate cancellation on a failed charge.** A
+  plan's grace window (`set_plan_grace_period`, frozen into each mandate at
+  sign-up) now drives the past-due lifecycle instead of only the read view.
+  `mark_past_due` emits the new `GracePeriodStarted` event with the frozen
+  `grace_period_secs` and `expires_at` deadline. A successful `charge` before
+  the deadline still restores `Active`; after it, `charge` and `charge_extra`
+  fail with `MandatePastDue`, and a repeated `mark_past_due` or
+  `flag_failed_charge` cancels the mandate automatically, emitting
+  `PastDueExpired` and `Cancelled` (the same result as `expire_past_due`).
+  Regenerate bindings for the new event.
 - **#470: plan templates.** `plan-registry:create_plan_from_template(merchant,
   template_id, token, amount)` publishes a plan with the name, description,
   period and keeper tip of a stored template. New deployments start with
