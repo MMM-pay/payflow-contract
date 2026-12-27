@@ -201,10 +201,15 @@ export const Error = {
    */
   143 : { message: "PlanSoftDeleted" },
   /**
+   * `set_plan_activation_ledger` was given an activation ledger that is
+   * not in the future (#216).
+   */
+  144 : { message: "InvalidActivationLedger" },
+  /**
    * `set_plan_fee_bps` or `create_plans` was given a fee above
    * `MAX_FEE_BPS` (#224). No override is written.
    */
-  144 : { message: "PlanFeeBpsTooHigh" }
+  145 : { message: "PlanFeeBpsTooHigh" }
 }
 
 /**
@@ -411,6 +416,23 @@ export interface PlanTemplate {
    * Billing period in seconds. At least `MIN_PERIOD`.
    */
   period: bigint;
+}
+
+/**
+ * Tombstone recorded when a merchant soft-deletes a plan (#218). The plan
+ * record stays readable; this side entry carries why the plan stopped taking
+ * new subscribers and when. Missing means the plan was not soft-deleted.
+ */
+export interface PlanTombstone {
+  /**
+   * Ledger sequence at which the plan was soft-deleted.
+   */
+  deleted_at_ledger: number;
+  /**
+   * Merchant-supplied reason for retiring the plan. 1 to
+   * `MAX_TOMBSTONE_REASON_LEN` bytes.
+   */
+  reason: string;
 }
 
 /**
@@ -641,6 +663,31 @@ export interface PlanExpirySetEvent {
 }
 
 /**
+ * Emitted when a merchant sets, changes or clears a plan's protocol fee
+ * override (#224). The override applies only to mandates opened after the
+ * change; open mandates keep the fee frozen at their sign-up. `None` means
+ * the plan uses the subscription contract's global fee again.
+ */
+export interface PlanFeeBpsSetEvent {
+  name: "PlanFeeBpsSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose fee override changed.
+     */
+    plan_id: bigint;
+    /**
+     * New override in basis points, at most `MAX_FEE_BPS`, or `None` when the
+     * override was cleared.
+     */
+    fee_bps?: number | null;
+  };
+}
+
+/**
  * Emitted when a merchant sets or updates its self-declared profile. The
  * profile is not verified by the contract.
  */
@@ -681,6 +728,29 @@ export interface PlanSetupFeeSetEvent {
      * New one-time setup fee in the token's smallest unit. `0` disables it.
      */
     setup_fee?: bigint;
+  };
+}
+
+/**
+ * Emitted when a merchant soft-deletes a plan (#218): the plan stops taking
+ * new subscribers and cannot be reactivated, while its record stays readable
+ * for existing mandates and history. Existing mandates keep charging.
+ */
+export interface PlanSoftDeletedEvent {
+  name: "PlanSoftDeleted";
+  data: {
+    /**
+     * Merchant that owned the plan.
+     */
+    merchant: string;
+    /**
+     * Plan that was soft-deleted.
+     */
+    plan_id: bigint;
+    /**
+     * Merchant-supplied reason for retiring the plan.
+     */
+    reason?: string;
   };
 }
 
@@ -727,6 +797,30 @@ export interface PlanSuccessorSetEvent {
      * ID of the successor replacement plan.
      */
     successor_id?: bigint;
+  };
+}
+
+/**
+ * Emitted when a merchant schedules, moves or clears the ledger at which a
+ * plan becomes subscribable (#216). `None` means the plan is subscribable
+ * whenever it is active.
+ */
+export interface PlanActivationSetEvent {
+  name: "PlanActivationSet";
+  data: {
+    /**
+     * Merchant that owns the plan.
+     */
+    merchant: string;
+    /**
+     * Plan whose activation ledger changed.
+     */
+    plan_id: bigint;
+    /**
+     * Ledger sequence from which the plan accepts new subscribers, or
+     * `None` when the schedule was cleared.
+     */
+    activation_ledger?: number | null;
   };
 }
 
@@ -906,31 +1000,6 @@ export interface PlanPartialChargeSetEvent {
 }
 
 /**
- * Emitted when a merchant sets, changes or clears a plan's protocol fee
- * override (#224). The override applies only to mandates opened after the
- * change; open mandates keep the fee frozen at their sign-up. `None` means
- * the plan uses the subscription contract's global fee again.
- */
-export interface PlanFeeBpsSetEvent {
-  name: "PlanFeeBpsSet";
-  data: {
-    /**
-     * Merchant that owns the plan.
-     */
-    merchant: string;
-    /**
-     * Plan whose fee override changed.
-     */
-    plan_id: bigint;
-    /**
-     * New override in basis points, at most `MAX_FEE_BPS`, or `None` when the
-     * override was cleared.
-     */
-    fee_bps?: number | null;
-  };
-}
-
-/**
  * Emitted when a merchant sets, changes or removes a plan's seat cap (#214).
  * Only sign-ups after the change are checked against the new cap; mandates
  * that are already open are never closed by it.
@@ -1063,6 +1132,30 @@ export interface MerchantOwnershipProposedEvent {
     new_owner: string;
   };
 }
+
+/**
+ * A Payflow operation whose ledger-storage rent can be estimated (#487).
+ *
+ * Each variant names the entries a successful call creates and then keeps
+ * alive for [`PERSIST_BUMP`] ledgers (90 days). See [`estimate_storage_cost`].
+ */
+ export type StorageOperation =
+  /**
+   * Publishing a plan through `plan-registry`: the `Plan` entry and the
+   * merchant and token index entries written with it.
+   */
+  { tag: "Plan"; values: void } |
+  /**
+   * Opening a vault balance for one token: the `Balance` entry and the
+   * per-token cap and limit entries beside it.
+   */
+  { tag: "Vault"; values: void } |
+  /**
+   * Opening a mandate through `subscription`: the `Mandate` entry, its
+   * subscriber, merchant and plan index slots, the seat counter and the
+   * merchant-slot position entry.
+   */
+  { tag: "Mandate"; values: void };
 
 /**
  * A merchant-published charge template. Its billing terms are immutable:
@@ -1241,5 +1334,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlanTagsSetEvent | PlansCreatedEvent | PlanExpirySetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanFeeBpsSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | MerchantPlanTransferredEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent | MerchantOwnershipProposedEvent;
+    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlanTagsSetEvent | PlansCreatedEvent | PlanExpirySetEvent | PlanFeeBpsSetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanSoftDeletedEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanActivationSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | MerchantPlanTransferredEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent | MerchantOwnershipProposedEvent;
     

@@ -27,6 +27,9 @@ pub enum DataKey {
     PlanPreChargeNotice(u64),
     PlanExpiryLedger(u64),
     PlanExpiryNotified(u64),
+    /// Ledger sequence from which a plan becomes subscribable (#216).
+    /// Missing means the plan is subscribable as soon as it is active.
+    PlanActivationLedger(u64),
     PlanMetadata(u64),
     PlanTrialPeriod(u64),
     PlanSetupFee(u64),

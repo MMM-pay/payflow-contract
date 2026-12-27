@@ -119,9 +119,12 @@ subscriber pays.
 - A merchant can pause charging for one plan without ending its mandates or
   closing it to new subscribers. Pausing only blocks settlement; resuming
   restores the same mandates.
-- A plan's grace window is copied into each mandate at sign-up.
-  `is_in_grace_period` lets a wallet warn the subscriber between the due time
-  and the end of that window. The view never changes or cancels the mandate.
+- A plan's grace window is copied into each mandate at sign-up. When a due
+  charge fails and the mandate is marked past due, `GracePeriodStarted`
+  announces the deadline and `is_in_grace_period` lets a wallet warn the
+  subscriber. A successful `charge` before the deadline restores the mandate;
+  otherwise the window expiring cancels it. The read view itself never changes
+  or cancels the mandate.
 - Vault deposits and withdrawals are limited to 8 operations per `(user,
   token)` in each 60-second window. Charges are not affected, and the window
   resets on a fixed epoch-aligned boundary.
@@ -164,6 +167,9 @@ the trust assumptions and attack surface for charge, vault debit and refund.
 
 See the [event contribution guide](docs/adding-events.md) to add or change a
 typed contract event, test its wire layout and regenerate bindings.
+[`docs/notifications.md`](docs/notifications.md) lists the notification events
+an off-chain service can subscribe to: charge upcoming, charge succeeded,
+charge failed and mandate expiring, with their schemas.
 
 The complete numeric error reference is in [`docs/ERRORS.md`](docs/ERRORS.md), including the trigger condition for every contract error.
 
@@ -188,6 +194,7 @@ consequences) in [`docs/adr/`](docs/adr/index.md):
 - [0005: Permissionless `charge`](docs/adr/0005-permissionless-charge.md)
 - [0006: Prorated upgrade charging](docs/adr/0006-prorated-upgrade-charging.md)
 - [0007: TTL refresh on access for hot keys](docs/adr/0007-ttl-refresh-on-access.md)
+- [0008: Grace period cancellation for failed charges](docs/adr/0008-grace-period-cancellation.md)
 
 Add a new ADR whenever a design choice changes.
 

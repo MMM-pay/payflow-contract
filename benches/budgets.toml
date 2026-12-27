@@ -3,8 +3,9 @@
 # PR authors must justify any increase by updating this file.
 
 [subscription]
-# subscribe: opens a new mandate against a plan, including its optional fee override read (#224)
-subscribe = { cpu_instructions = 2_222_644, memory_bytes = 683_693, write_entries = 12, write_bytes = 3_200 }
+# subscribe: opens a new mandate against a plan (includes the plan activation
+# ledger lookup added in #216 and the optional fee override read added in #224)
+subscribe = { cpu_instructions = 2_141_366, memory_bytes = 636_713, write_entries = 12, write_bytes = 3_200 }
 
 # charge_success: executes a due charge
 charge_success = { cpu_instructions = 1_647_430, memory_bytes = 577_256, write_entries = 8, write_bytes = 2_316 }

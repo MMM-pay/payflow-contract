@@ -118,9 +118,12 @@ pub enum Error {
     /// `soft_delete_plan` was called for a plan that is already soft-deleted,
     /// or `set_plan_active(true)` tried to reactivate one (#218).
     PlanSoftDeleted = 143,
+    /// `set_plan_activation_ledger` was given an activation ledger that is
+    /// not in the future (#216).
+    InvalidActivationLedger = 144,
     /// `set_plan_fee_bps` or `create_plans` was given a fee above
     /// `MAX_FEE_BPS` (#224). No override is written.
-    PlanFeeBpsTooHigh = 144,
+    PlanFeeBpsTooHigh = 145,
 }
 
 impl From<Error> for ErrorCode {

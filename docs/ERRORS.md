@@ -8,7 +8,7 @@ This page is the integration reference for the errors returned by the contracts 
 
 The Rust enums remain the source of truth: [plan-registry errors](../contracts/plan-registry/src/error.rs), [subscription errors](../contracts/subscription/src/error.rs), and [vault errors](../contracts/vault/src/error.rs). Error variants are append-only so existing client mappings remain stable.
 
-## Plan registry (101–144)
+## Plan registry (101–145)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -54,7 +54,8 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 141 | `TemplateIdOverflow` | The template ID counter is exhausted; no template is created (#470). |
 | 142 | `InvalidTombstoneReason` | `soft_delete_plan` was given an empty reason or one longer than `MAX_TOMBSTONE_REASON_LEN` bytes (#218). |
 | 143 | `PlanSoftDeleted` | `soft_delete_plan` was called for a plan that is already soft-deleted, or `set_plan_active(true)` tried to reactivate one (#218). |
-| 144 | `PlanFeeBpsTooHigh` | `set_plan_fee_bps` or `create_plans` was given a fee above `MAX_FEE_BPS` (#224). |
+| 144 | `InvalidActivationLedger` | `set_plan_activation_ledger` was given an activation ledger that is not in the future (#216). |
+| 145 | `PlanFeeBpsTooHigh` | `set_plan_fee_bps` or `create_plans` was given a fee above `MAX_FEE_BPS` (#224). |
 
 ## Subscription (301–374)
 
@@ -109,8 +110,8 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 347 | `InvalidAddress` | An address argument is the zero account or contract address (#442), including an optional `referrer`; or a configured address is the contract itself or invalid for the required role (for example, vault equals plan registry). |
 | 348 | `RetryWindowActive` | `flag_failed_charge` was called inside the mandate's frozen retry window (#343); the charge may still succeed. |
 | 349 | `InvalidDiscount` | A discount of 10,000 basis points or more would make the charge amount zero or negative (#37). |
-| 350 | `MandatePastDue` | The mandate is in the `PastDue` state: it missed a charge and the vault balance is too low to settle it (#34). |
-| 351 | `NotPastDue` | `mark_past_due` was called on a mandate that is not due or whose vault balance covers the charge, or `expire_past_due` ran before the grace window elapsed (#34). |
+| 350 | `MandatePastDue` | The mandate is `PastDue` and its frozen grace window has elapsed: `charge` or `charge_extra` refuses to revive it, and `expire_past_due`, `mark_past_due` or `flag_failed_charge` cancels it (#34, #469). |
+| 351 | `NotPastDue` | `mark_past_due` was called on a mandate that is not due or whose vault balance covers the charge, or on a `PastDue` mandate whose grace window has not elapsed; or `expire_past_due` ran before the grace window elapsed or without a grace window (#34, #469). |
 | 352 | `UsageNotForMerchant` | The mandate passed to `report_usage` does not belong to the calling merchant (#35). |
 | 353 | `UsageExceedsMaxAmount` | `report_usage` was given a negative amount or one above the mandate's `max_amount` (#35). |
 | 354 | `UsageAlreadyReported` | Usage was already reported for this mandate's current billing period (#35). |
@@ -129,6 +130,7 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 371 | `FeeNotEffective` | The pending fee change has not reached its `effective_at` ledger. |
 | 372 | `NotYetActive` | `charge`, `charge_extra`, `flag_failed_charge` or `mark_past_due` ran before the mandate's `start_ledger` (#508). |
 | 373 | `PlanExpired` | A new subscription was rejected because the plan's expiry ledger has been reached (#479); existing mandates keep charging. |
+| 375 | `PlanNotYetActive` | A new subscription or upgrade was rejected because the plan's activation ledger has not been reached yet (#216). |
 | 374 | `DuplicateSubscriber` | `subscribe_batch` was given the same subscriber more than once (#473). |
 
 ## Vault (201–235)

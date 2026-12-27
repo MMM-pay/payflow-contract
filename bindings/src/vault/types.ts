@@ -186,7 +186,51 @@ export const Error = {
   /**
    * `unpause` was called while the vault is not paused (#204).
    */
-  237 : { message: "NotPaused" }
+  237 : { message: "NotPaused" },
+  /**
+   * `__constructor` was given a social-recovery configuration that cannot
+   * hold: a threshold of 0 or above the number of recovery addresses, a
+   * zero delay, a duplicate address, or a threshold or delay set while no
+   * recovery addresses were given (#506).
+   */
+  238 : { message: "InvalidRecoveryConfig" },
+  /**
+   * A recovery entry point was called on a vault deployed without any
+   * recovery addresses, which disables the feature entirely (#506).
+   */
+  239 : { message: "RecoveryNotConfigured" },
+  /**
+   * A signer offered to `initiate_recovery` is not one of the addresses
+   * configured at deployment (#506).
+   */
+  240 : { message: "NotRecoveryAddress" },
+  /**
+   * `initiate_recovery` was given fewer signers than the configured
+   * M-of-N threshold (#506).
+   */
+  241 : { message: "InsufficientRecoverySignatures" },
+  /**
+   * The same recovery address appears more than once in one
+   * `initiate_recovery` call, which would let N-1 keys meet an N
+   * threshold (#506).
+   */
+  242 : { message: "DuplicateRecoverySigner" },
+  /**
+   * `complete_recovery` or `cancel_recovery` was called with no recovery
+   * pending (#506).
+   */
+  243 : { message: "NoPendingRecovery" },
+  /**
+   * `complete_recovery` was called before the configured delay elapsed,
+   * the window in which the current owner may still cancel (#506).
+   */
+  244 : { message: "RecoveryDelayNotElapsed" },
+  /**
+   * `set_subscription` was called after the subscription contract was
+   * already configured. The pointer is fixed once set so the admin cannot
+   * redirect debits to another contract (#212).
+   */
+  245 : { message: "SubscriptionAlreadySet" }
 }
 
 /**
@@ -239,6 +283,26 @@ export interface UpgradeRecord {
 }
 
 /**
+ * Optional social-recovery configuration fixed when the vault is deployed
+ * (#506). `threshold` of the `addresses` must authorize a recovery, and the
+ * recovery takes effect only after `delay_secs` seconds.
+ */
+export interface RecoveryConfig {
+  /**
+   * Addresses allowed to sign a recovery request.
+   */
+  addresses: Array<string>;
+  /**
+   * Seconds between initiating a recovery and being able to complete it.
+   */
+  delay_secs: bigint;
+  /**
+   * Number of distinct recovery addresses (M) needed to start a recovery.
+   */
+  threshold: number;
+}
+
+/**
  * One recorded balance for a (user, token) pair (#481): the spendable
  * balance right after the write that took the snapshot, and the ledger
  * sequence at which it was taken. Snapshots are an audit trail, not
@@ -253,6 +317,21 @@ export interface BalanceSnapshot {
    * Ledger sequence at which the snapshot was taken.
    */
   ledger: number;
+}
+
+/**
+ * A recovery request that has collected its M-of-N signatures and is waiting
+ * for its time delay to elapse (#506).
+ */
+export interface PendingRecovery {
+  /**
+   * Unix timestamp in seconds after which the recovery may complete.
+   */
+  execute_after: bigint;
+  /**
+   * Address that becomes the vault owner when the recovery completes.
+   */
+  new_owner: string;
 }
 
 /**
@@ -639,6 +718,62 @@ export interface EmergencyWithdrawEvent {
 }
 
 /**
+ * Emitted when the current vault owner cancels a pending recovery during its
+ * delay (#506).
+ */
+export interface RecoveryCancelledEvent {
+  name: "RecoveryCancelled";
+  data: {
+    /**
+     * Owner that cancelled the pending recovery.
+     */
+    owner: string;
+  };
+}
+
+/**
+ * Emitted when a pending recovery completes its delay and moves vault
+ * ownership to the recovered address (#506).
+ */
+export interface RecoveryCompletedEvent {
+  name: "RecoveryCompleted";
+  data: {
+    /**
+     * Vault owner before the recovery completed.
+     */
+    old_owner: string;
+    /**
+     * New vault owner after the recovery completed.
+     */
+    new_owner: string;
+  };
+}
+
+/**
+ * Emitted when the configured recovery addresses start transferring vault
+ * ownership (#506). The change does not happen yet: `execute_after` is the
+ * Unix timestamp after which `complete_recovery` may apply it, and the
+ * current owner may cancel in the meantime.
+ */
+export interface RecoveryInitiatedEvent {
+  name: "RecoveryInitiated";
+  data: {
+    /**
+     * Current vault owner at the time the recovery started.
+     */
+    owner: string;
+    /**
+     * Address that will become the vault owner when the recovery completes.
+     */
+    new_owner: string;
+    /**
+     * Unix timestamp in seconds after which the recovery can complete.
+     */
+    execute_after?: bigint;
+  };
+}
+
+/**
  * Emitted alongside `Withdraw` when a subscriber takes their full balance
  * back within the cooldown that follows a deposit (#430).
  */
@@ -764,6 +899,30 @@ export interface LargeWithdrawalThresholdSetEvent {
 }
 
 /**
+ * A Payflow operation whose ledger-storage rent can be estimated (#487).
+ *
+ * Each variant names the entries a successful call creates and then keeps
+ * alive for [`PERSIST_BUMP`] ledgers (90 days). See [`estimate_storage_cost`].
+ */
+ export type StorageOperation =
+  /**
+   * Publishing a plan through `plan-registry`: the `Plan` entry and the
+   * merchant and token index entries written with it.
+   */
+  { tag: "Plan"; values: void } |
+  /**
+   * Opening a vault balance for one token: the `Balance` entry and the
+   * per-token cap and limit entries beside it.
+   */
+  { tag: "Vault"; values: void } |
+  /**
+   * Opening a mandate through `subscription`: the `Mandate` entry, its
+   * subscriber, merchant and plan index slots, the seat counter and the
+   * merchant-slot position entry.
+   */
+  { tag: "Mandate"; values: void };
+
+/**
  * Read-only deployment identity and wiring information.
  */
 export interface ContractHealth {
@@ -788,5 +947,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | LowBalanceEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | PausedEventEvent | DepositCapSetEvent | MinBalanceSetEvent | UnpausedEventEvent | VaultTransferEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | CooldownWithdrawalEvent | SnapshotIntervalSetEvent | TokenAllowlistUpdatedEvent | WithdrawalCosignerSetEvent | LowBalanceThresholdSetEvent | LargeWithdrawalThresholdSetEvent;
+    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | LowBalanceEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | PausedEventEvent | DepositCapSetEvent | MinBalanceSetEvent | UnpausedEventEvent | VaultTransferEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | RecoveryCancelledEvent | RecoveryCompletedEvent | RecoveryInitiatedEvent | CooldownWithdrawalEvent | SnapshotIntervalSetEvent | TokenAllowlistUpdatedEvent | WithdrawalCosignerSetEvent | LowBalanceThresholdSetEvent | LargeWithdrawalThresholdSetEvent;
     

@@ -57,9 +57,12 @@ These are understood tradeoffs, not undiscovered bugs:
   withdrawable), and replace the contract code with `upgrade_wasm`. Production
   deployment must place both admin keys behind a multisig.
 - **No reentrancy guard.** The contracts call out to a SEP-41 token during
-  `debit`. State is written before the transfer in every path, so a malicious
-  token cannot observe stale balances, but a hostile token contract can still
-  fail or grief a charge.
+  `debit`, and `subscription:refund` calls the token directly. State is
+  written and its events published before every token transfer (`vault`
+  balance updates and `subscription` mandate updates), so a malicious token
+  cannot observe stale balances or refund ceilings (#233). The Soroban host
+  also refuses re-entry into a contract already on the call stack. A hostile
+  token contract can still fail or grief a charge.
 - **Keeper tips and front-running.** A plan may pay whoever settles a due
   charge a tip of at most 5% of the merchant's share (`MAX_KEEPER_BPS`), funded
   by the merchant. Settlement is open to any caller, so the first keeper to land
@@ -99,6 +102,26 @@ These are understood tradeoffs, not undiscovered bugs:
 
 ## Externally visible behaviour changes
 
+### Authorization fuzzing covers every mutating entry point (#232)
+
+No externally visible behaviour changed. Each of `plan-registry`,
+`subscription` and `vault` now has a deterministic seeded fuzz test
+(`fuzz_mutating_functions_reject_absent_and_wrong_signers`) that drives every
+mutating entry point with no authorization, with an unrelated signer, and —
+where the function operates on stored state — with an unrelated account in the
+role argument. Every case must be rejected. The existing `require_auth` and
+ownership checks in the contracts already satisfy the assertion; the tests
+are the regression guard so a removed or misplaced check fails `cargo test`.
+
+### Grace period expiry now cancels a past-due mandate (#469)
+
+A plan's frozen grace window now drives the past-due lifecycle. `mark_past_due`
+emits the new `GracePeriodStarted` event with the deadline; a successful
+`charge` before the deadline still restores `Active`. After the deadline,
+`charge` and `charge_extra` fail with `MandatePastDue`, and `expire_past_due`,
+a repeated `mark_past_due` or `flag_failed_charge` cancels the mandate and
+emits `PastDueExpired` then `Cancelled`. Plans with a zero grace window keep
+the previous behaviour.
 ### A plan accepts at most `MAX_ACCEPTED_TOKENS` tokens (#234)
 
 `plan-registry:create_plan` and `create_plans` now reject a plan whose
