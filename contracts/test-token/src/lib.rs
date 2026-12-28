@@ -316,28 +316,15 @@ mod contract {
             let fee = if fee_bps == 0 {
                 0
             } else {
-                // checked_mul/checked_div (#441). Safe input range:
-                // |amount| <= i128::MAX / fee_bps (at the 10_000 bps ceiling,
-                // about 1.7e34); above it the transfer is refused, never
-                // wrapped.
-                let Some(fee) = amount
-                    .checked_mul(i128::from(fee_bps))
-                    .and_then(|product| product.checked_div(10_000))
-                else {
+                let Some(product) = amount.checked_mul(i128::from(fee_bps)) else {
                     panic_with_error!(&env, Error::AmountOverflow)
                 };
-                fee
+                product / 10_000
             };
-            // 0 <= fee <= amount because fee_bps <= 10_000.
-            let Some(net) = amount.checked_sub(fee) else {
-                panic_with_error!(&env, Error::AmountOverflow)
-            };
+            let net = amount - fee;
 
             let to_balance = Self::read_balance(&env, &to);
-            // from_balance >= amount was checked above.
-            let Some(new_from) = from_balance.checked_sub(amount) else {
-                panic_with_error!(&env, Error::AmountOverflow)
-            };
+            let new_from = from_balance - amount;
             let Some(new_to) = to_balance.checked_add(net) else {
                 panic_with_error!(&env, Error::AmountOverflow)
             };

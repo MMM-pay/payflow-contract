@@ -2861,11 +2861,7 @@ mod contract {
             // debit_split; counting the total here keeps the limit from being
             // bypassed via split settlement).
             let after_both = Self::spend(env, user, token, mandate_id, total)?;
-            // Checked (#441): after_both + amount_b is the balance before the
-            // fee leg, never above the starting balance, so this cannot fail.
-            let after_a = after_both
-                .checked_add(amount_b)
-                .ok_or(Error::AmountOverflow)?;
+            let after_a = after_both + amount_b;
 
             Self::transfer_out(env, token, to_a, amount_a)?;
             Debit {
@@ -2935,15 +2931,10 @@ mod contract {
             // We want the first event to show balance after first leg, etc.
             // after_all is the balance after ALL legs.
             // after_first = after_all + sum(legs[1..])
-            //
-            // Checked (#441): every intermediate balance lies between
-            // `after_all` and the starting balance, so none of these can fail.
             let mut running_balance = after_all;
             for i in (1..legs.len()).rev() {
                 let leg = legs.get_unchecked(i);
-                running_balance = running_balance
-                    .checked_add(leg.1)
-                    .ok_or(Error::AmountOverflow)?;
+                running_balance += leg.1;
             }
 
             for i in 0..legs.len() {
@@ -2963,9 +2954,7 @@ mod contract {
                     }
                     .publish(env);
 
-                    running_balance = running_balance
-                        .checked_sub(amount)
-                        .ok_or(Error::AmountOverflow)?;
+                    running_balance -= amount;
                 }
             }
 
@@ -3188,12 +3177,12 @@ mod contract {
         }
 
         /// Largest total reserve allowed for `balance` under the deploy-time
-        /// cap. Uses the shared `bps_of` (#441), which splits the balance
-        /// before multiplying with checked arithmetic, so it is exact for
-        /// every `i128` balance. The constructor caps the rate at 10 000 bps,
-        /// where `bps_of` cannot fail; the `0` fallback is unreachable.
+        /// cap. The balance is split before multiplying so the product cannot
+        /// overflow `i128` for a very large balance.
         fn reserve_cap(env: &Env, balance: i128) -> i128 {
-            payflow_common::bps_of(balance, Self::read_reserve_cap_bps(env)).unwrap_or(0)
+            let bps = i128::from(Self::read_reserve_cap_bps(env));
+            let denominator = i128::from(BPS_DENOMINATOR);
+            (balance / denominator) * bps + (balance % denominator) * bps / denominator
         }
 
         fn validate_recovery_config(
