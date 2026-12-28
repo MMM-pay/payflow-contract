@@ -11,8 +11,8 @@
       "reason": "192,419 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main and adding per-mandate spend limits (#480) and dispute resolution (#483): set_spend_limit, dispute_charge, resolve_dispute, finalize_dispute, set_dispute_timeout, their three getters and five events. Plus ~5%, rounded up to the next KiB. It is 61,347 bytes over the 131,072-byte network limit and cannot be deployed until it shrinks; lower this to 131072 or less once it does. The gap has widened with every feature merged and will not close by compiler flags alone - the release profile is already opt-level=z, lto, panic=abort, codegen-units=1 and strip=symbols - so it needs the contract split across several deployed contracts."
     },
     "payflow_vault": {
-      "max_bytes": 102400,
-      "reason": "97,227 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main (social recovery #506 and vault balance changes) and adding estimate_storage_cost (#487) + ~5%, rounded up to the next KiB. Still well under the 131,072-byte network limit."
+      "max_bytes": 108544,
+      "reason": "102,650 bytes measured (Windows, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-28 after merging main and adding the version field to every event (#227) + ~5%, rounded up to the next KiB. Still under the 131,072-byte network limit."
     }
   }
 }
