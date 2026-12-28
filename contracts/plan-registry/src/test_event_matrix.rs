@@ -10,7 +10,7 @@ extern crate std;
 
 use super::*;
 use soroban_sdk::{
-    testutils::{Address as _, Events as _},
+    testutils::{Address as _, Events as _, Ledger as _},
     xdr::{ContractEvent, ContractEventBody, ScMap, ScSymbol, ScVal},
     Address, BytesN, Env, Event, String, Symbol, Vec,
 };
@@ -194,25 +194,38 @@ fn every_event_declares_a_schema_version() {
 }
 
 /// Events declared but not emitted by any entry point.
-const NEVER_EMITTED: &[&str] = &[];
+const NEVER_EMITTED: &[&str] = &["PlanVersionCreated"];
 
 /// Entry points that change no state. The constructor runs at deployment.
 const READ_ONLY: &[&str] = &[
     "__constructor",
     "admin",
-    "get_plan",
+    "estimate_storage_cost",
+    "get_plan_template",
     "health",
     "list_plans",
+    "list_plans_by_tag",
     "list_plans_by_token",
     "merchant_plan_count",
     "merchant_plan_listings",
     "merchant_plans",
     "next_plan_id",
+    "next_plan_template_id",
+    "plan_activated",
+    "plan_activation_ledger",
     "plan_charge_terms",
     "plan_charges_paused",
+    "plan_expired",
+    "plan_expiry_ledger",
+    "plan_fee_bps",
     "plan_grace_period",
+    "plan_metadata",
     "plan_minimum_commitment",
     "plan_paused",
+    "plan_setup_fee",
+    "plan_tags",
+    "plan_tombstone",
+    "plan_trial_period",
     "pre_charge_notice_ledgers",
     "profile",
     "token_plan_count",
@@ -300,6 +313,9 @@ fn params(env: &Env, token: &Address) -> PlanParams {
         max_subscribers: 9,
         retry_window_ledgers: Some(20),
         allow_partial_charge: false,
+        trial_period_secs: 604_800,
+        setup_fee: 2_500,
+        fee_bps: None,
     }
 }
 
@@ -316,8 +332,25 @@ impl World {
         soroban_sdk::vec![&self.env, self.text("news"), self.text("daily")]
     }
 
+    fn metadata(&self) -> PlanMetadata {
+        PlanMetadata {
+            name_hash: Some(BytesN::from_array(&self.env, &[1; 32])),
+            description_hash: None,
+            image_hash: None,
+        }
+    }
+
+    fn moved(&self, plan_id: u64) -> ContractEvent {
+        self.xdr(&MerchantPlanTransferred {
+            merchant: self.merchant.clone(),
+            plan_id,
+            new_owner: self.other.clone(),
+            version: 1,
+        })
+    }
+
     /// `PlanCreated` for a plan published from `params`.
-    fn created(&self, plan_id: u64) -> ContractEvent {
+    fn created(&self, plan_id: u64, trial_period_secs: u64, setup_fee: i128) -> ContractEvent {
         let p = params(&self.env, &self.token);
         self.xdr(&PlanCreated {
             merchant: self.merchant.clone(),
@@ -335,6 +368,8 @@ impl World {
             payout: self.merchant.clone(),
             max_subscribers: p.max_subscribers,
             retry_window_ledgers: p.retry_window_ledgers,
+            trial_period_secs,
+            setup_fee,
             version: 1,
         })
     }
@@ -378,6 +413,21 @@ impl World {
             version: 1,
         })
     }
+}
+
+/// A per-plan setting: its merchant may change it, nobody else, and one event
+/// reports the new value.
+fn setting(
+    w: Rc<World>,
+    set: fn(&World, &Address) -> bool,
+    event: fn(&World) -> ContractEvent,
+) -> Case {
+    let (r, e) = (w.clone(), w.clone());
+    case(
+        move || set(&w, &w.merchant),
+        move || set(&r, &r.other),
+        move || std::vec![event(&e)],
+    )
 }
 
 const ROWS: &[Row] = &[
@@ -429,7 +479,7 @@ const ROWS: &[Row] = &[
         case(
             move || w.create_plan(10_000),
             move || r.create_plan(0),
-            move || std::vec![e.created(e.next_plan + 1)],
+            move || std::vec![e.created(e.next_plan + 1, 0, 0)],
         )
     }),
     // One `PlanCreated` per plan, its tags if it has any, then the batch.
@@ -447,8 +497,8 @@ const ROWS: &[Row] = &[
             move || {
                 let (first, second) = (e.next_plan + 1, e.next_plan + 2);
                 std::vec![
-                    e.created(first),
-                    e.created(second),
+                    e.created(first, 604_800, 2_500),
+                    e.created(second, 604_800, 2_500),
                     e.xdr(&PlanCategoriesSet {
                         merchant: e.merchant.clone(),
                         plan_id: second,
@@ -722,6 +772,264 @@ const ROWS: &[Row] = &[
                     version: 1,
                 })]
             },
+        )
+    }),
+    // The first read of an expired plan announces the expiry, once.
+    Row {
+        name: "get_plan",
+        permissionless: true,
+        arrange: |w| {
+            let expiry = w.env.ledger().sequence() + 10;
+            w.c.set_plan_expiry(&w.merchant, &w.plan, &Some(expiry));
+            w.env.ledger().set_sequence_number(expiry);
+            let (r, e) = (w.clone(), w.clone());
+            case(
+                move || w.c.try_get_plan(&w.plan).is_ok(),
+                move || r.c.try_get_plan(&(r.next_plan + 1)).is_ok(),
+                move || {
+                    std::vec![e.xdr(&PlanExpired {
+                        merchant: e.merchant.clone(),
+                        plan_id: e.plan,
+                        expiry_ledger: expiry,
+                        version: 1,
+                    })]
+                },
+            )
+        },
+    },
+    row("create_plan_template", |w| {
+        let (r, e) = (w.clone(), w.clone());
+        let create = |w: &World, period: u64| {
+            w.c.try_create_plan_template(&w.text("Weekly"), &w.text("Every week"), &period, &25)
+                .is_ok()
+        };
+        case(
+            move || create(&w, 604_800),
+            move || create(&r, 0),
+            move || {
+                std::vec![e.xdr(&PlanTemplateCreated {
+                    admin: e.admin.clone(),
+                    template_id: TEMPLATE_ANNUAL + 1,
+                    name: e.text("Weekly"),
+                    description: e.text("Every week"),
+                    period: 604_800,
+                    keeper_bps: 25,
+                    version: 1,
+                })]
+            },
+        )
+    }),
+    row("create_plan_from_template", |w| {
+        let (r, e) = (w.clone(), w.clone());
+        let create = |w: &World, amount: i128| {
+            w.c.try_create_plan_from_template(&w.merchant, &TEMPLATE_MONTHLY, &w.token, &amount)
+                .is_ok()
+        };
+        case(
+            move || create(&w, 10_000),
+            move || create(&r, 0),
+            move || {
+                std::vec![e.xdr(&PlanCreated {
+                    merchant: e.merchant.clone(),
+                    plan_id: e.next_plan + 1,
+                    accepted_tokens: soroban_sdk::vec![&e.env, e.token.clone()],
+                    amount: 10_000,
+                    period: 2_592_000,
+                    name: e.text("Monthly"),
+                    description: e.text("Billed every 30 days"),
+                    keeper_bps: 0,
+                    category: Symbol::new(&e.env, ""),
+                    terms_uri: e.text(""),
+                    available_until: 0,
+                    referral_bps: 0,
+                    payout: e.merchant.clone(),
+                    max_subscribers: 0,
+                    retry_window_ledgers: None,
+                    trial_period_secs: 0,
+                    setup_fee: 0,
+                    version: 1,
+                })]
+            },
+        )
+    }),
+    row("set_plan_tags", |w| {
+        setting(
+            w,
+            |w, merchant| w.c.try_set_plan_tags(merchant, &w.plan, &w.tags()).is_ok(),
+            |w| {
+                w.xdr(&PlanTagsSet {
+                    merchant: w.merchant.clone(),
+                    plan_id: w.plan,
+                    tags: w.tags(),
+                    version: 1,
+                })
+            },
+        )
+    }),
+    row("set_plan_max_subscribers", |w| {
+        setting(
+            w,
+            |w, merchant| {
+                w.c.try_set_plan_max_subscribers(merchant, &w.plan, &25)
+                    .is_ok()
+            },
+            |w| {
+                w.xdr(&PlanMaxSubscribersSet {
+                    merchant: w.merchant.clone(),
+                    plan_id: w.plan,
+                    max_subscribers: 25,
+                    version: 1,
+                })
+            },
+        )
+    }),
+    row("set_plan_trial_period", |w| {
+        setting(
+            w,
+            |w, merchant| {
+                w.c.try_set_plan_trial_period(merchant, &w.plan, &86_400)
+                    .is_ok()
+            },
+            |w| {
+                w.xdr(&PlanTrialPeriodSet {
+                    merchant: w.merchant.clone(),
+                    plan_id: w.plan,
+                    trial_period_secs: 86_400,
+                    version: 1,
+                })
+            },
+        )
+    }),
+    row("set_plan_setup_fee", |w| {
+        setting(
+            w,
+            |w, merchant| w.c.try_set_plan_setup_fee(merchant, &w.plan, &700).is_ok(),
+            |w| {
+                w.xdr(&PlanSetupFeeSet {
+                    merchant: w.merchant.clone(),
+                    plan_id: w.plan,
+                    setup_fee: 700,
+                    version: 1,
+                })
+            },
+        )
+    }),
+    row("set_plan_fee_bps", |w| {
+        setting(
+            w,
+            |w, merchant| {
+                w.c.try_set_plan_fee_bps(merchant, &w.plan, &Some(75))
+                    .is_ok()
+            },
+            |w| {
+                w.xdr(&PlanFeeBpsSet {
+                    merchant: w.merchant.clone(),
+                    plan_id: w.plan,
+                    fee_bps: Some(75),
+                    version: 1,
+                })
+            },
+        )
+    }),
+    row("set_plan_activation_ledger", |w| {
+        setting(
+            w,
+            |w, merchant| {
+                w.c.try_set_plan_activation_ledger(merchant, &w.plan, &Some(900))
+                    .is_ok()
+            },
+            |w| {
+                w.xdr(&PlanActivationSet {
+                    merchant: w.merchant.clone(),
+                    plan_id: w.plan,
+                    activation_ledger: Some(900),
+                    version: 1,
+                })
+            },
+        )
+    }),
+    row("set_plan_expiry", |w| {
+        setting(
+            w,
+            |w, merchant| {
+                w.c.try_set_plan_expiry(merchant, &w.plan, &Some(900))
+                    .is_ok()
+            },
+            |w| {
+                w.xdr(&PlanExpirySet {
+                    merchant: w.merchant.clone(),
+                    plan_id: w.plan,
+                    expiry_ledger: Some(900),
+                    version: 1,
+                })
+            },
+        )
+    }),
+    row("set_plan_metadata", |w| {
+        setting(
+            w,
+            |w, merchant| {
+                w.c.try_set_plan_metadata(merchant, &w.plan, &w.metadata())
+                    .is_ok()
+            },
+            |w| {
+                w.xdr(&PlanMetadataUpdated {
+                    merchant: w.merchant.clone(),
+                    plan_id: w.plan,
+                    name_hash: w.metadata().name_hash,
+                    description_hash: None,
+                    image_hash: None,
+                    version: 1,
+                })
+            },
+        )
+    }),
+    row("soft_delete_plan", |w| {
+        setting(
+            w,
+            |w, merchant| {
+                w.c.try_soft_delete_plan(merchant, &w.plan, &w.text("replaced"))
+                    .is_ok()
+            },
+            |w| {
+                w.xdr(&PlanSoftDeleted {
+                    merchant: w.merchant.clone(),
+                    plan_id: w.plan,
+                    reason: w.text("replaced"),
+                    version: 1,
+                })
+            },
+        )
+    }),
+    row("propose_merchant_owner", |w| {
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || {
+                w.c.try_propose_merchant_owner(&w.merchant, &w.other)
+                    .is_ok()
+            },
+            move || r.c.try_propose_merchant_owner(&r.merchant, &r.zero).is_ok(),
+            move || {
+                std::vec![e.xdr(&MerchantOwnershipProposed {
+                    merchant: e.merchant.clone(),
+                    new_owner: e.other.clone(),
+                    version: 1,
+                })]
+            },
+        )
+    }),
+    // One event per plan transferred.
+    row("accept_merchant_owner", |w| {
+        w.c.propose_merchant_owner(&w.merchant, &w.other);
+        let (r, e) = (w.clone(), w.clone());
+        let accept = |w: &World, new_owner: &Address| {
+            w.c.try_accept_merchant_owner(&w.merchant, new_owner, &0, &10)
+                .is_ok()
+        };
+        case(
+            move || accept(&w, &w.other),
+            move || accept(&r, &r.admin),
+            move || std::vec![e.moved(e.plan), e.moved(e.next_plan)],
         )
     }),
 ];

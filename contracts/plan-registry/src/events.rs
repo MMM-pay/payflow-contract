@@ -56,6 +56,8 @@ pub struct PlanCreated {
     pub trial_period_secs: u64,
     /// One-time setup fee added to the first charge (#217). `0` means none.
     pub setup_fee: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a new version of an existing plan is created.
@@ -67,10 +69,12 @@ pub struct PlanVersionCreated {
     #[topic]
     pub plan_id: u64,
     #[topic]
-    pub version: u32,
+    pub plan_version: u32,
     pub amount: i128,
     pub period: u64,
     pub name: String,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted once after a successful `create_plans` batch. Individual
@@ -128,6 +132,8 @@ pub struct MerchantOwnershipProposed {
     /// Proposed new owner of all of `merchant`'s plans.
     #[topic]
     pub new_owner: Address,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a plan is transferred as part of a catalogue ownership
@@ -143,6 +149,8 @@ pub struct MerchantPlanTransferred {
     pub plan_id: u64,
     /// New owner of the plan.
     pub new_owner: Address,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant activates or deactivates a plan.
@@ -273,6 +281,8 @@ pub struct PlanTagsSet {
     pub plan_id: u64,
     /// The plan's complete new tag list.
     pub tags: Vec<String>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant changes how many ledgers before a charge falls due
@@ -366,6 +376,8 @@ pub struct PlanActivationSet {
     /// Ledger sequence from which the plan accepts new subscribers, or
     /// `None` when the schedule was cleared.
     pub activation_ledger: Option<u32>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant sets, moves or clears a plan's expiry ledger
@@ -382,6 +394,8 @@ pub struct PlanExpirySet {
     /// Ledger sequence at which the plan stops accepting new subscribers,
     /// or `None` when the expiry was cleared.
     pub expiry_ledger: Option<u32>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted once, on the first successful `get_plan` at or after a plan's
@@ -401,6 +415,8 @@ pub struct PlanExpired {
     pub plan_id: u64,
     /// Ledger sequence at which the plan stopped accepting new subscribers.
     pub expiry_ledger: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant publishes or replaces a plan's metadata hashes
@@ -421,6 +437,8 @@ pub struct PlanMetadataUpdated {
     pub description_hash: Option<BytesN<32>>,
     /// SHA-256 of the plan's image, if published.
     pub image_hash: Option<BytesN<32>>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant changes a plan's free trial length (#217). Only
@@ -436,6 +454,8 @@ pub struct PlanTrialPeriodSet {
     pub plan_id: u64,
     /// New free trial length in seconds. `0` disables the trial.
     pub trial_period_secs: u64,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant changes a plan's one-time setup fee (#217). Only
@@ -451,6 +471,8 @@ pub struct PlanSetupFeeSet {
     pub plan_id: u64,
     /// New one-time setup fee in the token's smallest unit. `0` disables it.
     pub setup_fee: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant soft-deletes a plan (#218): the plan stops taking
@@ -467,6 +489,8 @@ pub struct PlanSoftDeleted {
     pub plan_id: u64,
     /// Merchant-supplied reason for retiring the plan.
     pub reason: String,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant sets, changes or clears a plan's protocol fee
@@ -485,6 +509,8 @@ pub struct PlanFeeBpsSet {
     /// New override in basis points, at most `MAX_FEE_BPS`, or `None` when the
     /// override was cleared.
     pub fee_bps: Option<u32>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a merchant sets, changes or removes a plan's seat cap (#214).
@@ -501,6 +527,8 @@ pub struct PlanMaxSubscribersSet {
     pub plan_id: u64,
     /// Most mandates that may be open at once. `0` means unlimited.
     pub max_subscribers: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a plan template is created (#470), including the monthly,
@@ -523,4 +551,6 @@ pub struct PlanTemplateCreated {
     pub period: u64,
     /// Keeper tip in basis points of the merchant share.
     pub keeper_bps: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }

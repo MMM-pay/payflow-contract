@@ -95,6 +95,7 @@ fn plan_created_layout() {
             retry_window_ledgers: None,
             trial_period_secs: 0,
             setup_fee: 0,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -345,6 +346,7 @@ fn plan_soft_deleted_layout() {
             merchant: address(&env),
             plan_id: 7,
             reason: String::from_str(&env, "superseded by v2"),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -360,6 +362,7 @@ fn plan_expiry_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             expiry_ledger: Some(123_456),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -375,6 +378,7 @@ fn plan_expired_layout() {
             merchant: address(&env),
             plan_id: 7,
             expiry_ledger: 123_456,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -392,6 +396,7 @@ fn plan_metadata_updated_layout() {
             name_hash: Some(soroban_sdk::BytesN::from_array(&env, &[1; 32])),
             description_hash: Some(soroban_sdk::BytesN::from_array(&env, &[2; 32])),
             image_hash: None,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -407,6 +412,7 @@ fn plan_trial_period_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             trial_period_secs: 604_800,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -422,6 +428,7 @@ fn plan_setup_fee_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             setup_fee: 2_500,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -437,6 +444,7 @@ fn plan_max_subscribers_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             max_subscribers: 25,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -452,6 +460,7 @@ fn plan_fee_bps_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             fee_bps: Some(250),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -470,6 +479,7 @@ fn plan_template_created_layout() {
             description: soroban_sdk::String::from_str(&env, "Billed every 30 days"),
             period: 2_592_000,
             keeper_bps: 50,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }

@@ -42,8 +42,8 @@ pub enum SkipReason {
     /// The subscriber paused the mandate, or the merchant paused charging for
     /// its plan.
     Paused = 2,
-    /// The charge would cross the mandate's charge or spend cap, or the
-    /// subscriber's vault spend limit.
+    /// The charge would cross the mandate's charge or spend cap, its rolling
+    /// spend limit (#480), or the subscriber's vault spend limit.
     Capped = 3,
     /// Anything else; `ChargeSkipped.error_code` has the detail.
     Other = 4,

@@ -105,8 +105,8 @@ pub use events::{
     PlanExpirySet, PlanFeeBpsSet, PlanGracePeriodSet, PlanMaxSubscribersSet, PlanMetadataUpdated,
     PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet,
     PlanRenamed, PlanSetupFeeSet, PlanSoftDeleted, PlanStatusChanged, PlanSuccessorSet,
-    PlanTagsSet, PlanTemplateCreated, PlanTransferred, PlanTrialPeriodSet, PlansCreated,
-    ProfileUpdated,
+    PlanTagsSet, PlanTemplateCreated, PlanTransferred, PlanTrialPeriodSet, PlanVersionCreated,
+    PlansCreated, ProfileUpdated, EVENT_SCHEMA_VERSION,
 };
 pub use interfaces::SubscriptionContractClient;
 pub use payflow_shared::ContractHealth;
@@ -207,11 +207,11 @@ mod contract {
         PlanSoftDeleted, PlanStatusChanged, PlanSuccessorSet, PlanTagsSet, PlanTemplate,
         PlanTemplateCreated, PlanTombstone, PlanTransferred, PlanTrialPeriodSet, PlansCreated,
         Profile, ProfileUpdated, String, SubscriptionContractClient, Symbol, UpgradeRecord, Vec,
-        INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_ACCEPTED_TOKENS, MAX_BATCH_PLANS, MAX_CATEGORIES,
-        MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE,
-        MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_TOMBSTONE_REASON_LEN,
-        MAX_URL_LEN, MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
-        TEMPLATE_ANNUAL, TEMPLATE_MONTHLY, TEMPLATE_QUARTERLY,
+        EVENT_SCHEMA_VERSION, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_ACCEPTED_TOKENS,
+        MAX_BATCH_PLANS, MAX_CATEGORIES, MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_FEE_BPS,
+        MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE, MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS,
+        MAX_TERMS_LEN, MAX_TOMBSTONE_REASON_LEN, MAX_URL_LEN, MIN_CHARGE_AMOUNT, MIN_PERIOD,
+        PERSIST_BUMP, PERSIST_THRESHOLD, TEMPLATE_ANNUAL, TEMPLATE_MONTHLY, TEMPLATE_QUARTERLY,
     };
     use payflow_common::{load_instance_or_err, load_or_err};
 
@@ -774,6 +774,7 @@ mod contract {
                 merchant,
                 plan_id,
                 tags,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -901,6 +902,7 @@ mod contract {
                 merchant,
                 plan_id,
                 max_subscribers,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -944,6 +946,7 @@ mod contract {
                 merchant,
                 plan_id,
                 trial_period_secs,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1005,6 +1008,7 @@ mod contract {
                 merchant,
                 plan_id,
                 setup_fee,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1085,6 +1089,7 @@ mod contract {
                 merchant,
                 plan_id,
                 reason,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1548,6 +1553,7 @@ mod contract {
                 merchant,
                 plan_id,
                 fee_bps,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1681,6 +1687,7 @@ mod contract {
                 merchant,
                 plan_id,
                 activation_ledger,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1765,6 +1772,7 @@ mod contract {
                 merchant,
                 plan_id,
                 expiry_ledger,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1834,6 +1842,7 @@ mod contract {
                 name_hash: metadata.name_hash,
                 description_hash: metadata.description_hash,
                 image_hash: metadata.image_hash,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2464,6 +2473,7 @@ mod contract {
             MerchantOwnershipProposed {
                 merchant,
                 new_owner,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2542,6 +2552,7 @@ mod contract {
                     merchant: merchant.clone(),
                     plan_id,
                     new_owner: new_owner.clone(),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
 
@@ -2794,6 +2805,7 @@ mod contract {
                 merchant: plan.merchant.clone(),
                 plan_id: plan.id,
                 expiry_ledger,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
         }
@@ -2915,6 +2927,7 @@ mod contract {
                 description: template.description.clone(),
                 period: template.period,
                 keeper_bps: template.keeper_bps,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
         }
@@ -3002,6 +3015,7 @@ mod contract {
                 retry_window_ledgers: params.retry_window_ledgers,
                 trial_period_secs: params.trial_period_secs,
                 setup_fee: params.setup_fee,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -3024,6 +3038,7 @@ mod contract {
                     merchant: merchant.clone(),
                     plan_id: id,
                     fee_bps: Some(fee_bps),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }

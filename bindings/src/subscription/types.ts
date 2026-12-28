@@ -364,7 +364,77 @@ export const Error = {
    * A new subscription or upgrade was rejected because the plan's
    * activation ledger has not been reached yet (#216).
    */
-  375 : { message: "PlanNotYetActive" }
+  375 : { message: "PlanNotYetActive" },
+  /**
+   * A charge would push the mandate past the ceiling of its rolling spend
+   * window (#480). Nothing settles; retry once the window rolls over.
+   */
+  376 : { message: "SpendLimitExceeded" },
+  /**
+   * `set_spend_limit` was given a negative ceiling, or a non-zero ceiling
+   * with a zero ledger window (#480).
+   */
+  377 : { message: "InvalidWindow" },
+  /**
+   * The mandate has an open dispute (#483), so it cannot be charged until
+   * the merchant resolves it or its resolution timeout passes.
+   */
+  378 : { message: "MandateDisputed" },
+  /**
+   * The dispute entry point was called for a mandate with no open dispute
+   * (#483).
+   */
+  379 : { message: "NoOpenDispute" },
+  /**
+   * `dispute_charge` was called for a mandate that already has an open
+   * dispute (#483). One dispute at a time keeps the escrow record exact.
+   */
+  380 : { message: "DisputeAlreadyOpen" },
+  /**
+   * `finalize_dispute` was called before the dispute's resolution timeout
+   * passed (#483); the merchant still has time to answer.
+   */
+  381 : { message: "DisputeNotExpired" },
+  /**
+   * `set_dispute_timeout` was given 0 or more than
+   * `MAX_DISPUTE_TIMEOUT_LEDGERS` ledgers (#483).
+   */
+  382 : { message: "InvalidDisputeTimeout" },
+  /**
+   * `dispute_charge` was called for a mandate that has never settled a
+   * charge, so there is nothing to dispute (#483).
+   */
+  383 : { message: "NothingToDispute" }
+}
+
+/**
+ * A subscriber's dispute on a charge under one mandate (#483).
+ *
+ * The disputed amount is tracked on chain, the mandate cannot be charged
+ * while the dispute is open, and only the merchant's `resolve_dispute` or the
+ * timeout in [`Dispute::resolve_by_ledger`] closes it. Stored in a side key
+ * so the shared `Mandate` layout is unchanged.
+ */
+export interface Dispute {
+  /**
+   * Disputed amount: the mandate's recurring price when the dispute was
+   * opened. The exact amount a specific charge settled for is on that
+   * charge's `Charged` / `ChargeReceipt` event.
+   */
+  amount: bigint;
+  /**
+   * Unix seconds when the dispute was opened.
+   */
+  opened_at: bigint;
+  /**
+   * Ledger sequence in which the dispute was opened.
+   */
+  opened_ledger: number;
+  /**
+   * Last ledger in which the merchant may still resolve the dispute. From
+   * the next ledger on, anyone may call `finalize_dispute`.
+   */
+  resolve_by_ledger: number;
 }
 
 /**
@@ -566,14 +636,34 @@ export enum SkipReason {
    */
   Paused = 2,
   /**
-   * The charge would cross the mandate's charge or spend cap, or the
-   * subscriber's vault spend limit.
+   * The charge would cross the mandate's charge or spend cap, its rolling
+   * spend limit (#480), or the subscriber's vault spend limit.
    */
   Capped = 3,
   /**
    * Anything else; `ChargeSkipped.error_code` has the detail.
    */
   Other = 4
+}
+
+/**
+ * Rolling-window spending limit on one mandate (#480).
+ *
+ * Independent of the mandate's `max_total` (a lifetime ceiling) and of the
+ * vault's per-`(user, token)` limit: this one caps how much a single mandate
+ * may settle inside a window of ledgers, so a metered plan with rapid repeat
+ * charges cannot drain a vault in a burst. Stored in a side key so the
+ * shared `Mandate` layout is unchanged.
+ */
+export interface SpendLimit {
+  /**
+   * Most the mandate may settle inside one window. `0` means no limit.
+   */
+  amount: bigint;
+  /**
+   * Window length in ledgers. `0` only when `amount` is `0`.
+   */
+  window_ledgers: number;
 }
 
 /**
@@ -791,6 +881,22 @@ export interface UpgradeRecord {
    */
   wasm_hash: Uint8Array;
 }
+
+/**
+ * How a dispute was closed (#483).
+ */
+ export type DisputeOutcome =
+  /**
+   * The merchant answered with `resolve_dispute`; the mandate may be
+   * charged again.
+   */
+  { tag: "Resolved"; values: void } |
+  /**
+   * The resolution timeout passed with no merchant answer. The mandate is
+   * cancelled so no further charge can settle, and nothing more can leave
+   * the subscriber's vault under it.
+   */
+  { tag: "TimedOut"; values: void };
 
 /**
  * Summary of a mandate for list views. Contains the fields a wallet needs to
@@ -1242,6 +1348,10 @@ export interface SubscribedEvent {
      * charge. `0` means none.
      */
     setup_fee?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1624,6 +1734,44 @@ export interface ChargeSkippedEvent {
 }
 
 /**
+ * Emitted when a subscriber flags a charge under a mandate as disputed
+ * (#483). While the dispute is open the mandate cannot be charged.
+ */
+export interface DisputeOpenedEvent {
+  name: "DisputeOpened";
+  data: {
+    /**
+     * ID of the mandate under dispute.
+     */
+    mandate_id: bigint;
+    /**
+     * Subscriber who opened the dispute.
+     */
+    subscriber: string;
+    /**
+     * Merchant that has to answer it.
+     */
+    merchant: string;
+    /**
+     * Disputed amount, recorded as held pending resolution.
+     */
+    amount?: bigint;
+    /**
+     * Unix seconds the dispute was opened.
+     */
+    opened_at?: bigint;
+    /**
+     * Last ledger in which the merchant may resolve it.
+     */
+    resolve_by_ledger?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
+  };
+}
+
+/**
  * Emitted when a mandate transitions into the `PastDue` state (#34).
  */
 export interface MarkedPastDueEvent {
@@ -1863,6 +2011,36 @@ export interface ProtocolPausedEvent {
 }
 
 /**
+ * Emitted when a dispute is closed, by the merchant or by its timeout (#483).
+ */
+export interface DisputeResolvedEvent {
+  name: "DisputeResolved";
+  data: {
+    /**
+     * ID of the mandate whose dispute closed.
+     */
+    mandate_id: bigint;
+    /**
+     * Subscriber of the mandate.
+     */
+    subscriber: string;
+    /**
+     * How the dispute closed.
+     */
+    outcome?: DisputeOutcome;
+    /**
+     * Amount the merchant refunded. `0` when it refunded nothing or the
+     * dispute timed out; a timeout cannot move the merchant's funds.
+     */
+    refunded?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
+  };
+}
+
+/**
  * Structured notification (#486): emitted when a settled charge leaves its
  * mandate with no further charge possible, so the mandate expires.
  *
@@ -1908,6 +2086,10 @@ export interface MandateExpiringEvent {
      * at its spend cap.
      */
     max_charges_reached?: boolean;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1967,6 +2149,10 @@ export interface MandateUpgradedEvent {
      * When the next charge falls due. The upgrade does not move it.
      */
     next_charge?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -2062,6 +2248,10 @@ export interface MandateActivatedEvent {
      * Ledger sequence in which the activating charge settled.
      */
     ledger?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -2158,6 +2348,79 @@ export interface MaxChargesChangedEvent {
 }
 
 /**
+ * Emitted when a subscriber sets, changes or clears the rolling spending
+ * limit of a mandate (#480).
+ */
+export interface SpendLimitChangedEvent {
+  name: "SpendLimitChanged";
+  data: {
+    /**
+     * ID of the mandate whose limit changed.
+     */
+    mandate_id: bigint;
+    /**
+     * Subscriber who set the limit.
+     */
+    subscriber: string;
+    /**
+     * New ceiling per window, or `0` when the limit was cleared.
+     */
+    amount?: bigint;
+    /**
+     * New window length in ledgers, or `0` when the limit was cleared.
+     */
+    window_ledgers?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
+  };
+}
+
+/**
+ * Emitted when a settled charge brings a mandate's rolling-window spend to
+ * its ceiling (#480).
+ *
+ * A charge that would go past the ceiling is rejected with
+ * `SpendLimitExceeded`, and the rejection rolls back the `SpendLimitReached`
+ * it would have published, so this event marks the charge that landed exactly
+ * on the limit. The next charge is refused until the window rolls over.
+ */
+export interface SpendLimitReachedEvent {
+  name: "SpendLimitReached";
+  data: {
+    /**
+     * ID of the mandate that reached its window ceiling.
+     */
+    mandate_id: bigint;
+    /**
+     * Subscriber of the mandate.
+     */
+    subscriber: string;
+    /**
+     * The window ceiling.
+     */
+    amount?: bigint;
+    /**
+     * Total settled inside the window, equal to `amount`.
+     */
+    spent?: bigint;
+    /**
+     * Ledger sequence at which the current window opened.
+     */
+    window_start_ledger?: number;
+    /**
+     * Window length in ledgers.
+     */
+    window_ledgers?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
+  };
+}
+
+/**
  * Emitted when a mandate enters its grace period after a failed charge (#469).
  *
  * The grace period starts when `mark_past_due` moves a due, unpaid mandate to
@@ -2192,6 +2455,10 @@ export interface GracePeriodStartedEvent {
      * Unix seconds when the grace period ends and cancellation is allowed.
      */
     expires_at?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -2241,6 +2508,27 @@ export interface ProtocolPauseChangedEvent {
      * `true` when the protocol is now paused, `false` when it resumed.
      */
     paused?: boolean;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
+  };
+}
+
+/**
+ * Emitted when the admin changes the dispute resolution timeout (#483).
+ */
+export interface DisputeTimeoutChangedEvent {
+  name: "DisputeTimeoutChanged";
+  data: {
+    /**
+     * Admin that made the change.
+     */
+    admin: string;
+    /**
+     * New timeout in ledgers.
+     */
+    ledger_count?: number;
     /**
      * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
      */
@@ -2377,5 +2665,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | MandateUpgradedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateActivatedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | GracePeriodStartedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
+    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | ChargeSkippedEvent | DisputeOpenedEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | DisputeResolvedEvent | MandateExpiringEvent | MandateUpgradedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateActivatedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | SpendLimitChangedEvent | SpendLimitReachedEvent | GracePeriodStartedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | DisputeTimeoutChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
     

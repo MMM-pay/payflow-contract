@@ -484,6 +484,10 @@ export interface DustSweptEvent {
      * reserved for mandates.
      */
     balance?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -514,6 +518,10 @@ export interface LowBalanceEvent {
      * Deposit needed to reach the threshold again: `threshold - balance`.
      */
     deficit?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -624,6 +632,10 @@ export interface PausedEventEvent {
      * Admin that activated the pause.
      */
     admin: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -685,6 +697,10 @@ export interface UnpausedEventEvent {
      * Admin that deactivated the pause.
      */
     admin: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -724,6 +740,10 @@ export interface VaultTransferEvent {
      * Updated balance of `user` in the destination vault.
      */
     to_balance?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -812,6 +832,10 @@ export interface RecoveryCancelledEvent {
      * Owner that cancelled the pending recovery.
      */
     owner: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -830,6 +854,10 @@ export interface RecoveryCompletedEvent {
      * New vault owner after the recovery completed.
      */
     new_owner: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -854,6 +882,10 @@ export interface RecoveryInitiatedEvent {
      * Unix timestamp in seconds after which the recovery can complete.
      */
     execute_after?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -907,6 +939,10 @@ export interface SnapshotIntervalSetEvent {
      * New minimum ledgers between snapshots of one (user, token) balance.
      */
     interval_ledgers?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -925,6 +961,10 @@ export interface TokenAllowlistUpdatedEvent {
      * Complete list of approved token addresses. Empty allows every token.
      */
     tokens?: Array<string>;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -969,6 +1009,10 @@ export interface LowBalanceThresholdSetEvent {
      * New threshold, in the token's smallest unit. 0 disables the alert.
      */
     threshold?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 

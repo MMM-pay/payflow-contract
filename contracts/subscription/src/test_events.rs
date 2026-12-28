@@ -98,6 +98,7 @@ fn subscribed_layout() {
             start_ledger: Some(1_000),
             trial_period_secs: 0,
             setup_fee: 0,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -115,6 +116,7 @@ fn mandate_activated_layout() {
             subscriber: a,
             start_ledger: 1_000,
             ledger: 1_005,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -410,6 +412,7 @@ fn grace_period_started_layout() {
             past_due_since: 1_700_000_000,
             grace_period_secs: 604_800,
             expires_at: 1_700_604_800,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }

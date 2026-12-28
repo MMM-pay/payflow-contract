@@ -10,7 +10,7 @@ extern crate std;
 
 use super::*;
 use soroban_sdk::{
-    testutils::{Address as _, Events as _},
+    testutils::{Address as _, Events as _, Ledger as _},
     token::StellarAssetClient,
     xdr::{ContractEvent, ContractEventBody, ScMap, ScSymbol, ScVal},
     Address, BytesN, Env, Event,
@@ -201,26 +201,37 @@ const NEVER_EMITTED: &[&str] = &[];
 const READ_ONLY: &[&str] = &[
     "__constructor",
     "admin",
+    "allowed_tokens",
     "allowlist_enabled",
     "balance",
+    "balance_snapshot_at",
     "balances",
     "can_debit",
     "can_deposit",
+    "committed_vs_free_balance",
     "cooldown_ends_at",
     "cooldown_ledgers",
     "debitable",
     "deposit_cap",
+    "estimate_storage_cost",
+    "get_balance_at",
     "health",
     "large_withdrawal_threshold",
+    "low_balance_threshold",
     "min_balance",
     "operator",
+    "paused",
+    "pending_recovery",
+    "recovery_config",
     "reserve_cap_bps",
     "reserved",
     "reserved_total",
+    "snapshot_interval",
     "spend_limit",
     "subscription",
     "token_allowed",
     "top_up_target",
+    "trusted_vault",
     "unreserved_balance",
     "upgrade_history",
     "version",
@@ -229,6 +240,8 @@ const READ_ONLY: &[&str] = &[
 
 const MANDATE: u64 = 7;
 const COOLDOWN: u32 = 100;
+/// Seconds between initiating and completing a recovery.
+const RECOVERY_DELAY: u64 = 3_600;
 const FUNDS: i128 = 10_000;
 const UPGRADE_WASM: &[u8] = include_bytes!("../testdata/payflow_vault.wasm");
 
@@ -243,6 +256,8 @@ struct World {
     user: Address,
     other: Address,
     zero: Address,
+    /// The only recovery address, enough on its own.
+    guardian: Address,
 }
 
 fn world() -> World {
@@ -254,7 +269,18 @@ fn world() -> World {
         .register_stellar_asset_contract_v2(Address::generate(&env))
         .address();
     let minter = StellarAssetClient::new(&env, &token);
-    let id = env.register(Vault, (admin.clone(), 10_000u32, COOLDOWN));
+    let guardian = Address::generate(&env);
+    let id = env.register(
+        Vault,
+        (
+            admin.clone(),
+            10_000u32,
+            COOLDOWN,
+            soroban_sdk::vec![&env, guardian.clone()],
+            1u32,
+            RECOVERY_DELAY,
+        ),
+    );
     let c = VaultClient::new(&env, &id);
     c.set_subscription(&Address::generate(&env));
     minter.mint(&user, &(2 * FUNDS));
@@ -269,6 +295,7 @@ fn world() -> World {
         token,
         minter,
         user,
+        guardian,
     }
 }
 
@@ -299,6 +326,28 @@ impl World {
         })
     }
 
+    /// Another vault with the same admin.
+    fn peer(&self) -> VaultClient<'static> {
+        let id = self.env.register(
+            Vault,
+            (
+                self.admin.clone(),
+                10_000u32,
+                0u32,
+                Vec::<Address>::new(&self.env),
+                0u32,
+                0u64,
+            ),
+        );
+        VaultClient::new(&self.env, &id)
+    }
+
+    /// Start handing the vault to `other`.
+    fn recover(&self) {
+        let signers = soroban_sdk::vec![&self.env, self.guardian.clone()];
+        self.c.initiate_recovery(&signers, &self.other);
+    }
+
     fn withdrawn(&self, amount: i128, balance: i128) -> ContractEvent {
         self.xdr(&Withdraw {
             user: self.user.clone(),
@@ -311,7 +360,11 @@ impl World {
 }
 
 const ROWS: &[Row] = &[
+    // Can be set only once, so start from a vault without one.
     row("set_subscription", |w| {
+        w.env.as_contract(&w.id, || {
+            w.env.storage().instance().remove(&DataKey::Subscription);
+        });
         let r = w.clone();
         case(
             move || w.c.try_set_subscription(&w.other).is_ok(),
@@ -712,6 +765,236 @@ const ROWS: &[Row] = &[
                 std::vec![e.xdr(&EmergencyWithdraw {
                     subscriber: e.user.clone(),
                     amount: 4_000,
+                    version: 1,
+                })]
+            },
+        )
+    }),
+    // A charge that leaves less than the subscriber's threshold says so.
+    row("debit", |w| {
+        w.c.set_low_balance_threshold(&w.user, &w.token, &9_500);
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_debit(&w.user, &w.token, &w.other, &1_000).is_ok(),
+            move || r.c.try_debit(&r.user, &r.token, &r.other, &0).is_ok(),
+            move || {
+                std::vec![
+                    e.debit(&e.other, 1_000, 9_000),
+                    e.xdr(&LowBalance {
+                        user: e.user.clone(),
+                        token: e.token.clone(),
+                        deficit: 500,
+                        version: 1,
+                    }),
+                ]
+            },
+        )
+    }),
+    row("set_low_balance_threshold", |w| {
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || {
+                w.c.try_set_low_balance_threshold(&w.user, &w.token, &500)
+                    .is_ok()
+            },
+            move || {
+                r.c.try_set_low_balance_threshold(&r.user, &r.token, &-1)
+                    .is_ok()
+            },
+            move || {
+                std::vec![e.xdr(&LowBalanceThresholdSet {
+                    user: e.user.clone(),
+                    token: e.token.clone(),
+                    threshold: 500,
+                    version: 1,
+                })]
+            },
+        )
+    }),
+    row("sweep_dust", |w| {
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_sweep_dust(&w.user, &w.token, &FUNDS).is_ok(),
+            move || r.c.try_sweep_dust(&r.user, &r.token, &(FUNDS - 1)).is_ok(),
+            move || {
+                std::vec![
+                    e.xdr(&DustSwept {
+                        user: e.user.clone(),
+                        token: e.token.clone(),
+                        amount: FUNDS,
+                        threshold: FUNDS,
+                        balance: 0,
+                        version: 1,
+                    }),
+                    e.withdrawn(FUNDS, 0),
+                ]
+            },
+        )
+    }),
+    row("set_allowed_tokens", |w| {
+        let (r, e) = (w.clone(), w.clone());
+        let allow = |w: &World, admin: &Address| {
+            w.c.try_set_allowed_tokens(admin, &soroban_sdk::vec![&w.env, w.token.clone()])
+                .is_ok()
+        };
+        case(
+            move || allow(&w, &w.admin),
+            move || allow(&r, &r.other),
+            move || {
+                std::vec![e.xdr(&TokenAllowlistUpdated {
+                    admin: e.admin.clone(),
+                    tokens: soroban_sdk::vec![&e.env, e.token.clone()],
+                    version: 1,
+                })]
+            },
+        )
+    }),
+    row("set_snapshot_interval", |w| {
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_set_snapshot_interval(&w.admin, &50).is_ok(),
+            move || r.c.try_set_snapshot_interval(&r.other, &50).is_ok(),
+            move || {
+                std::vec![e.xdr(&SnapshotIntervalSet {
+                    admin: e.admin.clone(),
+                    interval_ledgers: 50,
+                    version: 1,
+                })]
+            },
+        )
+    }),
+    row("set_trusted_vault", |w| {
+        let peer = w.peer().address;
+        let r = w.clone();
+        case(
+            move || w.c.try_set_trusted_vault(&peer, &true).is_ok(),
+            move || r.c.try_set_trusted_vault(&r.id, &true).is_ok(),
+            || std::vec![],
+        )
+    }),
+    row("transfer_between_vaults", |w| {
+        let peer = w.peer();
+        peer.set_trusted_vault(&w.id, &true);
+        let to_vault = peer.address;
+        let (r, e, to) = (w.clone(), w.clone(), to_vault.clone());
+        case(
+            move || {
+                w.c.try_transfer_between_vaults(&w.user, &w.token, &to, &1_000)
+                    .is_ok()
+            },
+            move || {
+                r.c.try_transfer_between_vaults(&r.user, &r.token, &r.id, &1_000)
+                    .is_ok()
+            },
+            move || {
+                std::vec![e.xdr(&VaultTransfer {
+                    user: e.user.clone(),
+                    token: e.token.clone(),
+                    from_vault: e.id.clone(),
+                    to_vault: to_vault.clone(),
+                    amount: 1_000,
+                    from_balance: 9_000,
+                    to_balance: 1_000,
+                    version: 1,
+                })]
+            },
+        )
+    }),
+    // The source vault reports the transfer, so the destination stays silent.
+    row("credit_from_vault", |w| {
+        let from = w.peer().address;
+        w.c.set_trusted_vault(&from, &true);
+        w.minter.mint(&from, &FUNDS);
+        let (r, untrusted) = (w.clone(), w.other.clone());
+        let credit = |w: &World, from: &Address| {
+            w.c.try_credit_from_vault(from, &w.user, &w.token, &1_000)
+                .is_ok()
+        };
+        case(
+            move || credit(&w, &from),
+            move || credit(&r, &untrusted),
+            || std::vec![],
+        )
+    }),
+    row("initiate_recovery", |w| {
+        let (r, e) = (w.clone(), w.clone());
+        let initiate = |w: &World, signer: &Address| {
+            w.c.try_initiate_recovery(&soroban_sdk::vec![&w.env, signer.clone()], &w.other)
+                .is_ok()
+        };
+        case(
+            move || initiate(&w, &w.guardian),
+            move || initiate(&r, &r.user),
+            move || {
+                std::vec![e.xdr(&RecoveryInitiated {
+                    owner: e.admin.clone(),
+                    new_owner: e.other.clone(),
+                    execute_after: RECOVERY_DELAY,
+                    version: 1,
+                })]
+            },
+        )
+    }),
+    // Anyone may complete a recovery once its delay has passed.
+    Row {
+        name: "complete_recovery",
+        permissionless: true,
+        arrange: |w| {
+            w.recover();
+            w.env.ledger().set_timestamp(RECOVERY_DELAY);
+            let (r, e) = (w.clone(), w.clone());
+            case(
+                move || w.c.try_complete_recovery().is_ok(),
+                move || {
+                    r.env.ledger().set_timestamp(RECOVERY_DELAY - 1);
+                    r.c.try_complete_recovery().is_ok()
+                },
+                move || {
+                    std::vec![e.xdr(&RecoveryCompleted {
+                        old_owner: e.admin.clone(),
+                        new_owner: e.other.clone(),
+                        version: 1,
+                    })]
+                },
+            )
+        },
+    },
+    row("cancel_recovery", |w| {
+        w.recover();
+        let e = w.clone();
+        Case {
+            call: Box::new(move || w.c.try_cancel_recovery().is_ok()),
+            refused: None,
+            expected: Box::new(move || {
+                std::vec![e.xdr(&RecoveryCancelled {
+                    owner: e.admin.clone(),
+                    version: 1,
+                })]
+            }),
+        }
+    }),
+    row("pause", |w| {
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_pause(&w.admin).is_ok(),
+            move || r.c.try_pause(&r.other).is_ok(),
+            move || {
+                std::vec![e.xdr(&PausedEvent {
+                    admin: e.admin.clone(),
+                    version: 1,
+                })]
+            },
+        )
+    }),
+    row("unpause", |w| {
+        w.c.pause(&w.admin);
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_unpause(&w.admin).is_ok(),
+            move || r.c.try_unpause(&r.other).is_ok(),
+            move || {
+                std::vec![e.xdr(&UnpausedEvent {
+                    admin: e.admin.clone(),
                     version: 1,
                 })]
             },

@@ -36,6 +36,7 @@ Emitted when a merchant proposes transferring their entire catalogue to a new ow
 | --- | --- | --- | --- |
 | `merchant` | `Address` | yes | Merchant proposing the transfer. |
 | `new_owner` | `Address` | yes | Proposed new owner of all of `merchant`'s plans. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `MerchantPlanTransferred` (`merchant_plan_transferred`)
 
@@ -46,6 +47,7 @@ Emitted when a plan is transferred as part of a catalogue ownership handover (#2
 | `merchant` | `Address` | yes | Merchant whose plan is being transferred. |
 | `plan_id` | `u64` | yes | Plan being transferred. |
 | `new_owner` | `Address` |  | New owner of the plan. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlanActivationSet` (`plan_activation_set`)
 
@@ -56,6 +58,7 @@ Emitted when a merchant schedules, moves or clears the ledger at which a plan be
 | `merchant` | `Address` | yes | Merchant that owns the plan. |
 | `plan_id` | `u64` | yes | Plan whose activation ledger changed. |
 | `activation_ledger` | `Option<u32>` |  | Ledger sequence from which the plan accepts new subscribers, or `None` when the schedule was cleared. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlanCategoriesSet` (`plan_categories_set`)
 
@@ -102,6 +105,7 @@ Emitted when a merchant publishes a new plan.
 | `retry_window_ledgers` | `Option<u32>` |  | Ledgers after a charge falls due during which a failure may be retried before it is flagged (#343). `None` means the plan has no retry window. |
 | `trial_period_secs` | `u64` |  | Free trial length in seconds (#217). `0` means no trial. |
 | `setup_fee` | `i128` |  | One-time setup fee added to the first charge (#217). `0` means none. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlanDeleted` (`plan_deleted`)
 
@@ -123,6 +127,7 @@ Emitted once, on the first successful `get_plan` at or after a plan's expiry led
 | `merchant` | `Address` | yes | Merchant that owns the plan. |
 | `plan_id` | `u64` | yes | Plan that has expired. |
 | `expiry_ledger` | `u32` |  | Ledger sequence at which the plan stopped accepting new subscribers. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlanExpirySet` (`plan_expiry_set`)
 
@@ -133,6 +138,7 @@ Emitted when a merchant sets, moves or clears a plan's expiry ledger (#479). `No
 | `merchant` | `Address` | yes | Merchant that owns the plan. |
 | `plan_id` | `u64` | yes | Plan whose expiry changed. |
 | `expiry_ledger` | `Option<u32>` |  | Ledger sequence at which the plan stops accepting new subscribers, or `None` when the expiry was cleared. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlanFeeBpsSet` (`plan_fee_bps_set`)
 
@@ -143,6 +149,7 @@ Emitted when a merchant sets, changes or clears a plan's protocol fee override (
 | `merchant` | `Address` | yes | Merchant that owns the plan. |
 | `plan_id` | `u64` | yes | Plan whose fee override changed. |
 | `fee_bps` | `Option<u32>` |  | New override in basis points, at most `MAX_FEE_BPS`, or `None` when the override was cleared. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlanGracePeriodSet` (`plan_grace_period_set`)
 
@@ -164,6 +171,7 @@ Emitted when a merchant sets, changes or removes a plan's seat cap (#214). Only 
 | `merchant` | `Address` | yes | Merchant that owns the plan. |
 | `plan_id` | `u64` | yes | Plan whose seat cap changed. |
 | `max_subscribers` | `u32` |  | Most mandates that may be open at once. `0` means unlimited. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlanMetadataUpdated` (`plan_metadata_updated`)
 
@@ -176,6 +184,7 @@ Emitted when a merchant publishes or replaces a plan's metadata hashes (#474), c
 | `name_hash` | `Option<BytesN<32>>` |  | SHA-256 of the plan's display name, if published. |
 | `description_hash` | `Option<BytesN<32>>` |  | SHA-256 of the plan's description, if published. |
 | `image_hash` | `Option<BytesN<32>>` |  | SHA-256 of the plan's image, if published. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlanMinimumCommitmentSet` (`plan_minimum_commitment_set`)
 
@@ -241,6 +250,7 @@ Emitted when a merchant changes a plan's one-time setup fee (#217). Only mandate
 | `merchant` | `Address` | yes | Merchant that owns the plan. |
 | `plan_id` | `u64` | yes | Plan whose setup fee changed. |
 | `setup_fee` | `i128` |  | New one-time setup fee in the token's smallest unit. `0` disables it. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlanSoftDeleted` (`plan_soft_deleted`)
 
@@ -251,6 +261,7 @@ Emitted when a merchant soft-deletes a plan (#218): the plan stops taking new su
 | `merchant` | `Address` | yes | Merchant that owned the plan. |
 | `plan_id` | `u64` | yes | Plan that was soft-deleted. |
 | `reason` | `String` |  | Merchant-supplied reason for retiring the plan. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlanStatusChanged` (`plan_status_changed`)
 
@@ -283,6 +294,7 @@ Emitted when a merchant sets or replaces a plan's discovery tags through `set_pl
 | `merchant` | `Address` | yes | Merchant that owns the plan. |
 | `plan_id` | `u64` | yes | Plan whose tags changed. |
 | `tags` | `Vec<String>` |  | The plan's complete new tag list. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlanTemplateCreated` (`plan_template_created`)
 
@@ -296,6 +308,7 @@ Emitted when a plan template is created (#470), including the monthly, quarterly
 | `description` | `String` |  | Short summary given to plans created from the template. |
 | `period` | `u64` |  | Billing period in seconds. |
 | `keeper_bps` | `u32` |  | Keeper tip in basis points of the merchant share. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlanTransferred` (`plan_transferred`)
 
@@ -317,6 +330,7 @@ Emitted when a merchant changes a plan's free trial length (#217). Only mandates
 | `merchant` | `Address` | yes | Merchant that owns the plan. |
 | `plan_id` | `u64` | yes | Plan whose trial length changed. |
 | `trial_period_secs` | `u64` |  | New free trial length in seconds. `0` disables the trial. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlanVersionCreated` (`plan_version_created`)
 
@@ -326,10 +340,11 @@ Emitted when a new version of an existing plan is created.
 | --- | --- | --- | --- |
 | `merchant` | `Address` | yes |  |
 | `plan_id` | `u64` | yes |  |
-| `version` | `u32` | yes |  |
+| `plan_version` | `u32` | yes |  |
 | `amount` | `i128` |  |  |
 | `period` | `u64` |  |  |
 | `name` | `String` |  |  |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `PlansCreated` (`plans_created`)
 
@@ -513,6 +528,7 @@ Emitted when a subscriber flags a charge under a mandate as disputed (#483). Whi
 | `amount` | `i128` |  | Disputed amount, recorded as held pending resolution. |
 | `opened_at` | `u64` |  | Unix seconds the dispute was opened. |
 | `resolve_by_ledger` | `u32` |  | Last ledger in which the merchant may resolve it. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `DisputeResolved` (`dispute_resolved`)
 
@@ -524,6 +540,7 @@ Emitted when a dispute is closed, by the merchant or by its timeout (#483).
 | `subscriber` | `Address` | yes | Subscriber of the mandate. |
 | `outcome` | `DisputeOutcome` |  | How the dispute closed. |
 | `refunded` | `i128` |  | Amount the merchant refunded. `0` when it refunded nothing or the dispute timed out; a timeout cannot move the merchant's funds. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `DisputeTimeoutChanged` (`dispute_timeout_changed`)
 
@@ -533,6 +550,7 @@ Emitted when the admin changes the dispute resolution timeout (#483).
 | --- | --- | --- | --- |
 | `admin` | `Address` | yes | Admin that made the change. |
 | `ledger_count` | `u32` |  | New timeout in ledgers. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `ExtraChargeCapChanged` (`extra_charge_cap_changed`)
 
@@ -599,6 +617,7 @@ Emitted when a mandate enters its grace period after a failed charge (#469). The
 | `past_due_since` | `u64` |  | Unix seconds when the mandate was marked past due. |
 | `grace_period_secs` | `u64` |  | Frozen grace window in seconds. Zero never emits this event. |
 | `expires_at` | `u64` |  | Unix seconds when the grace period ends and cancellation is allowed. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `MandateActivated` (`mandate_activated`)
 
@@ -610,6 +629,7 @@ Emitted once, on the first settled charge of a mandate created with a future act
 | `subscriber` | `Address` | yes | Account of the subscriber. |
 | `start_ledger` | `u32` |  | Ledger sequence at which the mandate was scheduled to activate. |
 | `ledger` | `u32` |  | Ledger sequence in which the activating charge settled. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `MandateCancelled` (`mandate_cancelled`)
 
@@ -670,6 +690,7 @@ Structured notification (#486): emitted when a settled charge leaves its mandate
 | `charges_made` | `u32` |  | Charges settled under the mandate, including this final one. |
 | `last_charge` | `u64` |  | Unix seconds of the final settled charge. |
 | `max_charges_reached` | `bool` |  | `true` when the mandate ended at its charge cap, `false` when it ended at its spend cap. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `MandateTransferred` (`mandate_transferred`)
 
@@ -709,6 +730,7 @@ Emitted when a subscriber upgrades a mandate onto another plan via `upgrade_mand
 | `credit_amount` | `i128` |  | Same value as `credit`, named in full. |
 | `period` | `u64` |  | The new plan's period, in seconds. |
 | `next_charge` | `u64` |  | When the next charge falls due. The upgrade does not move it. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `MarkedPastDue` (`marked_past_due`)
 
@@ -866,6 +888,7 @@ Emitted when a subscriber sets, changes or clears the rolling spending limit of 
 | `subscriber` | `Address` | yes | Subscriber who set the limit. |
 | `amount` | `i128` |  | New ceiling per window, or `0` when the limit was cleared. |
 | `window_ledgers` | `u32` |  | New window length in ledgers, or `0` when the limit was cleared. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `SpendLimitReached` (`spend_limit_reached`)
 
@@ -879,6 +902,7 @@ Emitted when a settled charge brings a mandate's rolling-window spend to its cei
 | `spent` | `i128` |  | Total settled inside the window, equal to `amount`. |
 | `window_start_ledger` | `u32` |  | Ledger sequence at which the current window opened. |
 | `window_ledgers` | `u32` |  | Window length in ledgers. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `Subscribed` (`subscribed`)
 
@@ -903,6 +927,7 @@ Emitted when a subscriber opens a new mandate against a plan.
 | `start_ledger` | `Option<u32>` |  | First ledger sequence at which the mandate may be charged (#508), or `None` when the mandate is active from creation. |
 | `trial_period_secs` | `u64` |  | Free trial length in seconds frozen from the plan (#217). `0` means no trial, so `next_charge` equals the start time. |
 | `setup_fee` | `i128` |  | One-time setup fee frozen from the plan (#217), added to the first charge. `0` means none. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `SubscribedMany` (`subscribed_many`)
 
@@ -1031,6 +1056,7 @@ Emitted alongside `Withdraw` when a subscriber sweeps a sub-threshold leftover b
 | `amount` | `i128` |  | Amount of tokens swept: the whole unreserved balance. |
 | `threshold` | `i128` |  | Threshold the caller passed; `amount` never exceeds it. |
 | `balance` | `i128` |  | Remaining balance of the subscriber for this token: whatever stays reserved for mandates. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `EmergencyWithdraw` (`emergency_withdraw`)
 
@@ -1061,6 +1087,7 @@ Emitted after a charge that leaves a subscriber's balance below the threshold th
 | `user` | `Address` | yes | Subscriber whose balance is low. |
 | `token` | `Address` | yes | Token the balance is held in. |
 | `deficit` | `i128` |  | Deposit needed to reach the threshold again: `threshold - balance`. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `LowBalanceThresholdSet` (`low_balance_threshold_set`)
 
@@ -1071,6 +1098,7 @@ Emitted when a subscriber sets, changes or removes the balance below which their
 | `user` | `Address` | yes | Subscriber whose threshold changed. |
 | `token` | `Address` | yes | Token the threshold applies to. |
 | `threshold` | `i128` |  | New threshold, in the token's smallest unit. 0 disables the alert. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `MinBalanceSet` (`min_balance_set`)
 
@@ -1099,6 +1127,7 @@ Emitted when the admin activates the emergency pause (#204). While paused, debit
 | Field | Type | Topic | Description |
 | --- | --- | --- | --- |
 | `admin` | `Address` | yes | Admin that activated the pause. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `RecoveryCancelled` (`recovery_cancelled`)
 
@@ -1107,6 +1136,7 @@ Emitted when the current vault owner cancels a pending recovery during its delay
 | Field | Type | Topic | Description |
 | --- | --- | --- | --- |
 | `owner` | `Address` | yes | Owner that cancelled the pending recovery. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `RecoveryCompleted` (`recovery_completed`)
 
@@ -1116,6 +1146,7 @@ Emitted when a pending recovery completes its delay and moves vault ownership to
 | --- | --- | --- | --- |
 | `old_owner` | `Address` | yes | Vault owner before the recovery completed. |
 | `new_owner` | `Address` | yes | New vault owner after the recovery completed. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `RecoveryInitiated` (`recovery_initiated`)
 
@@ -1126,6 +1157,7 @@ Emitted when the configured recovery addresses start transferring vault ownershi
 | `owner` | `Address` | yes | Current vault owner at the time the recovery started. |
 | `new_owner` | `Address` | yes | Address that will become the vault owner when the recovery completes. |
 | `execute_after` | `u64` |  | Unix timestamp in seconds after which the recovery can complete. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `ReserveSet` (`reserve_set`)
 
@@ -1148,6 +1180,7 @@ Emitted when the admin changes how often balance snapshots are taken (#481). 0 d
 | --- | --- | --- | --- |
 | `admin` | `Address` | yes | Admin that changed the setting. |
 | `interval_ledgers` | `u32` |  | New minimum ledgers between snapshots of one (user, token) balance. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `TokenAllowlistUpdated` (`token_allowlist_updated`)
 
@@ -1157,6 +1190,7 @@ Emitted when the admin replaces the vault's token allowlist (#421). An empty `to
 | --- | --- | --- | --- |
 | `admin` | `Address` | yes | Admin that updated the allowlist. |
 | `tokens` | `Vec<Address>` |  | Complete list of approved token addresses. Empty allows every token. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `UnpausedEvent` (`unpaused_event`)
 
@@ -1165,6 +1199,7 @@ Emitted when the admin deactivates the emergency pause (#204), re-enabling debit
 | Field | Type | Topic | Description |
 | --- | --- | --- | --- |
 | `admin` | `Address` | yes | Admin that deactivated the pause. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `VaultTransfer` (`vault_transfer`)
 
@@ -1179,6 +1214,7 @@ Emitted when an owner moves funds between two vault contracts that share the sam
 | `amount` | `i128` |  | Amount of tokens moved. |
 | `from_balance` | `i128` |  | Remaining balance of `user` in the source vault. |
 | `to_balance` | `i128` |  | Updated balance of `user` in the destination vault. |
+| `version` | `u32` |  | Layout version of this event, see `EVENT_SCHEMA_VERSION`. |
 
 ### `Withdraw` (`withdraw`)
 

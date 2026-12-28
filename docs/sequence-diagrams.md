@@ -121,11 +121,12 @@ rolls its events back.
 |---|---|---|
 | 1 | `InsufficientFunds` | The vault balance the mandate may spend is too low |
 | 2 | `Paused` | The subscriber paused the mandate, or the merchant paused the plan |
-| 3 | `Capped` | The mandate's charge or spend cap, or the subscriber's vault spend limit |
+| 3 | `Capped` | The mandate's charge or spend cap, its rolling spend limit (#480), or the subscriber's vault spend limit |
 | 4 | `Other` | Anything else; see `error_code` |
 
-Mandates that are not due, have ended or do not exist are not reported. While
-the protocol is paused the whole batch is refused, so nothing is emitted.
+Mandates that are not active or due yet, have ended or do not exist are not
+reported. While the protocol is paused the whole batch is refused, so nothing is
+emitted.
 
 ## Pre-charge notice (#437)
 

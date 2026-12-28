@@ -9,6 +9,17 @@ change the contract interface.
 
 ### Added
 
+- **#227: every event carries `version`**, the version of that event's layout,
+  as the last data field. All events start at 1. Topics are unchanged, so
+  existing filters keep working. Events are 24 bytes larger, which leaves
+  `charge_batch` less room under the 16 KiB event limit: a batch of the largest
+  charges may need to be split. `PlanVersionCreated`, which nothing emits yet,
+  renames its plan version to `plan_version`. Regenerate bindings.
+- **#228: event matrix tests.** `test_event_matrix.rs` in each contract pins the
+  complete list of events every state-changing entry point emits.
+- **#229: `ChargeSkipped` event.** `charge_batch` emits it for each due mandate
+  it could not settle, with a `SkipReason` code (`InsufficientFunds`, `Paused`,
+  `Capped` or `Other`) and the error code. Regenerate bindings.
 - **#480: rolling-window spending limits per mandate.** New subscriber entry
   point `set_spend_limit(subscriber, mandate_id, amount, window_ledgers)` sets
   the most one mandate may settle inside a window of ledgers; `amount = 0`

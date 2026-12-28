@@ -230,6 +230,7 @@ fn token_allowlist_updated_layout() {
         &super::TokenAllowlistUpdated {
             admin: a.clone(),
             tokens: soroban_sdk::vec![&env, a],
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -250,6 +251,7 @@ fn vault_transfer_layout() {
             amount: 1_000,
             from_balance: 4_000,
             to_balance: 1_000,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -283,6 +285,7 @@ fn snapshot_interval_set_layout() {
         &super::SnapshotIntervalSet {
             admin: address(&env),
             interval_ledgers: 17_280,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -299,6 +302,7 @@ fn low_balance_threshold_set_layout() {
             user: a.clone(),
             token: a,
             threshold: 5_000,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -315,6 +319,7 @@ fn low_balance_layout() {
             user: a.clone(),
             token: a,
             deficit: 3_750,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -331,6 +336,7 @@ fn recovery_initiated_layout() {
             owner: a.clone(),
             new_owner: a,
             execute_after: 1_000_086_400,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -346,6 +352,7 @@ fn recovery_completed_layout() {
         &super::RecoveryCompleted {
             old_owner: a.clone(),
             new_owner: a,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -359,6 +366,7 @@ fn recovery_cancelled_layout() {
         super::RecoveryCancelled::spec_xdr(),
         &super::RecoveryCancelled {
             owner: address(&env),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -377,6 +385,7 @@ fn dust_swept_layout() {
             amount: 37,
             threshold: 100,
             balance: 970,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }

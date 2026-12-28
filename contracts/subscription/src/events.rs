@@ -57,6 +57,8 @@ pub struct Subscribed {
     /// One-time setup fee frozen from the plan (#217), added to the first
     /// charge. `0` means none.
     pub setup_fee: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a batch of mandates is opened in a single call by
@@ -285,6 +287,8 @@ pub struct MandateActivated {
     pub start_ledger: u32,
     /// Ledger sequence in which the activating charge settled.
     pub ledger: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a mandate reaches its maximum allowed charges and completes.
@@ -421,6 +425,8 @@ pub struct MandateUpgraded {
     pub period: u64,
     /// When the next charge falls due. The upgrade does not move it.
     pub next_charge: u64,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber changes the charge cap of their own open
@@ -771,6 +777,8 @@ pub struct GracePeriodStarted {
     pub grace_period_secs: u64,
     /// Unix seconds when the grace period ends and cancellation is allowed.
     pub expires_at: u64,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a past-due mandate is cancelled after the grace period (#34).
@@ -924,6 +932,8 @@ pub struct SpendLimitChanged {
     pub amount: i128,
     /// New window length in ledgers, or `0` when the limit was cleared.
     pub window_ledgers: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a settled charge brings a mandate's rolling-window spend to
@@ -950,6 +960,8 @@ pub struct SpendLimitReached {
     pub window_start_ledger: u32,
     /// Window length in ledgers.
     pub window_ledgers: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber flags a charge under a mandate as disputed
@@ -972,6 +984,8 @@ pub struct DisputeOpened {
     pub opened_at: u64,
     /// Last ledger in which the merchant may resolve it.
     pub resolve_by_ledger: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a dispute is closed, by the merchant or by its timeout (#483).
@@ -989,6 +1003,8 @@ pub struct DisputeResolved {
     /// Amount the merchant refunded. `0` when it refunded nothing or the
     /// dispute timed out; a timeout cannot move the merchant's funds.
     pub refunded: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin changes the dispute resolution timeout (#483).
@@ -1000,6 +1016,8 @@ pub struct DisputeTimeoutChanged {
     pub admin: Address,
     /// New timeout in ledgers.
     pub ledger_count: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Structured notification (#486): emitted when a settled charge leaves its
@@ -1033,4 +1051,6 @@ pub struct MandateExpiring {
     /// `true` when the mandate ended at its charge cap, `false` when it ended
     /// at its spend cap.
     pub max_charges_reached: bool,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }

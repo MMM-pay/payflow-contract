@@ -533,6 +533,10 @@ export interface PlanCreatedEvent {
      * One-time setup fee added to the first charge (#217). `0` means none.
      */
     setup_fee?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -586,6 +590,10 @@ export interface PlanExpiredEvent {
      * Ledger sequence at which the plan stopped accepting new subscribers.
      */
     expiry_ledger?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -625,6 +633,10 @@ export interface PlanTagsSetEvent {
      * The plan's complete new tag list.
      */
     tags?: Array<string>;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -671,6 +683,10 @@ export interface PlanExpirySetEvent {
      * or `None` when the expiry was cleared.
      */
     expiry_ledger?: number | null;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -696,6 +712,10 @@ export interface PlanFeeBpsSetEvent {
      * override was cleared.
      */
     fee_bps?: number | null;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -744,6 +764,10 @@ export interface PlanSetupFeeSetEvent {
      * New one-time setup fee in the token's smallest unit. `0` disables it.
      */
     setup_fee?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -767,6 +791,10 @@ export interface PlanSoftDeletedEvent {
      * Merchant-supplied reason for retiring the plan.
      */
     reason?: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -849,6 +877,10 @@ export interface PlanActivationSetEvent {
      * `None` when the schedule was cleared.
      */
     activation_ledger?: number | null;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -949,6 +981,10 @@ export interface PlanTrialPeriodSetEvent {
      * New free trial length in seconds. `0` disables the trial.
      */
     trial_period_secs?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -980,6 +1016,10 @@ export interface PlanMetadataUpdatedEvent {
      * SHA-256 of the plan's image, if published.
      */
     image_hash?: Uint8Array | null;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1015,6 +1055,10 @@ export interface PlanTemplateCreatedEvent {
      * Keeper tip in basis points of the merchant share.
      */
     keeper_bps?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1063,6 +1107,10 @@ export interface PlanMaxSubscribersSetEvent {
      * Most mandates that may be open at once. `0` means unlimited.
      */
     max_subscribers?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1128,6 +1176,10 @@ export interface MerchantPlanTransferredEvent {
      * New owner of the plan.
      */
     new_owner?: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1190,6 +1242,10 @@ export interface MerchantOwnershipProposedEvent {
      * Proposed new owner of all of `merchant`'s plans.
      */
     new_owner: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 

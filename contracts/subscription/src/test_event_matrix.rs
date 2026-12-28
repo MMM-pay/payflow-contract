@@ -212,10 +212,13 @@ const NEVER_EMITTED: &[&str] = &["SubscribedMany", "PauseExpired"];
 const READ_ONLY: &[&str] = &[
     "__constructor",
     "admin",
+    "calculate_proration",
     "can_notify_upcoming_charge",
     "charge_batch_limit",
     "committed_per_period",
+    "dispute_timeout",
     "due_mandates",
+    "estimate_storage_cost",
     "estimated_end",
     "estimated_end_detail",
     "extend_merchant_mandates_ttl",
@@ -227,9 +230,14 @@ const READ_ONLY: &[&str] = &[
     "is_in_grace_period",
     "is_mandate_tombstoned",
     "mandate_creation_paused",
+    "mandate_dispute",
     "mandate_grace_period",
+    "mandate_info",
     "mandate_minimum_commitment",
+    "mandate_setup_fee",
+    "mandate_spend_limit",
     "mandate_terms",
+    "mandate_trial_period",
     "merchant_mandate_count",
     "merchant_mandates",
     "min_fee_delay",
@@ -257,6 +265,7 @@ const READ_ONLY: &[&str] = &[
 
 const NOW: u64 = 1_000_000;
 const MONTH: u64 = 2_592_000;
+const DISPUTE_LEDGERS: u32 = 10;
 const PRICE: i128 = 10_000;
 const FEE_BPS: u32 = 100;
 /// Protocol fee on `PRICE`.
@@ -295,7 +304,17 @@ fn world() -> World {
         .register_stellar_asset_contract_v2(Address::generate(&env))
         .address();
     let registry_id = env.register(PlanRegistry, (admin.clone(),));
-    let vault_id = env.register(Vault, (admin.clone(), 10_000u32, 0u32));
+    let vault_id = env.register(
+        Vault,
+        (
+            admin.clone(),
+            10_000u32,
+            0u32,
+            Vec::<Address>::new(&env),
+            0u32,
+            0u64,
+        ),
+    );
     let id = env.register(
         Subscription,
         (
@@ -448,11 +467,24 @@ impl World {
 
     /// Everything a new mandate of `user` on `plan` emits.
     fn subscribed(&self, mandate_id: u64, next_charge: u64, fee_bps: u32) -> StdVec<ContractEvent> {
+        let mut events = self.opened(mandate_id, &self.user, next_charge, fee_bps);
+        events.push(self.revenue(self.plan, PRICE));
+        events
+    }
+
+    /// The part of `subscribed` that concerns the mandate itself.
+    fn opened(
+        &self,
+        mandate_id: u64,
+        subscriber: &Address,
+        next_charge: u64,
+        fee_bps: u32,
+    ) -> StdVec<ContractEvent> {
         std::vec![
             self.updated(mandate_id),
             self.xdr(&Subscribed {
                 mandate_id,
-                subscriber: self.user.clone(),
+                subscriber: subscriber.clone(),
                 merchant: self.merchant.clone(),
                 plan_id: self.plan,
                 amount: PRICE,
@@ -465,9 +497,11 @@ impl World {
                 referrer: None,
                 referral_bps: 0,
                 minimum_commitment: 0,
+                start_ledger: None,
+                trial_period_secs: 0,
+                setup_fee: 0,
                 version: 1,
             }),
-            self.revenue(self.plan, PRICE),
         ]
     }
 
@@ -527,6 +561,53 @@ const PLAIN: Split = Split {
     referrer: None,
     balance: FUNDS - PRICE,
 };
+
+/// `upgrade` and `upgrade_mandate` differ only in what they return.
+fn upgrade_case(w: Rc<World>, upgrade: fn(&World, &Address, u64, u64) -> bool) -> Case {
+    let dearer = w.new_plan(2 * PRICE, 0, 0);
+    let id = w.open_charged();
+    w.at(NOW + MONTH / 2);
+    let (r, e) = (w.clone(), w.clone());
+    case(
+        move || upgrade(&w, &w.user, id, dearer),
+        move || upgrade(&r, &r.other, id, dearer),
+        move || {
+            std::vec![
+                e.updated(id),
+                e.xdr(&Upgraded {
+                    mandate_id: id,
+                    subscriber: e.user.clone(),
+                    merchant: e.merchant.clone(),
+                    old_plan_id: e.plan,
+                    new_plan_id: dearer,
+                    old_amount: PRICE,
+                    new_amount: 2 * PRICE,
+                    charged: PRICE / 2,
+                    period: MONTH,
+                    next_charge: NOW + MONTH,
+                    version: 1,
+                }),
+                e.xdr(&MandateUpgraded {
+                    mandate_id: id,
+                    subscriber: e.user.clone(),
+                    merchant: e.merchant.clone(),
+                    old_plan_id: e.plan,
+                    new_plan_id: dearer,
+                    old_amount: PRICE,
+                    new_amount: 2 * PRICE,
+                    credit: PRICE / 2,
+                    credit_amount: PRICE / 2,
+                    period: MONTH,
+                    next_charge: NOW + MONTH,
+                    version: 1,
+                }),
+                // Committed revenue follows the plan a mandate was opened
+                // on, so the new price is reported there.
+                e.revenue(e.plan, 2 * PRICE),
+            ]
+        },
+    )
+}
 
 const ROWS: &[Row] = &[
     row("subscribe", |w| {
@@ -616,6 +697,7 @@ const ROWS: &[Row] = &[
                 &3,
                 &50_000,
                 &start,
+                &None::<u32>,
                 &None::<Address>,
             )
             .is_ok()
@@ -660,6 +742,17 @@ const ROWS: &[Row] = &[
                         referrer: e.other.clone(),
                         token: e.token.clone(),
                         amount: 990,
+                        version: 1,
+                    }),
+                    e.xdr(&MandateExpiring {
+                        mandate_id: id,
+                        subscriber: e.user.clone(),
+                        merchant: e.merchant.clone(),
+                        plan_id: plan,
+                        token: e.token.clone(),
+                        charges_made: 1,
+                        last_charge: NOW,
+                        max_charges_reached: true,
                         version: 1,
                     }),
                     e.completed(id),
@@ -830,35 +923,14 @@ const ROWS: &[Row] = &[
         )
     }),
     row("upgrade", |w| {
-        let dearer = w.new_plan(2 * PRICE, 0, 0);
-        let id = w.open_charged();
-        w.at(NOW + MONTH / 2);
-        let (r, e) = (w.clone(), w.clone());
-        case(
-            move || w.c.try_upgrade(&w.user, &id, &dearer).is_ok(),
-            move || r.c.try_upgrade(&r.other, &id, &dearer).is_ok(),
-            move || {
-                std::vec![
-                    e.updated(id),
-                    e.xdr(&Upgraded {
-                        mandate_id: id,
-                        subscriber: e.user.clone(),
-                        merchant: e.merchant.clone(),
-                        old_plan_id: e.plan,
-                        new_plan_id: dearer,
-                        old_amount: PRICE,
-                        new_amount: 2 * PRICE,
-                        charged: PRICE / 2,
-                        period: MONTH,
-                        next_charge: NOW + MONTH,
-                        version: 1,
-                    }),
-                    // Committed revenue follows the plan a mandate was opened
-                    // on, so the new price is reported there.
-                    e.revenue(e.plan, 2 * PRICE),
-                ]
-            },
-        )
+        upgrade_case(w, |w, user, id, plan| {
+            w.c.try_upgrade(user, &id, &plan).is_ok()
+        })
+    }),
+    row("upgrade_mandate", |w| {
+        upgrade_case(w, |w, user, id, plan| {
+            w.c.try_upgrade_mandate(user, &id, &plan).is_ok()
+        })
     }),
     row("cancel", |w| {
         let id = w.open();
@@ -934,14 +1006,7 @@ const ROWS: &[Row] = &[
         case(
             move || w.c.try_accept_mandate_owner(&w.other, &id).is_ok(),
             move || r.c.try_accept_mandate_owner(&r.keeper, &id).is_ok(),
-            move || {
-                std::vec![e.xdr(&MandateTransferred {
-                    mandate_id: id,
-                    old_subscriber: e.user.clone(),
-                    new_subscriber: e.other.clone(),
-                    version: 1,
-                })]
-            },
+            move || std::vec![e.updated(id), e.transferred(id)],
         )
     }),
     row("end_mandate", |w| {
@@ -1360,9 +1425,266 @@ const ROWS: &[Row] = &[
             },
         )
     }),
+    // The first charge of a scheduled mandate also activates it.
+    row("charge", |w| {
+        let start_ledger = w.env.ledger().sequence() + 10;
+        let id = w.c.subscribe_at(
+            &w.user,
+            &w.plan,
+            &w.token,
+            &0,
+            &0,
+            &NOW,
+            &Some(start_ledger),
+            &None::<Address>,
+        );
+        w.env.ledger().set_sequence_number(start_ledger);
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_charge(&w.keeper, &id).is_ok(),
+            move || {
+                r.env.ledger().set_sequence_number(start_ledger - 1);
+                r.c.try_charge(&r.keeper, &id).is_ok()
+            },
+            move || {
+                let mut events = e.settled(id, &e.keeper, &PLAIN);
+                events.insert(
+                    1,
+                    e.xdr(&MandateActivated {
+                        mandate_id: id,
+                        subscriber: e.user.clone(),
+                        start_ledger,
+                        ledger: start_ledger,
+                        version: 1,
+                    }),
+                );
+                // Its revenue counts as committed only once it is active.
+                events.push(e.revenue(e.plan, PRICE));
+                events
+            },
+        )
+    }),
+    // A charge that lands exactly on the mandate's rolling spend limit.
+    row("charge", |w| {
+        let id = w.open();
+        w.c.set_spend_limit(&w.user, &id, &PRICE, &100);
+        let window_start_ledger = w.env.ledger().sequence();
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_charge(&w.keeper, &id).is_ok(),
+            move || {
+                r.c.set_spend_limit(&r.user, &id, &(PRICE - 1), &100);
+                r.c.try_charge(&r.keeper, &id).is_ok()
+            },
+            move || {
+                let mut events = std::vec![e.xdr(&SpendLimitReached {
+                    mandate_id: id,
+                    subscriber: e.user.clone(),
+                    amount: PRICE,
+                    spent: PRICE,
+                    window_start_ledger,
+                    window_ledgers: 100,
+                    version: 1,
+                })];
+                events.extend(e.settled(id, &e.keeper, &PLAIN));
+                events
+            },
+        )
+    }),
+    // Two events per mandate, then the plan's revenue once.
+    row("subscribe_batch", |w| {
+        w.fund(&w.other, FUNDS);
+        let (r, e) = (w.clone(), w.clone());
+        let subscribe = |w: &World, second: &Address| {
+            let subscribers = soroban_sdk::vec![&w.env, w.user.clone(), second.clone()];
+            w.c.try_subscribe_batch(
+                &subscribers,
+                &w.plan,
+                &w.token,
+                &3,
+                &50_000,
+                &None::<Address>,
+            )
+            .is_ok()
+        };
+        case(
+            move || subscribe(&w, &w.other),
+            move || subscribe(&r, &r.user),
+            move || {
+                let mut events = e.opened(1, &e.user, NOW, FEE_BPS);
+                events.extend(e.opened(2, &e.other, NOW, FEE_BPS));
+                events.push(e.revenue(e.plan, 2 * PRICE));
+                events
+            },
+        )
+    }),
+    row("transfer_mandate", |w| {
+        let id = w.open();
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_transfer_mandate(&w.user, &w.other, &id, &0).is_ok(),
+            move || r.c.try_transfer_mandate(&r.user, &r.user, &id, &0).is_ok(),
+            move || std::vec![e.updated(id), e.transferred(id)],
+        )
+    }),
+    row("set_spend_limit", |w| {
+        let id = w.open();
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_set_spend_limit(&w.user, &id, &PRICE, &100).is_ok(),
+            move || r.c.try_set_spend_limit(&r.other, &id, &PRICE, &100).is_ok(),
+            move || {
+                std::vec![e.xdr(&SpendLimitChanged {
+                    mandate_id: id,
+                    subscriber: e.user.clone(),
+                    amount: PRICE,
+                    window_ledgers: 100,
+                    version: 1,
+                })]
+            },
+        )
+    }),
+    row("dispute_charge", |w| {
+        w.c.set_dispute_timeout(&w.admin, &DISPUTE_LEDGERS);
+        let id = w.open_charged();
+        let resolve_by_ledger = w.env.ledger().sequence() + DISPUTE_LEDGERS;
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_dispute_charge(&w.user, &id).is_ok(),
+            move || r.c.try_dispute_charge(&r.other, &id).is_ok(),
+            move || {
+                std::vec![e.xdr(&DisputeOpened {
+                    mandate_id: id,
+                    subscriber: e.user.clone(),
+                    merchant: e.merchant.clone(),
+                    amount: PRICE,
+                    opened_at: NOW,
+                    resolve_by_ledger,
+                    version: 1,
+                })]
+            },
+        )
+    }),
+    row("resolve_dispute", |w| {
+        let id = w.open_charged();
+        w.c.dispute_charge(&w.user, &id);
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_resolve_dispute(&w.merchant, &id, &500).is_ok(),
+            move || r.c.try_resolve_dispute(&r.other, &id, &500).is_ok(),
+            move || {
+                std::vec![
+                    e.updated(id),
+                    e.xdr(&Refunded {
+                        mandate_id: id,
+                        subscriber: e.user.clone(),
+                        merchant: e.merchant.clone(),
+                        amount: 500,
+                        refunded_total: 500,
+                        version: 1,
+                    }),
+                    e.dispute_resolved(id, DisputeOutcome::Resolved, 500),
+                ]
+            },
+        )
+    }),
+    // An unanswered dispute cancels the mandate.
+    open_row("finalize_dispute", |w| {
+        w.c.set_dispute_timeout(&w.admin, &DISPUTE_LEDGERS);
+        let id = w.open_charged();
+        w.c.dispute_charge(&w.user, &id);
+        let expired = w.env.ledger().sequence() + DISPUTE_LEDGERS;
+        w.env.ledger().set_sequence_number(expired);
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_finalize_dispute(&id).is_ok(),
+            move || {
+                r.env.ledger().set_sequence_number(expired - 1);
+                r.c.try_finalize_dispute(&id).is_ok()
+            },
+            move || {
+                std::vec![
+                    e.updated(id),
+                    e.dispute_resolved(id, DisputeOutcome::TimedOut, 0),
+                    e.revenue(e.plan, 0),
+                ]
+            },
+        )
+    }),
+    row("set_dispute_timeout", |w| {
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_set_dispute_timeout(&w.admin, &50).is_ok(),
+            move || r.c.try_set_dispute_timeout(&r.other, &50).is_ok(),
+            move || {
+                std::vec![e.xdr(&DisputeTimeoutChanged {
+                    admin: e.admin.clone(),
+                    ledger_count: 50,
+                    version: 1,
+                })]
+            },
+        )
+    }),
+    // A plan with a grace period also reports when it runs out.
+    open_row("mark_past_due", |w| {
+        w.registry
+            .set_plan_grace_period(&w.merchant, &w.plan, &3_600);
+        let id = w.open_short(0);
+        let (r, e) = (w.clone(), w.clone());
+        case(
+            move || w.c.try_mark_past_due(&id).is_ok(),
+            move || r.c.try_mark_past_due(&MISSING).is_ok(),
+            move || {
+                std::vec![
+                    e.updated(id),
+                    e.xdr(&MarkedPastDue {
+                        mandate_id: id,
+                        merchant: e.merchant.clone(),
+                        subscriber: e.other.clone(),
+                        past_due_since: NOW,
+                        version: 1,
+                    }),
+                    e.xdr(&GracePeriodStarted {
+                        mandate_id: id,
+                        merchant: e.merchant.clone(),
+                        subscriber: e.other.clone(),
+                        past_due_since: NOW,
+                        grace_period_secs: 3_600,
+                        expires_at: NOW + 3_600,
+                        version: 1,
+                    }),
+                ]
+            },
+        )
+    }),
 ];
 
 impl World {
+    /// `mandate_id` moved from `user` to `other`.
+    fn transferred(&self, mandate_id: u64) -> ContractEvent {
+        self.xdr(&MandateTransferred {
+            mandate_id,
+            old_subscriber: self.user.clone(),
+            new_subscriber: self.other.clone(),
+            version: 1,
+        })
+    }
+
+    fn dispute_resolved(
+        &self,
+        mandate_id: u64,
+        outcome: DisputeOutcome,
+        refunded: i128,
+    ) -> ContractEvent {
+        self.xdr(&DisputeResolved {
+            mandate_id,
+            subscriber: self.user.clone(),
+            outcome,
+            refunded,
+            version: 1,
+        })
+    }
+
     fn plan_deleted(&self, mandate_id: u64) -> ContractEvent {
         self.xdr(&MandateCancelled {
             mandate_id,

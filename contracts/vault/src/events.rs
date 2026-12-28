@@ -38,6 +38,8 @@ pub struct TokenAllowlistUpdated {
     pub admin: Address,
     /// Complete list of approved token addresses. Empty allows every token.
     pub tokens: Vec<Address>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber's designated operator (for example a custody
@@ -130,6 +132,8 @@ pub struct DustSwept {
     /// Remaining balance of the subscriber for this token: whatever stays
     /// reserved for mandates.
     pub balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber pulls funds out to a destination other than
@@ -288,6 +292,8 @@ pub struct RecoveryInitiated {
     pub new_owner: Address,
     /// Unix timestamp in seconds after which the recovery can complete.
     pub execute_after: u64,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a pending recovery completes its delay and moves vault
@@ -301,6 +307,8 @@ pub struct RecoveryCompleted {
     /// New vault owner after the recovery completed.
     #[topic]
     pub new_owner: Address,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the current vault owner cancels a pending recovery during its
@@ -311,6 +319,8 @@ pub struct RecoveryCancelled {
     /// Owner that cancelled the pending recovery.
     #[topic]
     pub owner: Address,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when an owner moves funds between two vault contracts that share
@@ -337,6 +347,8 @@ pub struct VaultTransfer {
     pub from_balance: i128,
     /// Updated balance of `user` in the destination vault.
     pub to_balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted alongside `Withdraw` when a subscriber takes their full balance
@@ -371,6 +383,8 @@ pub struct SnapshotIntervalSet {
     pub admin: Address,
     /// New minimum ledgers between snapshots of one (user, token) balance.
     pub interval_ledgers: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin activates the emergency pause (#204). While paused,
@@ -381,6 +395,8 @@ pub struct PausedEvent {
     /// Admin that activated the pause.
     #[topic]
     pub admin: Address,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin deactivates the emergency pause (#204), re-enabling
@@ -391,6 +407,8 @@ pub struct UnpausedEvent {
     /// Admin that deactivated the pause.
     #[topic]
     pub admin: Address,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber sets, changes or removes the balance below which
@@ -406,6 +424,8 @@ pub struct LowBalanceThresholdSet {
     pub token: Address,
     /// New threshold, in the token's smallest unit. 0 disables the alert.
     pub threshold: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted after a charge that leaves a subscriber's balance below the
@@ -429,4 +449,6 @@ pub struct LowBalance {
     pub token: Address,
     /// Deposit needed to reach the threshold again: `threshold - balance`.
     pub deficit: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
