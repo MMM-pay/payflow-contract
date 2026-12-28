@@ -1,48 +1,57 @@
 //! Canonical typed storage key namespace for the plan-registry contract.
-//!
-//! The variant order and payload types are intentionally unchanged: Soroban
-//! serializes these keys into ledger storage, so reordering or renaming them
-//! would make existing entries inaccessible after a contract upgrade.
 
 use soroban_sdk::{contracttype, Address};
 
-/// Storage keys used to partition instance and persistent storage for the plan registry.
 #[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
-    /// Contract administrator address.
     Admin,
-    /// Counter storing the next sequential plan ID to be allocated.
     NextPlanId,
-    /// A published plan record stored by its unique ID.
     Plan(u64),
-    /// Number of plans a merchant has published.
+    PlanCore(u64),
+    PlanMeta(u64),
     MerchantPlanCount(Address),
-    /// The n-th plan a merchant published (0-based).
     MerchantPlan(Address, u32),
-    /// A merchant's self-declared profile.
     Profile(Address),
-    /// Number of plans priced in a given token.
     TokenPlanCount(Address),
-    /// The n-th plan priced in a given token (0-based).
     TokenPlan(Address, u32),
-    /// Position of a plan within its merchant's `MerchantPlan` index, so an
-    /// ownership transfer can remove it in constant time.
     PlanIndex(u64),
-    /// Pending ownership proposal for a plan: the address the current owner
-    /// proposed as the new owner, awaiting their acceptance.
     PlanOwnerProposal(u64),
-    /// Whether charging is paused for a plan (#315). Missing means not paused.
+    MerchantOwnerProposal(Address),
     PlanChargesPaused(u64),
-    /// Grace window for plans opened after the setting was changed (#312).
-    /// Missing means zero.
     PlanGracePeriod(u64),
-    /// Ordered list of contract upgrades: (version, ledger, `wasm_hash`).
-    /// Append-only; the initial deployment is not recorded.
     UpgradeHistory,
-    /// Proposed successor admin awaiting their acceptance (#238). Missing
-    /// means no handover is pending.
     PendingAdmin,
+    SubscriptionContract,
+    PlanMinimumCommitment(u64),
+    PlanPreChargeNotice(u64),
+    PlanExpiryLedger(u64),
+    PlanExpiryNotified(u64),
+    /// Ledger sequence from which a plan becomes subscribable (#216).
+    /// Missing means the plan is subscribable as soon as it is active.
+    PlanActivationLedger(u64),
+    PlanMetadata(u64),
+    PlanTrialPeriod(u64),
+    PlanSetupFee(u64),
+    PlanLatestVersion(u64),
+    PlanVersionCore(u64, u32),
+    PlanVersionMeta(u64, u32),
+    /// Counter storing the next plan template ID to be allocated (#470).
+    /// Missing means 1: a registry upgraded in place has no templates yet.
+    NextPlanTemplateId,
+    /// A plan template stored by its unique ID (#470). Written once, never
+    /// updated or removed.
+    PlanTemplate(u64),
+    /// Tombstone of a soft-deleted plan (#218): the reason it was retired and
+    /// the ledger that happened at. Missing means the plan is not
+    /// soft-deleted. A side key, not a `Plan` field, so plans stored before
+    /// this existed still decode.
+    PlanTombstone(u64),
+    /// Per-plan protocol fee override in basis points (#224). Missing means
+    /// the plan uses the subscription contract's global fee. A side key, like
+    /// the trial and setup fee, so plans stored before this existed still
+    /// decode.
+    PlanFeeBps(u64),
     /// Early termination fee amount and minimum billing periods for a plan
     /// (#475). Missing means the plan charges no early termination fee.
     PlanEarlyTermination(u64),

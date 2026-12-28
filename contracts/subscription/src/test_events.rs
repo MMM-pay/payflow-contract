@@ -94,10 +94,87 @@ fn subscribed_layout() {
             keeper_bps: 100,
             referrer: None,
             referral_bps: 0,
+            minimum_commitment: 3,
+            start_ledger: Some(1_000),
+            trial_period_secs: 0,
+            setup_fee: 0,
             version: 1,
         },
     );
 }
+
+#[test]
+fn mandate_activated_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "mandate_activated",
+        super::MandateActivated::spec_xdr(),
+        &super::MandateActivated {
+            mandate_id: 11,
+            subscriber: a,
+            start_ledger: 1_000,
+            ledger: 1_005,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn mandate_updated_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "mandate_updated",
+        super::MandateUpdated::spec_xdr(),
+        &super::MandateUpdated {
+            mandate_id: 11,
+            mandate: super::Mandate {
+                id: 11,
+                subscriber: a.clone(),
+                plan_id: 3,
+                merchant: a.clone(),
+                token: a.clone(),
+                amount: 4_500,
+                period: 86_400,
+                created_at: 1_700_000_000,
+                next_charge: 1_700_000_000,
+                last_charge: 0,
+                charges_made: 0,
+                max_charges: 24,
+                fee_bps: 250,
+                keeper_bps: 100,
+                paused_until: 0,
+                refunded: 0,
+                seats: 1,
+                max_total: 108_000,
+                total_spent: 0,
+                max_pause_secs: 0,
+                payout: a.clone(),
+                referrer: None,
+                referral_bps: 0,
+                status: super::MandateStatus::Active,
+                discount_bps: 0,
+                discount_charges: 0,
+                max_amount: 0,
+                extra_charge_cap: 0,
+                extra_charge_merchant_received: 0,
+                extra_charge_used: false,
+                minimum_commitment: 3,
+                plan_snapshot: super::PlanSnapshot {
+                    name: soroban_sdk::String::from_str(&env, "Pro"),
+                    amount: 4_500,
+                    period: 86_400,
+                },
+                start_ledger: None,
+            },
+            version: 1,
+        },
+    );
+}
+
 #[test]
 fn charged_layout() {
     let env = Env::default();
@@ -123,6 +200,30 @@ fn charged_layout() {
         },
     );
 }
+#[test]
+fn charge_receipt_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "charge_receipt",
+        super::ChargeReceipt::spec_xdr(),
+        &super::ChargeReceipt {
+            mandate_id: 11,
+            subscriber: a.clone(),
+            merchant: a.clone(),
+            token: a.clone(),
+            gross_amount: 4_300,
+            protocol_fee: 250,
+            keeper_tip: 50,
+            referral: 0,
+            merchant_net: 4_000,
+            vault_balance_remaining: 95_700,
+            version: 1,
+        },
+    );
+}
+
 #[test]
 fn cancelled_layout() {
     let env = Env::default();
@@ -188,16 +289,91 @@ fn mandate_completed_layout() {
     );
 }
 #[test]
-fn fee_changed_layout() {
+fn fee_pending_layout() {
     let env = Env::default();
     snapshot(
         &env,
-        "fee_changed",
-        super::FeeChanged::spec_xdr(),
-        &super::FeeChanged {
+        "fee_pending",
+        super::FeePending::spec_xdr(),
+        &super::FeePending {
             admin: address(&env),
             old_fee_bps: 250,
             new_fee_bps: 300,
+            effective_at: 51_840,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn fee_activated_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "fee_activated",
+        super::FeeActivated::spec_xdr(),
+        &super::FeeActivated {
+            old_fee_bps: 250,
+            new_fee_bps: 300,
+            effective_at: 51_840,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn protocol_paused_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "protocol_paused",
+        super::ProtocolPaused::spec_xdr(),
+        &super::ProtocolPaused {
+            admin: address(&env),
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn protocol_unpaused_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "protocol_unpaused",
+        super::ProtocolUnpaused::spec_xdr(),
+        &super::ProtocolUnpaused {
+            admin: address(&env),
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn operator_changed_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "operator_changed",
+        super::OperatorChanged::spec_xdr(),
+        &super::OperatorChanged {
+            admin: address(&env),
+            operator: Some(address(&env)),
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn charge_batch_limit_changed_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "charge_batch_limit_changed",
+        super::ChargeBatchLimitChanged::spec_xdr(),
+        &super::ChargeBatchLimitChanged {
+            operator: address(&env),
+            limit: 10,
             version: 1,
         },
     );
@@ -221,6 +397,26 @@ fn refunded_layout() {
         },
     );
 }
+#[test]
+fn grace_period_started_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "grace_period_started",
+        super::GracePeriodStarted::spec_xdr(),
+        &super::GracePeriodStarted {
+            mandate_id: 11,
+            merchant: a.clone(),
+            subscriber: a,
+            past_due_since: 1_700_000_000,
+            grace_period_secs: 604_800,
+            expires_at: 1_700_604_800,
+            version: 1,
+        },
+    );
+}
+
 #[test]
 fn charge_failed_layout() {
     let env = Env::default();
@@ -270,6 +466,7 @@ fn committed_revenue_event_excludes_derivable_previous_value() {
         token: address(&env),
         new_committed: 12_000,
         period: 86_400,
+        version: 1,
     };
     let encoded = event
         .to_xdr(&env, &address(&env))
@@ -296,6 +493,125 @@ fn mandate_deleted_layout() {
         &super::MandateDeleted {
             mandate_id: 11,
             subscriber: address(&env),
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn extra_charge_cap_changed_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "extra_charge_cap_changed",
+        super::ExtraChargeCapChanged::spec_xdr(),
+        &super::ExtraChargeCapChanged {
+            mandate_id: 11,
+            subscriber: address(&env),
+            cap: 5_000,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn extra_charged_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "extra_charged",
+        super::ExtraCharged::spec_xdr(),
+        &super::ExtraCharged {
+            mandate_id: 11,
+            subscriber: a.clone(),
+            merchant: a.clone(),
+            token: a.clone(),
+            amount: 4_000,
+            merchant_amount: 3_900,
+            fee: 100,
+            tip: 50,
+            keeper: a.clone(),
+            referral: 25,
+            referrer: Some(a),
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn committed_revenue_changed_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "committed_revenue_changed",
+        super::CommittedRevenueChanged::spec_xdr(),
+        &super::CommittedRevenueChanged {
+            plan_id: 3,
+            merchant: a.clone(),
+            token: a,
+            new_committed: 4_500,
+            period: 86_400,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn charge_upcoming_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "charge_upcoming",
+        super::ChargeUpcoming::spec_xdr(),
+        &super::ChargeUpcoming {
+            mandate_id: 11,
+            merchant: a.clone(),
+            subscriber: a.clone(),
+            plan_id: 3,
+            token: a,
+            amount: 4_500,
+            due_at: 1_700_086_400,
+            notice_ledgers: 17_280,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn partial_charge_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "partial_charge",
+        super::PartialCharge::spec_xdr(),
+        &super::PartialCharge {
+            mandate_id: 11,
+            subscriber: a.clone(),
+            merchant: a.clone(),
+            token: a,
+            amount_due: 10_000,
+            amount_billed: 4_000,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn mandate_cancelled_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "mandate_cancelled",
+        super::MandateCancelled::spec_xdr(),
+        &super::MandateCancelled {
+            mandate_id: 11,
+            subscriber: address(&env),
+            plan_id: 3,
+            reason: soroban_sdk::Symbol::new(&env, super::CANCELLED_PLAN_DELETED),
             version: 1,
         },
     );

@@ -74,6 +74,72 @@ pub struct OperationWindow {
     pub operations: u32,
 }
 
+/// One mandate's requested reserve in a bulk reserve update.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReserveUpdate {
+    /// Mandate whose reserve is being replaced.
+    pub mandate_id: u64,
+    /// New reserved amount; zero releases the reserve.
+    pub amount: i128,
+}
+
+/// Optional social-recovery configuration fixed when the vault is deployed
+/// (#506). `threshold` of the `addresses` must authorize a recovery, and the
+/// recovery takes effect only after `delay_secs` seconds.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecoveryConfig {
+    /// Addresses allowed to sign a recovery request.
+    pub addresses: Vec<Address>,
+    /// Number of distinct recovery addresses (M) needed to start a recovery.
+    pub threshold: u32,
+    /// Seconds between initiating a recovery and being able to complete it.
+    pub delay_secs: u64,
+}
+
+/// A recovery request that has collected its M-of-N signatures and is waiting
+/// for its time delay to elapse (#506).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingRecovery {
+    /// Address that becomes the vault owner when the recovery completes.
+    pub new_owner: Address,
+    /// Unix timestamp in seconds after which the recovery may complete.
+    pub execute_after: u64,
+}
+
+/// A subscriber's split of their vault balance into committed and free parts.
+///
+/// `committed` is the total reserved for active mandates — the sum of every
+/// per-mandate reserve for `(user, token)`. A mandate that was cancelled and
+/// had its reserve released with `set_reserve(..., 0)` contributes `0`, so it
+/// is excluded here. `free` is the part left to withdraw, computed with
+/// saturating subtraction so it can never underflow even if `committed` ever
+/// exceeds `balance` (defensive; `set_reserve` keeps `reserved_total <=
+/// balance`).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommittedVsFreeBalance {
+    /// Balance locked for active mandates: `reserved_total(user, token)`.
+    pub committed: i128,
+    /// Freely withdrawable balance: `balance.saturating_sub(committed)`.
+    pub free: i128,
+}
+
+/// One recorded balance for a (user, token) pair (#481): the spendable
+/// balance right after the write that took the snapshot, and the ledger
+/// sequence at which it was taken. Snapshots are an audit trail, not
+/// accounting: nothing in the vault reads them back to move funds.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BalanceSnapshot {
+    /// Ledger sequence at which the snapshot was taken.
+    pub ledger: u32,
+    /// Spendable balance after the write that took the snapshot.
+    pub balance: i128,
+}
+
 /// A single contract upgrade record.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]

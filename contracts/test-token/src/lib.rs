@@ -13,7 +13,8 @@
 #![deny(missing_docs)]
 
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, panic_with_error, Address, Env, String,
+    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, Address,
+    Env, String,
 };
 
 const DAY_IN_LEDGERS: u32 = 17_280;
@@ -59,16 +60,36 @@ mod types {
         FailTransfersTo(Address),
         /// Transfer fee in basis points, deducted from the received amount.
         TransferFeeBps,
+        /// Number of decimals reported by `decimals()`.
+        Decimals,
+        /// Whether `transfer` emits an observable event (off by default, so
+        /// existing event assertions are unchanged).
+        EmitTransferEvents,
     }
 }
 
 pub use types::{DataKey, Error};
 
 #[allow(missing_docs)]
+mod events {
+    use super::contractevent;
+
+    /// Emitted by `transfer` when the opt-in observation flag is enabled (#233).
+    #[contractevent]
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct TransferObserved {
+        /// Amount transferred.
+        pub amount: i128,
+    }
+}
+
+pub use events::TransferObserved;
+
+#[allow(missing_docs)]
 mod contract {
     use super::{
         contract, contractimpl, panic_with_error, Address, DataKey, Env, Error, String,
-        INSTANCE_BUMP, INSTANCE_THRESHOLD, PERSIST_BUMP, PERSIST_THRESHOLD,
+        TransferObserved, INSTANCE_BUMP, INSTANCE_THRESHOLD, PERSIST_BUMP, PERSIST_THRESHOLD,
     };
 
     /// A test-only token contract that can be configured to fail transfers.
@@ -165,6 +186,38 @@ mod contract {
         pub fn fail_transfers_to(env: Env, to: Address) -> bool {
             let key = DataKey::FailTransfersTo(to);
             env.storage().persistent().get(&key).unwrap_or(false)
+        }
+
+        /// Toggle the `transfer_observed` event that `transfer` publishes
+        /// (#233). Off by default so existing event snapshots are unchanged;
+        /// tests that check call ordering against the token turn it on.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits no events.
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured.
+        pub fn set_emit_transfer_events(env: Env, enabled: bool) -> Result<(), Error> {
+            let admin = Self::admin(env.clone())?;
+            admin.require_auth();
+            env.storage()
+                .instance()
+                .set(&DataKey::EmitTransferEvents, &enabled);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            Ok(())
+        }
+
+        /// Whether `transfer` publishes the `transfer_observed` event.
+        pub fn emit_transfer_events(env: Env) -> bool {
+            env.storage()
+                .instance()
+                .get(&DataKey::EmitTransferEvents)
+                .unwrap_or(false)
         }
 
         /// Set the fee-on-transfer rate in basis points (`0`–`10_000`).
@@ -294,11 +347,41 @@ mod contract {
                     Self::write_balance(&env, &admin, new_admin);
                 }
             }
+
+            if Self::emit_transfer_events(env.clone()) {
+                TransferObserved { amount }.publish(&env);
+            }
         }
 
-        /// Number of decimals for the token (7).
-        pub fn decimals(_env: Env) -> u32 {
-            7
+        /// Set the number of decimals reported by `decimals()`.
+        ///
+        /// Defaults to `7`, matching the Stellar Asset Contract. Tests use
+        /// this to exercise tokens with `0` or `18` decimals.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits no events.
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured.
+        pub fn set_decimals(env: Env, decimals: u32) -> Result<(), Error> {
+            let admin = Self::admin(env.clone())?;
+            admin.require_auth();
+            env.storage().instance().set(&DataKey::Decimals, &decimals);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            Ok(())
+        }
+
+        /// Number of decimals for the token (7 by default).
+        pub fn decimals(env: Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::Decimals)
+                .unwrap_or(7)
         }
 
         /// Human-readable token name.
@@ -446,6 +529,27 @@ mod test {
 
         // Attacker cannot transfer user's tokens
         assert!(client.try_transfer(&user, &attacker, &100).is_err());
+    }
+
+    #[test]
+    fn decimals_defaults_to_seven_and_admin_can_change_it() {
+        let env = Env::default();
+
+        let admin = Address::generate(&env);
+        let contract_id = env.register(TestToken, (admin,));
+        let client = TestTokenClient::new(&env, &contract_id);
+
+        assert_eq!(client.decimals(), 7);
+
+        env.mock_auths(&[]);
+        assert!(client.try_set_decimals(&0).is_err());
+        assert_eq!(client.decimals(), 7);
+
+        env.mock_all_auths();
+        client.set_decimals(&0);
+        assert_eq!(client.decimals(), 0);
+        client.set_decimals(&18);
+        assert_eq!(client.decimals(), 18);
     }
 
     #[test]

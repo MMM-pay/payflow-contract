@@ -1,5 +1,6 @@
 <h1 align="center">Payflow — Contracts</h1>
 
+
 <p align="center">
   <strong>Pull-based recurring payments for Stellar.</strong><br/>
   Soroban contracts that let a merchant charge a subscriber on a schedule,
@@ -63,7 +64,7 @@ Three contracts, one direction of dependency:
 
 | Contract | Owns | Depends on |
 |---|---|---|
-| `plan-registry` | Merchant plans: price, period, token | — |
+| `plan-registry` | Merchant plans: price, period, accepted tokens | — |
 | `vault` | Custody of subscriber funds | token (SEP-41) |
 | `subscription` | Mandates, scheduling, fee split | `plan-registry`, `vault` |
 
@@ -84,6 +85,8 @@ subscriber pays.
 
 - The price is copied into the mandate at subscribe time. A merchant editing a
   plan later **cannot** reprice an open mandate.
+- The subscriber selects one of the plan's accepted SEP-41 tokens when opening
+  a mandate. That token is frozen into the mandate and used for every charge.
 - `max_charges` caps total collections. `0` means open-ended.
 - `cancel` is unilateral and immediate; the merchant is not consulted.
 - A merchant can end a mandate (`end_mandate`) when it stops offering the
@@ -93,23 +96,35 @@ subscriber pays.
   vault in one burst. `next_charge` advances to `now + period`, not
   `next_charge + period`.
 - The protocol fee is capped at 10% (`MAX_FEE_BPS = 1000`) and is integer basis
-  points, frozen into each mandate when it is opened. An admin fee change only
-  applies to new mandates. There is no floating point anywhere in the contracts.
+  points, frozen into each mandate when it is opened. A merchant may set a
+  per-plan fee override with `set_plan_fee_bps`, also bounded by `MAX_FEE_BPS`,
+  for promotional pricing; it only applies to new mandates. An admin fee change
+  only applies to new mandates, and only after a minimum delay set at deployment
+  (72 hours by default). There is no floating point anywhere in the contracts.
 - A keeper tip is capped at 5% of the merchant's share (`MAX_KEEPER_BPS = 500`)
   and comes out of that share, never out of the subscriber's payment. It is
   frozen into the mandate when it is opened.
-- `upgrade` moves a mandate onto another plan of the same merchant and token.
+- `upgrade` moves a mandate onto another plan of the same merchant that accepts
+  the mandate's frozen token.
   A more expensive plan collects the price difference for the part of the
   current period that is still ahead, prorated and rounded in the subscriber's
   favour; a cheaper plan takes effect at the next charge and never refunds
   anything. See [Plan Upgrade and Downgrade Semantics](docs/plan-changes.md)
   and [ADR 0006](docs/adr/0006-prorated-upgrade-charging.md).
+  anything. See [ADR 0006](docs/adr/0006-prorated-upgrade-charging.md).
+- A subscriber can authorize one separate additional charge with
+  `set_extra_charge_cap`. Anyone may settle an amount up to that cap once;
+  it counts toward the mandate's charge and spend limits but does not move the
+  next recurring due date.
 - A merchant can pause charging for one plan without ending its mandates or
   closing it to new subscribers. Pausing only blocks settlement; resuming
   restores the same mandates.
-- A plan's grace window is copied into each mandate at sign-up.
-  `is_in_grace_period` lets a wallet warn the subscriber between the due time
-  and the end of that window. The view never changes or cancels the mandate.
+- A plan's grace window is copied into each mandate at sign-up. When a due
+  charge fails and the mandate is marked past due, `GracePeriodStarted`
+  announces the deadline and `is_in_grace_period` lets a wallet warn the
+  subscriber. A successful `charge` before the deadline restores the mandate;
+  otherwise the window expiring cancels it. The read view itself never changes
+  or cancels the mandate.
 - Vault deposits and withdrawals are limited to 8 operations per `(user,
   token)` in each 60-second window. Charges are not affected, and the window
   resets on a fixed epoch-aligned boundary.
@@ -130,27 +145,45 @@ ledger's entry size limit.
 
 **Paged reads.** `merchant_plans`, `token_plans`, `merchant_mandates` and `subscriber_mandates`
 take `start` and `limit` and return at most 50 ids (`MAX_PAGE`), because one
-transaction may touch at most 100 ledger entries. Each has a matching
+transaction may touch at most 100 ledger entries. `list_plans_by_token(token,
+start, limit)` searches the catalogue for every plan that accepts a token; it
+reads the per-token index, so its cost does not grow with the number of plans
+in other tokens. Each has a matching
 `*_count` function, and `next_plan_id` tells a client how many plans exist.
+`mandate_terms` returns a mandate's price, period, fee, charge/spend/pause
+caps, one-off cap, current pause state and next due time in one read.
 
 ## Sequence diagrams
+
+[`docs/events.md`](docs/events.md) is the events reference: every event each
+contract emits, with its topics and data fields.
 
 [`docs/sequence-diagrams.md`](docs/sequence-diagrams.md) shows the
 cross-contract calls (Subscription → PlanRegistry → Vault → token) for
 `subscribe`, `charge` and `cancel`, the errors each step can stop on, the
 events each flow emits, and what the protocol pause blocks.
+[`docs/settlement-threat-model.md`](docs/settlement-threat-model.md) explains
+the trust assumptions and attack surface for charge, vault debit and refund.
 
 See the [event contribution guide](docs/adding-events.md) to add or change a
 typed contract event, test its wire layout and regenerate bindings, and
 [`docs/event-versioning.md`](docs/event-versioning.md) for the `version` field
 stamped into every event and when to bump the schema version.
+typed contract event, test its wire layout and regenerate bindings.
+[`docs/notifications.md`](docs/notifications.md) lists the notification events
+an off-chain service can subscribe to: charge upcoming, charge succeeded,
+charge failed and mandate expiring, with their schemas.
 
 The complete numeric error reference is in [`docs/ERRORS.md`](docs/ERRORS.md), including the trigger condition for every contract error.
 
 Detailed lifecycle guides:
 
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — the three contracts and the full subscribe → charge → settle sequence
+- [`docs/INTEGRATION_FEE_COLLECTOR.md`](docs/INTEGRATION_FEE_COLLECTOR.md) — how an external protocol receives, splits and claims a share of fees
 - [`docs/plan-changes.md`](docs/plan-changes.md) — plan upgrade proration, downgrade behaviour, and state transitions for `Subscription::upgrade`
+- [`docs/economic-terms-frozen.md`](docs/economic-terms-frozen.md) — which economic terms are snapshotted at subscribe time and which can change, with examples
 - [`docs/vault-reserves.md`](docs/vault-reserves.md) — per-mandate vault reserve lifecycle, reserve delta table, and expired vs. cancelled mandate behaviour
+- [`docs/storage-ttl.md`](docs/storage-ttl.md) — storage TTLs, archival, which entries can expire, and how callers keep a mandate alive
 
 ## Architecture decision records
 
@@ -164,6 +197,7 @@ consequences) in [`docs/adr/`](docs/adr/index.md):
 - [0005: Permissionless `charge`](docs/adr/0005-permissionless-charge.md)
 - [0006: Prorated upgrade charging](docs/adr/0006-prorated-upgrade-charging.md)
 - [0007: TTL refresh on access for hot keys](docs/adr/0007-ttl-refresh-on-access.md)
+- [0008: Grace period cancellation for failed charges](docs/adr/0008-grace-period-cancellation.md)
 
 Add a new ADR whenever a design choice changes.
 
@@ -206,6 +240,14 @@ by Stellar Wallets Kit) set to **Testnet**.
 Settlement token: the native XLM Stellar Asset Contract
 (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`). The same ids, the admin and the ledger the suite was
 deployed at are in [`deployments/testnet.env`](deployments/testnet.env).
+
+## Testing networks
+
+See [TESTING_NETWORKS.md](docs/TESTING_NETWORKS.md) for guidance on testing on testnet vs Futurenet, including how to get Friendboard XLM, deploy contracts to each network, and run the full test suite.
+
+## Rustdoc
+
+[rustdoc](https://mmm-pay.github.io/payflow-contract/) is published to GitHub Pages on each tag via the `docs` workflow.
 
 ## Quick start
 
@@ -275,7 +317,11 @@ must authorize and submit with the Stellar SDK.
 
 CI builds and verifies the bindings on contract changes. Publishing a GitHub
 release publishes the matching version to npm; the repository needs an
-`NPM_TOKEN` secret. The manual **TypeScript bindings testnet smoke** workflow
+`NPM_TOKEN` secret. Every merge to `main` also publishes a prerelease,
+generated from that commit's contracts, as
+`@mmm-pay/payflow-contracts@0.0.0-nightly.<commit sha>` under the `nightly`
+dist-tag (`npm install @mmm-pay/payflow-contracts@nightly`), so `latest` stays
+on tagged releases. The manual **TypeScript bindings testnet smoke** workflow
 checks the live registry's `next_plan_id` read without a signing key.
 
 To regenerate and check the package locally after changing a contract:

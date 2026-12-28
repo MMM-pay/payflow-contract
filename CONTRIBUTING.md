@@ -31,11 +31,15 @@ A PR cannot merge unless all CI jobs pass:
 | `clippy` | `cargo clippy --all-targets -- -D warnings` |
 | `test` | `cargo test --all` |
 | `msrv` | `cargo check --all --all-targets` (on Rust 1.91.0) |
-| `build-wasm` | `stellar contract build` |
+| `build-wasm` | Two isolated `stellar contract build` runs; CI checks SHA-256 identity for `payflow_plan_registry.wasm`, `payflow_subscription.wasm` and `payflow_vault.wasm` |
 
 Run all four locally before pushing. `RUSTFLAGS="-D warnings"` is set
 globally in CI, so any new warning will fail the build — fix warnings
 before pushing.
+
+The reproducibility job intentionally checks the three deployable contracts by
+name in both builds. A missing WASM fails the job rather than silently reducing
+the set under comparison; test fixtures are not part of this check.
 
 A separate `audit.yml` workflow runs `cargo audit` on a weekly schedule and
 opens an issue automatically when a new advisory affects the dependency tree.
@@ -78,6 +82,9 @@ must read exactly the keys and shapes the old code wrote:
   config entries).
 - **Storage keys are stable.** Never rename a `DataKey` variant or change the
   shape of an already-used variant.
+- Upgrading the plan registry also configures the deployed subscription
+  contract address for token validation; `scripts/upgrade.sh` reads it from
+  `deployments/<network>.env` and requires the admin signer.
 - A change that cannot satisfy these needs a migration, not an upgrade.
 
 ## Tests
@@ -112,6 +119,20 @@ UPDATE_RESOURCE_BUDGETS=1 cargo test --all call_budgets
 
 Review every changed `contracts/*/test_snapshots/budgets.csv` in the diff before
 committing it.
+
+### WASM size budgets
+
+Each deployable contract has a byte budget in `ci/wasm_budgets.json`. The
+`wasm-size-budget` CI job checks the release WASM from the `build` job against
+it with `scripts/check_wasm_size.py`, writes a size/budget/headroom table to the
+step summary, and fails when a contract is over budget, when a built contract
+has no budget, or when a budgeted contract was not built.
+
+If a change has to make a contract bigger, raise its `max_bytes` in the same PR
+and update its `reason` to say why; reviewers see the increase in the diff.
+The job also warns when a contract is over Stellar's deployable size limit
+(`network_limit_bytes`); such a contract cannot be deployed at all.
+Locally, run `stellar contract build` and then `just wasm-size`.
 
 ### Event snapshots
 

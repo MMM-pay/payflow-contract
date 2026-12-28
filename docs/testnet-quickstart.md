@@ -54,11 +54,18 @@ The script deploys the contracts in dependency order:
 2. **vault** — initialised with the deployer as admin and a reserve cap of
    9000 bps (90 %): at most that share of a subscriber's balance may be
    earmarked as reserves, so a free balance always stays withdrawable.
-   Override it with `RESERVE_CAP_BPS=<0-10000>`.
+   Override it with `RESERVE_CAP_BPS=<0-10000>`. `COOLDOWN_LEDGERS` (default
+   17280, about 24 hours) sets how long after a deposit the full balance can
+   be withdrawn, reserves included; 0 turns that off. Optional social recovery
+   is configured with `RECOVERY_ADDRESSES` (a JSON array of addresses),
+   `RECOVERY_THRESHOLD` (M) and `RECOVERY_DELAY_SECS`; the default empty array
+   disables recovery.
 3. **subscription** — initialised with references to the registry and vault, a
    default fee of 100 bps (1 %), and the deployer as fee recipient.
 4. **Debit rights** — the vault is told that the subscription contract may
    debit it.
+5. **Plan-token validation** — the registry is told the subscription address
+   so merchants cannot publish plans using the subscription contract as a token.
 
 On success the script prints a block of environment variables:
 
@@ -100,8 +107,12 @@ A successful run ends with a JSON mandate object showing `charges_made: 1`.
 ```bash
 stellar contract invoke --id "$SUBSCRIPTION" \
   --source payflow-deployer --network testnet \
-  -- set_fee_bps --new_fee_bps 50
+  -- set_fee_bps --admin "$ADMIN" --new_bps 50 --effective_at <LEDGER>
 ```
+
+`<LEDGER>` is a ledger sequence number at least `min_fee_delay` ledgers after the
+current one (51840, about 72 hours, unless you deployed with another
+`MIN_FEE_DELAY`). The fee applies to mandates opened from that ledger on.
 
 ## Troubleshooting
 
@@ -110,6 +121,7 @@ stellar contract invoke --id "$SUBSCRIPTION" \
 | `Identity not found` during deploy | Run step 1 again; the CLI does not persist identities across machines. |
 | `InsufficientBalance` on charge | The subscriber has not deposited into the vault, or the vault balance is exhausted. |
 | `SubscriptionNotSet` on debit | The vault was not told which subscription contract may call it. The deploy script handles this automatically; a manual deploy must call `set_subscription`. |
+| `NotInitialized` on `create_plan` | The registry has not been wired to the subscription address. Call `set_subscription_contract` as the registry admin after deployment. |
 | `AlreadyInitialized` | The deploy script deployed to an existing contract ID. Use `stellar contract deploy` without `--wasm-hash` to get a fresh ID. |
 
 ## Re-deploying

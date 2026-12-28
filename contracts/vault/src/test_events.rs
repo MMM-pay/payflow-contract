@@ -168,3 +168,224 @@ fn emergency_withdraw_layout() {
         },
     );
 }
+
+#[test]
+fn delegated_deposit_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "delegated_deposit",
+        super::DelegatedDeposit::spec_xdr(),
+        &super::DelegatedDeposit {
+            operator: a.clone(),
+            subscriber: a.clone(),
+            token: a,
+            amount: 1_250,
+            balance: 9_750,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn operator_set_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "operator_set",
+        super::OperatorSet::spec_xdr(),
+        &super::OperatorSet {
+            subscriber: a.clone(),
+            operator: Some(a),
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn min_balance_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "min_balance_set",
+        super::MinBalanceSet::spec_xdr(),
+        &super::MinBalanceSet {
+            admin: address(&env),
+            min: 10_000,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn token_allowlist_updated_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "token_allowlist_updated",
+        super::TokenAllowlistUpdated::spec_xdr(),
+        &super::TokenAllowlistUpdated {
+            admin: a.clone(),
+            tokens: soroban_sdk::vec![&env, a],
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn vault_transfer_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "vault_transfer",
+        super::VaultTransfer::spec_xdr(),
+        &super::VaultTransfer {
+            user: a.clone(),
+            token: a.clone(),
+            from_vault: a.clone(),
+            to_vault: a.clone(),
+            amount: 1_000,
+            from_balance: 4_000,
+            to_balance: 1_000,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn cooldown_withdrawal_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "cooldown_withdrawal",
+        super::CooldownWithdrawal::spec_xdr(),
+        &super::CooldownWithdrawal {
+            user: a.clone(),
+            token: a,
+            amount: 10_000,
+            released_reserves: 4_000,
+            cooldown_ends_at: 17_290,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn snapshot_interval_set_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "snapshot_interval_set",
+        super::SnapshotIntervalSet::spec_xdr(),
+        &super::SnapshotIntervalSet {
+            admin: address(&env),
+            interval_ledgers: 17_280,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn low_balance_threshold_set_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "low_balance_threshold_set",
+        super::LowBalanceThresholdSet::spec_xdr(),
+        &super::LowBalanceThresholdSet {
+            user: a.clone(),
+            token: a,
+            threshold: 5_000,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn low_balance_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "low_balance",
+        super::LowBalance::spec_xdr(),
+        &super::LowBalance {
+            user: a.clone(),
+            token: a,
+            deficit: 3_750,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn recovery_initiated_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "recovery_initiated",
+        super::RecoveryInitiated::spec_xdr(),
+        &super::RecoveryInitiated {
+            owner: a.clone(),
+            new_owner: a,
+            execute_after: 1_000_086_400,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn recovery_completed_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "recovery_completed",
+        super::RecoveryCompleted::spec_xdr(),
+        &super::RecoveryCompleted {
+            old_owner: a.clone(),
+            new_owner: a,
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn recovery_cancelled_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "recovery_cancelled",
+        super::RecoveryCancelled::spec_xdr(),
+        &super::RecoveryCancelled {
+            owner: address(&env),
+            version: 1,
+        },
+    );
+}
+
+#[test]
+fn dust_swept_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "dust_swept",
+        super::DustSwept::spec_xdr(),
+        &super::DustSwept {
+            user: a.clone(),
+            token: a,
+            amount: 37,
+            threshold: 100,
+            balance: 970,
+            version: 1,
+        },
+    );
+}

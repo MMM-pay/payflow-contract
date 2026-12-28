@@ -25,13 +25,22 @@ The vault enforces these invariants on every state transition:
 3. **Withdrawable balance:** `unreserved_balance = balance - reserved_total`.
    Only `unreserved_balance` is reachable by `withdraw`, `withdraw_to`,
    `withdraw_all`, `debit`, `debit_split`, or any *other* mandate's debit.
+   One exception: within the cooldown after a deposit (`cooldown_ledgers`,
+   fixed by the constructor), a `withdraw` of exactly the full balance
+   releases every reserve and pays it all out (`CooldownWithdrawal`, #430).
 4. **Reserve cap:** `Vault::__constructor` fixes `reserve_cap_bps` (default
    `DEFAULT_RESERVE_CAP_BPS = 9_000`, i.e., 90% of `balance`, keeping at least
    10% free). Growing `reserved_total` above `balance * reserve_cap_bps /
    10_000` fails with `ReserveCapExceeded` (`3018`). Reducing or releasing a
    reserve (`new_total <= total` or `amount == 0`) is **always allowed**, even
    if the cap is `0` or `balance` has fallen below the existing total.
-5. **Mandate headroom:** `debit_mandate`, `debit_split_mandate`, and
+5. **Payout bound (#443):** whatever the reserve entries say, no withdrawal or
+   debit leaves a negative balance, `reserved_total` is never stored negative,
+   and a mandate's reserve never counts for more than `reserved_total`. This
+   keeps a reserve the `ReservedMandates` list does not name (one stored before
+   the list existed) from moving other users' funds. See
+   [VAULT_SECURITY.md](VAULT_SECURITY.md).
+6. **Mandate headroom:** `debit_mandate`, `debit_split_mandate`, and
    `debit_multi_mandate` for `mandate_id` can spend
    `unreserved_balance + reserved(user, token, mandate_id)`, drawing
    `reserved` down first (`from_reserve = own_reserve.min(total)`).
@@ -72,7 +81,7 @@ In the table below, `R` is `reserved(user, token, mandate_id)` before the call,
 
 | Operation | Contract | `reserved(mandate_id)` delta | `reserved_total` delta | `unreserved_balance` delta | Events emitted |
 |---|---|---|---|---|---|
-| `deposit(..., amt)` / `deposit_for(..., amt)` | Vault | `0` | `0` | `+amt` | `Deposit` / `DepositFor` |
+| `deposit(..., amt)` / `deposit_for(..., amt)` (designated operator, #431) | Vault | `0` | `0` | `+amt` | `Deposit` / `DelegatedDeposit` |
 | `subscribe` / `subscribe_at` | Subscription | `0` | `0` | `0` | `MandateUpdated`, `Subscribed`, `CommittedRevenueChanged` |
 | `subscribe_with_deposit(..., dep, ...)` | Subscription → Vault | `0` | `0` | `+dep` | `Deposit`, `MandateUpdated`, `Subscribed`, `CommittedRevenueChanged` |
 | `set_reserve(..., mandate_id, A)` where `A > R` | Vault | `+(A - R)` | `+(A - R)` | `-(A - R)` | `ReserveSet` |

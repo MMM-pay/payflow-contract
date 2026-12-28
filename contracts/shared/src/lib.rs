@@ -13,6 +13,11 @@
 
 use soroban_sdk::{contracttype, Address, String, Symbol};
 
+/// Hard ceiling on the protocol fee and on any per-plan fee override, in basis
+/// points of each charge: 10%. Both the subscription contract's global fee and
+/// a plan's own promotional fee must stay at or below this policy ceiling.
+pub const MAX_FEE_BPS: u32 = 1_000;
+
 /// Largest keeper tip a plan may set, in basis points of the merchant's share:
 /// 5%. The tip is paid out of the merchant's share and never out of the
 /// subscriber's, so this cap bounds what a merchant can spend on keepers, not
@@ -41,17 +46,17 @@ pub const EVENT_SCHEMA_VERSION: u32 = 1;
 pub const MIN_CHARGE_AMOUNT: i128 = 100; // 100 stroops = 0.00001 XLM
 
 /// First error code reserved for the plan registry contract.
-pub const PLAN_REGISTRY_ERROR_BASE: u32 = 1_000;
-/// First error code reserved for the subscription contract.
-pub const SUBSCRIPTION_ERROR_BASE: u32 = 2_000;
+pub const PLAN_REGISTRY_ERROR_BASE: u32 = 100;
 /// First error code reserved for the vault contract.
-pub const VAULT_ERROR_BASE: u32 = 3_000;
+pub const VAULT_ERROR_BASE: u32 = 200;
+/// First error code reserved for the subscription contract.
+pub const SUBSCRIPTION_ERROR_BASE: u32 = 300;
 /// Number of codes reserved for each contract. Local error numbers must be
 /// smaller than this so no two contracts can ever return the same code.
-pub const ERROR_RANGE_SIZE: u32 = 1_000;
+pub const ERROR_RANGE_SIZE: u32 = 100;
 
-const _: () = assert!(PLAN_REGISTRY_ERROR_BASE + ERROR_RANGE_SIZE <= SUBSCRIPTION_ERROR_BASE);
-const _: () = assert!(SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE <= VAULT_ERROR_BASE);
+const _: () = assert!(PLAN_REGISTRY_ERROR_BASE + ERROR_RANGE_SIZE <= VAULT_ERROR_BASE);
+const _: () = assert!(VAULT_ERROR_BASE + ERROR_RANGE_SIZE <= SUBSCRIPTION_ERROR_BASE);
 
 /// A Payflow contract family, used to interpret the absolute error codes
 /// returned by the contracts.
@@ -88,12 +93,14 @@ impl ErrorDomain {
     /// The contract that owns `code`, or `None` when the code is outside every
     /// reserved range.
     pub const fn from_code(code: u32) -> Option<Self> {
-        if code >= PLAN_REGISTRY_ERROR_BASE && code < SUBSCRIPTION_ERROR_BASE {
+        if code >= PLAN_REGISTRY_ERROR_BASE && code < VAULT_ERROR_BASE {
             Some(Self::PlanRegistry)
-        } else if code >= SUBSCRIPTION_ERROR_BASE && code < VAULT_ERROR_BASE {
-            Some(Self::Subscription)
-        } else if code >= VAULT_ERROR_BASE && code < VAULT_ERROR_BASE + ERROR_RANGE_SIZE {
+        } else if code >= VAULT_ERROR_BASE && code < SUBSCRIPTION_ERROR_BASE {
             Some(Self::Vault)
+        } else if code >= SUBSCRIPTION_ERROR_BASE
+            && code < SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE
+        {
+            Some(Self::Subscription)
         } else {
             None
         }
@@ -119,7 +126,7 @@ impl ErrorDomain {
 /// use payflow_shared::{ErrorCode, ErrorDomain};
 ///
 /// let code = ErrorCode::from_local(ErrorDomain::Vault, 4);
-/// assert_eq!(code.code(), 3_004);
+/// assert_eq!(code.code(), 204);
 /// assert_eq!(code.domain(), Some(ErrorDomain::Vault));
 /// assert_eq!(code.local(), Some(4));
 /// ```
@@ -172,10 +179,10 @@ impl From<ErrorCode> for u32 {
 mod plan {
     use super::{contracttype, Address, String, Symbol};
 
-    /// A merchant-published charge template. A `Plan` is immutable except for its
-    /// `active` flag and its `successor_id` pointer: changing price, period or
-    /// keeper tip requires publishing a new plan so existing mandates can never be
-    /// repriced under a subscriber.
+    /// A merchant-published charge template. Its billing terms are immutable:
+    /// changing price, period or keeper tip requires publishing a new plan so
+    /// existing mandates can never be repriced under a subscriber. The merchant
+    /// may rename the plan or update its `active` flag and `successor_id`.
     #[contracttype]
     #[derive(Clone, Debug, Eq, PartialEq)]
     pub struct Plan {
@@ -190,8 +197,8 @@ mod plan {
         /// subscribers next to the name. At most `MAX_DESCRIPTION_LEN` bytes;
         /// may be empty.
         pub description: String,
-        /// SEP-41 token this plan is denominated in.
-        pub token: Address,
+        /// SEP-41 tokens this plan accepts for subscription and settlement.
+        pub accepted_tokens: soroban_sdk::Vec<Address>,
         /// Amount charged per period, in the token's smallest unit. This is what
         /// the subscriber pays in total; the protocol fee and the keeper tip are
         /// both taken out of it before the merchant is paid.
@@ -205,6 +212,12 @@ mod plan {
         /// the symbol alphabet, which is what makes them cheap to index; this
         /// may be empty, and it is frozen with the rest of the plan's terms.
         pub category: Symbol,
+        /// Merchant-chosen taxonomy tags such as `saas`, `media` or
+        /// `services` (#434). At most `MAX_CATEGORIES` entries, each 1 to
+        /// `MAX_CATEGORY_LEN` bytes of ASCII letters, digits and hyphens, no
+        /// duplicates. Unlike `category` these are metadata, not frozen
+        /// terms: the merchant may retag a plan with `set_plan_categories`.
+        pub categories: soroban_sdk::Vec<String>,
         /// Share of each charge paid to whichever account settles it, in basis
         /// points of the merchant's share. 0 means the merchant keeps it all.
         /// At most `MAX_KEEPER_BPS`; the registry rejects anything higher.
@@ -241,6 +254,11 @@ mod plan {
         /// Frozen into each mandate at sign-up. `None` keeps the historical
         /// behaviour: a failure can be flagged as soon as the charge is due.
         pub retry_window_ledgers: Option<u32>,
+        /// Whether `charge` may bill whatever the subscriber's vault can cover
+        /// when it holds less than the full price (#429). `false`, the
+        /// default, skips such a charge entirely. The shortfall is not carried
+        /// over, and the next cycle is billed at the full price again.
+        pub allow_partial_charge: bool,
     }
 
     /// The slice of a plan that settling a charge needs, returned by the
@@ -260,6 +278,9 @@ mod plan {
         pub period: u64,
         /// Whether the merchant has paused charging for the plan (#315).
         pub charges_paused: bool,
+        /// Whether a charge may settle for less than the full price when the
+        /// vault falls short (#429).
+        pub allow_partial_charge: bool,
     }
 }
 pub use plan::{Plan, PlanChargeTerms};
@@ -280,6 +301,28 @@ pub struct EarlyTerminationTerms {
     /// Zero waives the fee for every mandate.
     pub minimum_periods: u32,
 }
+
+#[allow(missing_docs)]
+mod health {
+    use super::{contracttype, Address, String};
+
+    /// Read-only deployment identity and wiring information.
+    #[contracttype]
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct ContractHealth {
+        /// Contract semantic version.
+        pub version: String,
+        /// Linked plan registry contract, if this contract knows one.
+        pub registry: Option<Address>,
+        /// Linked vault contract, if this contract knows one.
+        pub vault: Option<Address>,
+        /// Linked subscription contract, if this contract knows one.
+        pub subscription: Option<Address>,
+        /// Linked token contract, if the deployment has a single global token.
+        pub token: Option<Address>,
+    }
+}
+pub use health::ContractHealth;
 
 #[cfg(test)]
 mod test {
@@ -308,7 +351,7 @@ mod test {
             0,
             1,
             PLAN_REGISTRY_ERROR_BASE - 1,
-            VAULT_ERROR_BASE + ERROR_RANGE_SIZE,
+            SUBSCRIPTION_ERROR_BASE + ERROR_RANGE_SIZE,
         ] {
             let error = ErrorCode::new(code);
             assert_eq!(error.domain(), None);
@@ -318,8 +361,8 @@ mod test {
 
     #[test]
     fn error_code_converts_to_and_from_the_raw_u32() {
-        let code = ErrorCode::from(SUBSCRIPTION_ERROR_BASE + 7);
-        assert_eq!(u32::from(code), SUBSCRIPTION_ERROR_BASE + 7);
+        let code = ErrorCode::from(VAULT_ERROR_BASE + 7);
+        assert_eq!(u32::from(code), VAULT_ERROR_BASE + 7);
         assert_eq!(code.local(), Some(7));
     }
 }

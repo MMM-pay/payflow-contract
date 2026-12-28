@@ -19,6 +19,29 @@ pub struct ChargeResult {
     pub completed: bool,
 }
 
+/// Outcome of one mandate in a `charge_batch` call (#424).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchChargeResult {
+    /// Mandate this outcome is for.
+    pub mandate_id: u64,
+    /// Whether the mandate was charged.
+    pub charged: bool,
+    /// The `Error` code that stopped the charge, or 0 if it succeeded.
+    pub error_code: u32,
+}
+
+/// A fee change waiting for its effective ledger (#426).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingFee {
+    /// Protocol fee in basis points that will apply.
+    pub fee_bps: u32,
+    /// First ledger sequence at which it applies.
+    pub effective_at: u64,
+}
+
+pub use payflow_shared::ContractHealth;
 /// The registry's `Plan`, imported from the shared crate rather than copied.
 /// A field added to or removed from the registry's plan therefore changes the
 /// type this contract decodes, and the subscription build fails instead of
@@ -37,6 +60,22 @@ pub enum MandateStatus {
     Cancelled,
     /// Reached `max_charges` or `max_total`. Irreversible.
     Completed,
+    /// Due but vault balance insufficient; pending cancellation (#34).
+    /// A successful `charge` while in this state restores `Active`.
+    PastDue,
+}
+
+/// Plan terms captured when a mandate is opened or upgraded. The registry's
+/// mutable state (such as charging pause status) remains authoritative.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanSnapshot {
+    /// Plan name at the time the subscriber agreed to its terms.
+    pub name: String,
+    /// Total charge per billing period.
+    pub amount: i128,
+    /// Billing period in seconds.
+    pub period: u64,
 }
 
 /// A standing authorization from a subscriber to a merchant, bounded in
@@ -111,13 +150,101 @@ pub struct Mandate {
     pub referral_bps: u32,
     /// Current lifecycle state of the mandate.
     pub status: MandateStatus,
-    /// Billing periods from the plan's minimum commitment frozen at sign-up
-    /// (#475). Cancelling before this many completed charges charges
-    /// `early_termination_fee`. Zero waives the fee.
+    /// Discount on the mandate's `amount` in basis points, set by the merchant.
+    /// A `discount_bps` of `1_000` means the subscriber pays 90% of the normal
+    /// price. 0 means no discount is active. Discounts can only lower the price.
+    pub discount_bps: u32,
+    /// Number of remaining charges for which the discount still applies. After
+    /// each charged period the counter decrements; at 0 the full `amount` is
+    /// restored. 0 means no discount is active.
+    pub discount_charges: u32,
+    /// Maximum metered amount per billing period (#35). 0 means this is a
+    /// standard (non-metered) mandate that always charges the fixed `amount`.
+    /// When non-zero, the merchant reports actual usage each period via
+    /// `report_usage`, and the charge takes that reported amount instead.
+    pub max_amount: i128,
+    /// Maximum amount a one-off charge may debit. Zero means no authorization
+    /// is pending; a successful one-off charge consumes the authorization.
+    pub extra_charge_cap: i128,
+    /// Merchant's net proceeds from the one-off charge, included in the refund
+    /// ceiling. Zero for mandates without a settled extra charge.
+    pub extra_charge_merchant_received: i128,
+    /// Whether this mandate's single one-off authorization has been used.
+    pub extra_charge_used: bool,
+    /// Minimum number of billing periods the subscriber committed to before
+    /// they may cancel, frozen from the plan at sign-up. 0 means none.
     pub minimum_commitment: u32,
-    /// Early termination fee frozen from the plan at sign-up (#475), in the
-    /// token's smallest unit. Zero disables the fee.
-    pub early_termination_fee: i128,
+    /// Plan terms copied at sign-up (or at the last plan upgrade).
+    pub plan_snapshot: PlanSnapshot,
+    /// First ledger sequence at which this mandate may be charged (#508).
+    /// `None` means the mandate was active from creation. A mandate with a
+    /// future activation ledger rejects `charge` with `NotYetActive` before
+    /// that ledger, and emits `MandateActivated` on its first settled charge.
+    pub start_ledger: Option<u32>,
+}
+
+/// Frozen billing terms and current pause state for a mandate.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateTerms {
+    /// Amount charged for each scheduled billing period.
+    pub amount: i128,
+    /// Billing period in seconds.
+    pub period: u64,
+    /// Protocol fee in basis points, frozen when the mandate was opened.
+    pub fee_bps: u32,
+    /// Maximum number of charges (0 = unlimited).
+    pub max_charges: u32,
+    /// Maximum lifetime debit (0 = unlimited).
+    pub max_total: i128,
+    /// Maximum continuous pause length in seconds (0 = unlimited).
+    pub max_pause_secs: u64,
+    /// Maximum amount of a pending one-off charge (0 = none).
+    pub extra_charge_cap: i128,
+    /// Whether a pause currently prevents charging.
+    pub paused: bool,
+    /// Unix seconds when the next scheduled charge falls due.
+    pub next_charge: u64,
+    /// Estimated ledger sequence at which `next_charge` arrives, assuming
+    /// `SECONDS_PER_LEDGER`-second ledgers (#360). This is the ledger at which
+    /// `charge` would accept the next charge as due. Never earlier than the
+    /// current ledger.
+    pub next_charge_ledger: u32,
+    /// Minimum number of billing periods to complete before subscriber
+    /// cancellation. Mandates opened before this field existed decode to 0.
+    pub minimum_commitment: u32,
+    /// Plan terms copied at sign-up.
+    pub plan_snapshot: PlanSnapshot,
+}
+
+/// Persisted mandate layout before plan snapshots were introduced.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LegacyMandate {
+    pub id: u64,
+    pub subscriber: Address,
+    pub plan_id: u64,
+    pub merchant: Address,
+    pub token: Address,
+    pub amount: i128,
+    pub period: u64,
+    pub created_at: u64,
+    pub next_charge: u64,
+    pub last_charge: u64,
+    pub charges_made: u32,
+    pub max_charges: u32,
+    pub fee_bps: u32,
+    pub keeper_bps: u32,
+    pub paused_until: u64,
+    pub refunded: i128,
+    pub seats: u32,
+    pub max_total: i128,
+    pub total_spent: i128,
+    pub max_pause_secs: u64,
+    pub payout: Address,
+    pub referrer: Option<Address>,
+    pub referral_bps: u32,
+    pub status: MandateStatus,
 }
 
 /// Read-only preview of what `charge` would pay right now.
@@ -145,6 +272,19 @@ pub struct ChargeQuote {
     /// plus the frozen window. Equals `due_at` when there is no window, so a
     /// client can always compare one deadline.
     pub retry_at: u64,
+}
+
+/// Read-only preview of an `upgrade` (#427).
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProrationQuote {
+    /// What the subscriber is debited on upgrading now: the price difference
+    /// for the rest of the current period. 0 for a downgrade.
+    pub debit_now: i128,
+    /// The new plan's price per period, before any active discount.
+    pub new_period_amount: i128,
+    /// Unix seconds of the next charge, the first at `new_period_amount`.
+    pub effective_at: u64,
 }
 
 /// Exact settlement recipients and amounts for a prospective charge.
@@ -217,6 +357,10 @@ pub struct MandateSummary {
     pub status: MandateStatus,
     /// Unix seconds when the next charge falls due.
     pub next_charge: u64,
+    /// Estimated ledger sequence at which `next_charge` arrives, assuming
+    /// `SECONDS_PER_LEDGER`-second ledgers (#360). Never earlier than the
+    /// current ledger.
+    pub next_charge_ledger: u32,
     /// Number of charges successfully executed so far.
     pub charges_made: u32,
     /// Maximum number of charges (0 = unlimited).
@@ -267,4 +411,83 @@ pub struct PendingOperation {
     pub operation: AdminOperation,
     /// Distinct signers that have approved the operation so far.
     pub approvals: Vec<Address>,
+}
+
+/// A pending mandate ownership transfer (#445): the proposed subscriber and
+/// the current subscriber's index position, which `accept_mandate_owner`
+/// needs to move the mandate between subscriber indexes.
+///
+/// Both halves are always written, read and removed together, so they are
+/// stored as one entry under `DataKey::PendingMandateOwner` instead of two
+/// (`PendingMandateOwner` holding the address and `PendingSubscriberPosition`
+/// the position). A proposal stored before #445 keeps the two-entry form and
+/// is still read; see `docs/storage-layout.md`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingMandateTransfer {
+    /// The proposed new subscriber.
+    pub new_subscriber: Address,
+    /// The mandate's position in the current subscriber's index.
+    pub subscriber_position: u32,
+}
+
+/// Rolling-window spending limit on one mandate (#480).
+///
+/// Independent of the mandate's `max_total` (a lifetime ceiling) and of the
+/// vault's per-`(user, token)` limit: this one caps how much a single mandate
+/// may settle inside a window of ledgers, so a metered plan with rapid repeat
+/// charges cannot drain a vault in a burst. Stored in a side key so the
+/// shared `Mandate` layout is unchanged.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpendLimit {
+    /// Most the mandate may settle inside one window. `0` means no limit.
+    pub amount: i128,
+    /// Window length in ledgers. `0` only when `amount` is `0`.
+    pub window_ledgers: u32,
+}
+
+/// Progress of one mandate's rolling spend window (#480).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpendWindow {
+    /// Ledger sequence at which the current window opened.
+    pub start_ledger: u32,
+    /// Amount settled inside the current window so far.
+    pub spent: i128,
+}
+
+/// How a dispute was closed (#483).
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DisputeOutcome {
+    /// The merchant answered with `resolve_dispute`; the mandate may be
+    /// charged again.
+    Resolved,
+    /// The resolution timeout passed with no merchant answer. The mandate is
+    /// cancelled so no further charge can settle, and nothing more can leave
+    /// the subscriber's vault under it.
+    TimedOut,
+}
+
+/// A subscriber's dispute on a charge under one mandate (#483).
+///
+/// The disputed amount is tracked on chain, the mandate cannot be charged
+/// while the dispute is open, and only the merchant's `resolve_dispute` or the
+/// timeout in [`Dispute::resolve_by_ledger`] closes it. Stored in a side key
+/// so the shared `Mandate` layout is unchanged.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Dispute {
+    /// Disputed amount: the mandate's recurring price when the dispute was
+    /// opened. The exact amount a specific charge settled for is on that
+    /// charge's `Charged` / `ChargeReceipt` event.
+    pub amount: i128,
+    /// Unix seconds when the dispute was opened.
+    pub opened_at: u64,
+    /// Ledger sequence in which the dispute was opened.
+    pub opened_ledger: u32,
+    /// Last ledger in which the merchant may still resolve the dispute. From
+    /// the next ledger on, anyone may call `finalize_dispute`.
+    pub resolve_by_ledger: u32,
 }

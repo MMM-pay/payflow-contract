@@ -20,6 +20,9 @@ The three contracts:
   only contract that moves tokens on a charge. See
   [ADR 0001](adr/0001-vault-separate-from-billing.md).
 
+For the whole lifecycle in one diagram, from plan to settlement, see
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
 GitHub renders the `mermaid` blocks below. Elsewhere, paste a block into
 <https://mermaid.live>.
 
@@ -38,34 +41,41 @@ sequenceDiagram
     participant V as Vault
     participant T as Token
 
-    S->>Sub: subscribe / subscribe_at(plan_id, max_charges, max_total, start, referrer)
+    S->>Sub: subscribe / subscribe_at(plan_id, token, max_charges, max_total, start, start_ledger, referrer)
     Note over Sub: subscriber.require_auth()
     Sub--xS: ProtocolPaused, if the admin paused the protocol (#285)
     opt subscribe_with_deposit only
-        Sub->>Reg: get_plan(plan_id), for the plan's token
-        Sub->>V: deposit(subscriber, plan.token, deposit)
+        Sub->>Reg: get_plan(plan_id), validate token is accepted
+        Sub->>V: deposit(subscriber, token, deposit)
         V->>T: transfer(subscriber → vault, deposit)
         Note over Sub,V: a rejected deposit fails the call with VaultCallFailed
     end
-    Note over Sub: check max_total ≥ 0 and start in [now, now + 1 year]<br/>(InvalidMaxTotal, InvalidStart)
+    Note over Sub: check max_total ≥ 0, token accepted, start in [now, now + 1 year],<br/>and start_ledger ≥ current ledger (InvalidMaxTotal, InvalidStart, TokenNotAccepted)
     Sub->>Reg: get_plan(plan_id)
-    Reg-->>Sub: Plan (price, period, token, merchant, keeper/referral bps, seat cap)
+    Reg-->>Sub: Plan (price, period, accepted_tokens, merchant, keeper/referral bps, seat cap)
     Note over Sub: plan must be active and not full<br/>(PlanNotFound, PlanInactive, PlanFull)
     Sub->>Reg: plan_grace_period(plan_id)
     Reg-->>Sub: grace window, frozen into the mandate
     Note over Sub: write Mandate, MandateGracePeriod (if non-zero),<br/>subscriber / merchant / plan index slots,<br/>open-seat count and committed revenue
     Sub-->>S: mandate id
+    Note over Sub: Mandate.token is the subscriber's selected token
     Note over Sub: events: Subscribed, MandateUpdated,<br/>CommittedRevenueChanged (when the total moves)
 ```
 
 No money moves on subscribe (unless `subscribe_with_deposit` deposits). The
 first charge is due at `start`.
 
+`subscribe_batch` runs the same steps for up to 7 subscribers on one plan
+(#473). Every subscriber authorizes the call, any failure rolls back the whole
+batch, and committed revenue is recomputed once at the end.
+
 ## Charge
 
 `charge` is permissionless ([ADR 0005](adr/0005-permissionless-charge.md)): any
 keeper may call it once a mandate is due. The vault, not the keeper, is the
 one that pays every leg.
+The [settlement threat model](settlement-threat-model.md) describes the trust
+assumptions and attack surface for this flow, vault debits and refunds.
 
 ```mermaid
 sequenceDiagram
@@ -79,7 +89,7 @@ sequenceDiagram
     K->>Sub: charge(keeper, mandate_id)
     Note over Sub: keeper.require_auth()
     Sub--xK: ProtocolPaused, if the admin paused the protocol (#285)
-    Note over Sub: read Mandate: must be active, due, under max_charges<br/>and max_total (MandateNotFound, MandateNotActive,<br/>NotDue, MaxChargesReached, AmountOverflow)
+    Note over Sub: read Mandate: must be active, at or past start_ledger,<br/>due, under max_charges and max_total (MandateNotFound,<br/>MandateNotActive, NotYetActive, NotDue, MaxChargesReached,\<br/>AmountOverflow)
     Sub->>Reg: plan_charges_paused(plan_id)
     Reg-->>Sub: bool
     Sub--xK: PlanChargesPaused, if the merchant paused this plan
@@ -90,14 +100,90 @@ sequenceDiagram
     V->>T: transfer(vault → fee_to, fee)
     V->>T: transfer(vault → keeper, tip), if non-zero
     V->>T: transfer(vault → referrer, referral), if non-zero
+    Note over V: event: LowBalance, if the subscriber set a threshold<br/>and the balance is now below it (#472)
     Note over Sub,V: a vault rejection (insufficient or reserved balance)<br/>fails the call with VaultCallFailed and no state changes
     Note over Sub: advance next_charge by one period, count the charge,<br/>complete the mandate at max_charges / max_total,<br/>clear any flagged failed charge
+    Sub->>V: balance(subscriber, token)
+    V-->>Sub: remaining balance
     Sub-->>K: ChargeResult
-    Note over Sub: events: Charged, MandateUpdated,<br/>MandateCompleted (on the last charge), CommittedRevenueChanged
+    Note over Sub: events: Charged, ChargeReceipt, MandateUpdated,<br/>MandateCompleted (on the last charge), CommittedRevenueChanged
 ```
 
 If the vault cannot cover a due charge, anyone may call `flag_failed_charge`,
 which asks the vault `can_debit` and records the failure without moving money.
+
+## Pre-charge notice (#437)
+
+A merchant can ask for subscribers to be warned before each recurring charge
+by setting the plan's notice window in ledgers (about 5 seconds each). The
+contract cannot run on a timer, so a keeper or indexer triggers the notice once
+the window opens; the backend listens for `ChargeUpcoming` and notifies the
+subscriber. Each billing cycle is announced at most once, and the notice never
+changes when or how much is charged.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor M as Merchant
+    actor K as Keeper / indexer (anyone)
+    participant Reg as PlanRegistry
+    participant Sub as Subscription
+    participant B as Backend
+
+    M->>Reg: set_plan_pre_charge_notice(merchant, plan_id, N)
+    Note over Reg: N ≤ MAX_PRE_CHARGE_NOTICE_LEDGERS (30 days);<br/>0 turns notices off
+    Note over Reg: events: PlanPreChargeNoticeSet
+    Note over K: poll can_notify_upcoming_charge(mandate_id),<br/>or wait until next_charge - N × SECONDS_PER_LEDGER
+    K->>Sub: notify_upcoming_charge(mandate_id)
+    Note over Sub: read Mandate: active at next_charge, under its caps,<br/>not yet due (MandateNotFound, MandateNotActive,<br/>MaxChargesReached, ChargeAlreadyDue)
+    Sub->>Reg: pre_charge_notice_ledgers(plan_id)
+    Reg-->>Sub: N
+    Sub--xK: ChargeNoticeDisabled if N = 0,<br/>ChargeNoticeTooEarly before the window opens
+    Sub->>Reg: plan_charges_paused(plan_id)
+    Reg-->>Sub: bool
+    Sub--xK: PlanChargesPaused, or ChargeNoticeAlreadySent<br/>if this cycle was announced
+    Note over Sub: record ChargeNoticeSent = next_charge
+    Sub-->>K: due_at (next_charge)
+    Note over Sub: events: ChargeUpcoming
+    Sub-)B: ChargeUpcoming(mandate_id, merchant, subscriber,<br/>plan_id, token, amount, due_at, notice_ledgers)
+```
+
+## One-off extra charge
+
+The subscriber can authorize a one-time cap separately from the recurring
+schedule. Settlement is permissionless once authorized; the exact amount is
+chosen by the caller up to that cap. A successful extra charge consumes the
+authorization and counts toward the mandate's charge and spend caps, but does
+not move `next_charge`.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor S as Subscriber
+    actor K as Keeper (anyone)
+    participant Sub as Subscription
+    participant Reg as PlanRegistry
+    participant V as Vault
+    participant T as Token
+
+    S->>Sub: set_extra_charge_cap(subscriber, mandate_id, cap)
+    Note over Sub: subscriber.require_auth(); store cap
+    Note over Sub: events: MandateUpdated, ExtraChargeCapChanged
+    K->>Sub: charge_extra(keeper, mandate_id, amount)
+    Note over Sub: keeper.require_auth(); amount > 0 and amount <= cap
+    Sub->>Reg: plan_charges_paused(plan_id)
+    Reg-->>Sub: bool
+    Sub->>V: debit_multi_mandate(subscriber, token, mandate_id, legs)
+    V->>T: transfer(vault → payout, merchant net)
+    V->>T: transfer(vault → fee/tip/referral recipients), if non-zero
+    Note over Sub,V: any rejected debit rolls back state and leaves the cap available
+    Note over Sub: consume cap; update charges_made and total_spent;<br/>leave next_charge unchanged
+    Note over Sub: events: MandateUpdated, ExtraCharged,<br/>MandateCompleted if a cap was reached
+```
+
+The subscriber authorizes a maximum amount, not a particular future usage
+measurement. Any caller may settle an amount up to that cap, so do not set a
+cap unless that permissionless behavior is acceptable.
 
 ## Cancel
 

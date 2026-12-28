@@ -51,6 +51,18 @@ FEE_BPS="${FEE_BPS:-100}"
 # Largest share of a subscriber's balance that may be reserved (#348), in
 # basis points. 9000 keeps 10% free and withdrawable.
 RESERVE_CAP_BPS="${RESERVE_CAP_BPS:-9000}"
+# Ledgers after each deposit during which the full balance can be withdrawn,
+# reserves included (#430). 17280 is about 24 hours; 0 turns it off.
+COOLDOWN_LEDGERS="${COOLDOWN_LEDGERS:-17280}"
+# Optional social recovery (#506): a JSON array of recovery addresses, the
+# M-of-N threshold, and the delay in seconds before a recovery completes.
+# The default empty array disables recovery.
+RECOVERY_ADDRESSES="${RECOVERY_ADDRESSES:-[]}"
+RECOVERY_THRESHOLD="${RECOVERY_THRESHOLD:-0}"
+RECOVERY_DELAY_SECS="${RECOVERY_DELAY_SECS:-0}"
+# Fewest ledgers between scheduling a protocol fee change and it taking effect
+# (#426). 51840 is about 72 hours. Cannot be changed after deployment.
+MIN_FEE_DELAY="${MIN_FEE_DELAY:-51840}"
 if [[ "$NETWORK" == "mainnet" ]]; then
   RPC_URL="${RPC_URL:-}"
 else
@@ -126,16 +138,22 @@ if [[ "$DRY_RUN" == true ]]; then
   echo '==> 2/3 vault'
   print_command stellar contract deploy --wasm "$WASM_DIR/payflow_vault.wasm" \
     --source "$SOURCE" --network "$NETWORK" -- --admin "$ADMIN" \
-    --reserve_cap_bps "$RESERVE_CAP_BPS"
+    --reserve_cap_bps "$RESERVE_CAP_BPS" --cooldown_ledgers "$COOLDOWN_LEDGERS" \
+    --recovery_addresses "$RECOVERY_ADDRESSES" --recovery_threshold "$RECOVERY_THRESHOLD" \
+    --recovery_delay_secs "$RECOVERY_DELAY_SECS"
   echo '    result: <VAULT_ID>'
   echo '==> 3/3 subscription'
   print_command stellar contract deploy --wasm "$WASM_DIR/payflow_subscription.wasm" \
     --source "$SOURCE" --network "$NETWORK" -- --admin "$ADMIN" \
-    --plan_registry '<REGISTRY_ID>' --vault '<VAULT_ID>' --fee_bps "$FEE_BPS" --fee_to "$FEE_TO"
+    --plan_registry '<REGISTRY_ID>' --vault '<VAULT_ID>' --fee_bps "$FEE_BPS" --fee_to "$FEE_TO" \
+    --min_fee_delay "$MIN_FEE_DELAY"
   echo '    result: <SUBSCRIPTION_ID>'
   echo '==> granting debit rights to subscription'
   print_command stellar contract invoke --id '<VAULT_ID>' --source "$SOURCE" \
     --network "$NETWORK" -- set_subscription --subscription '<SUBSCRIPTION_ID>'
+  echo '==> configuring subscription address in plan registry'
+  print_command stellar contract invoke --id '<REGISTRY_ID>' --source "$SOURCE" \
+    --network "$NETWORK" -- set_subscription_contract --subscription '<SUBSCRIPTION_ID>'
   echo '==> reading native token id'
   print_command stellar contract id asset --asset native --network "$NETWORK"
   echo "==> writing deployments/$NETWORK.env and deployments/$NETWORK.json (after successful deployment)"
@@ -179,17 +197,23 @@ echo "==> 1/3 plan-registry"
 REGISTRY="$(deploy payflow_plan_registry.wasm --admin "$ADMIN")"
 
 echo "==> 2/3 vault"
-VAULT="$(deploy payflow_vault.wasm --admin "$ADMIN" --reserve_cap_bps "$RESERVE_CAP_BPS")"
+VAULT="$(deploy payflow_vault.wasm --admin "$ADMIN" --reserve_cap_bps "$RESERVE_CAP_BPS" \
+  --cooldown_ledgers "$COOLDOWN_LEDGERS" --recovery_addresses "$RECOVERY_ADDRESSES" \
+  --recovery_threshold "$RECOVERY_THRESHOLD" --recovery_delay_secs "$RECOVERY_DELAY_SECS")"
 
 echo "==> 3/3 subscription"
 SUBSCRIPTION="$(deploy payflow_subscription.wasm --admin "$ADMIN" \
-  --plan_registry "$REGISTRY" --vault "$VAULT" --fee_bps "$FEE_BPS" --fee_to "$FEE_TO")"
+  --plan_registry "$REGISTRY" --vault "$VAULT" --fee_bps "$FEE_BPS" --fee_to "$FEE_TO" \
+    --min_fee_delay "$MIN_FEE_DELAY")"
 
-# The vault and the subscription contract each need the other's address, so
-# one side has to be wired after both exist. Only the vault admin can do it.
+# Both contracts are wired to the subscription after all three contracts exist.
 echo "==> granting debit rights to subscription"
 stellar contract invoke --id "$VAULT" --source "$SOURCE" --network "$NETWORK" \
   -- set_subscription --subscription "$SUBSCRIPTION" >/dev/null
+
+echo "==> configuring subscription address in plan registry"
+stellar contract invoke --id "$REGISTRY" --source "$SOURCE" --network "$NETWORK" \
+  -- set_subscription_contract --subscription "$SUBSCRIPTION" >/dev/null
 
 TOKEN="$(stellar contract id asset --asset native --network "$NETWORK" | tail -1)"
 
@@ -201,6 +225,11 @@ ADMIN=$ADMIN
 FEE_BPS=$FEE_BPS
 FEE_TO=$FEE_TO
 RESERVE_CAP_BPS=$RESERVE_CAP_BPS
+COOLDOWN_LEDGERS=$COOLDOWN_LEDGERS
+RECOVERY_ADDRESSES=$RECOVERY_ADDRESSES
+RECOVERY_THRESHOLD=$RECOVERY_THRESHOLD
+RECOVERY_DELAY_SECS=$RECOVERY_DELAY_SECS
+MIN_FEE_DELAY=$MIN_FEE_DELAY
 PLAN_REGISTRY_ID=$REGISTRY
 VAULT_ID=$VAULT
 SUBSCRIPTION_ID=$SUBSCRIPTION
@@ -214,6 +243,11 @@ jq -n \
   --arg FEE_BPS "$FEE_BPS" \
   --arg FEE_TO "$FEE_TO" \
   --arg RESERVE_CAP_BPS "$RESERVE_CAP_BPS" \
+  --arg COOLDOWN_LEDGERS "$COOLDOWN_LEDGERS" \
+  --arg RECOVERY_ADDRESSES "$RECOVERY_ADDRESSES" \
+  --arg RECOVERY_THRESHOLD "$RECOVERY_THRESHOLD" \
+  --arg RECOVERY_DELAY_SECS "$RECOVERY_DELAY_SECS" \
+  --arg MIN_FEE_DELAY "$MIN_FEE_DELAY" \
   --arg PLAN_REGISTRY_ID "$REGISTRY" \
   --arg VAULT_ID "$VAULT" \
   --arg SUBSCRIPTION_ID "$SUBSCRIPTION" \
@@ -228,6 +262,11 @@ jq -n \
     FEE_BPS: $FEE_BPS,
     FEE_TO: $FEE_TO,
     RESERVE_CAP_BPS: $RESERVE_CAP_BPS,
+    COOLDOWN_LEDGERS: $COOLDOWN_LEDGERS,
+    RECOVERY_ADDRESSES: $RECOVERY_ADDRESSES,
+    RECOVERY_THRESHOLD: $RECOVERY_THRESHOLD,
+    RECOVERY_DELAY_SECS: $RECOVERY_DELAY_SECS,
+    MIN_FEE_DELAY: $MIN_FEE_DELAY,
     PLAN_REGISTRY_ID: $PLAN_REGISTRY_ID,
     VAULT_ID: $VAULT_ID,
     SUBSCRIPTION_ID: $SUBSCRIPTION_ID,
