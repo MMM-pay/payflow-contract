@@ -28,7 +28,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Install Stellar CLI
-        uses: stellar/stellar-cli@v30.0.1
+        uses: stellar/stellar-cli@v30.1.0
 
       - name: Build WASM artifacts
         run: stellar contract build
@@ -37,9 +37,9 @@ jobs:
         run: cargo doc --all --no-deps
 
       - name: Upload doc artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: target/doc
 
       - name: Deploy to GitHub Pages
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

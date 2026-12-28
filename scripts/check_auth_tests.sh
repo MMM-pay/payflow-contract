@@ -15,6 +15,8 @@ declare -A contracts=(
     [subscription]="contracts/subscription/src"
     [vault]="contracts/vault/src"
     [plan-registry]="contracts/plan-registry/src"
+    [governance]="contracts/governance/src"
+    [treasury]="contracts/treasury/src"
 )
 
 # Allowlisted functions per contract (views, permissionless, and constructors)
@@ -51,6 +53,8 @@ declare -A allowlist_subscription=(
     [activate_fee]=1  # permissionless: applies a change the admin already scheduled (#426)
     [extend_merchant_mandates_ttl]=1  # permissionless: TTL bumps only, no observable state (#284)
     [first_failed_charge]=1
+    [treasury]=1  # view (#439)
+    [governance]=1  # view (#438)
     [is_in_grace_period]=1
     [mandate_grace_period]=1
     [is_mandate_tombstoned]=1
@@ -73,6 +77,10 @@ declare -A allowlist_subscription=(
     [health]=1  # view
     [version]=1
     [health]=1  # view (#414)
+    [mandate_spend_limit]=1  # view (#480)
+    [mandate_dispute]=1  # view (#483)
+    [dispute_timeout]=1  # view (#483)
+    [finalize_dispute]=1  # permissionless: closes a dispute whose timeout passed, moves no money (#483)
     [__constructor]=1  # constructors don't require auth tests
 )
 
@@ -153,6 +161,26 @@ declare -A allowlist_plan_registry=(
     [admin]=1
     [version]=1
     [health]=1  # view (#414)
+    [__constructor]=1  # constructors don't require auth tests
+)
+
+declare -A allowlist_governance=(
+    [version]=1
+    [admin]=1
+    [config]=1
+    [subscription]=1
+    [next_proposal_id]=1
+    [get_proposal]=1
+    [proposal_state]=1
+    [get_vote]=1
+    [enact_proposal]=1  # permissionless: the passed, timelocked vote is the authorization (#438)
+    [__constructor]=1  # constructors don't require auth tests
+)
+
+declare -A allowlist_treasury=(
+    [version]=1
+    [governance]=1
+    [balance]=1
     [__constructor]=1  # constructors don't require auth tests
 )
 

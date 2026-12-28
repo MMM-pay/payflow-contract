@@ -1,74 +1,34 @@
-use crate::{Error, Mandate, SkipReason, BPS_DENOMINATOR};
+use crate::{Error, Mandate};
+use payflow_common::split_mandate_fee;
 use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
 
-/// The vault's `InsufficientBalance` code. Vault error codes are append-only,
-/// so this cannot be renumbered; the tests check it against the real vault.
-const VAULT_INSUFFICIENT_BALANCE: u32 = 204;
-/// The vault's `SpendLimitExceeded` code.
-const VAULT_SPEND_LIMIT_EXCEEDED: u32 = 212;
-
-/// Why a charge did not settle: the error the caller gets, and the reason
-/// `charge_batch` reports for a due mandate (#229).
-pub(super) struct ChargeStop {
-    pub(super) error: Error,
-    pub(super) reason: SkipReason,
-}
-
-impl From<Error> for ChargeStop {
-    fn from(error: Error) -> Self {
-        let reason = match error {
-            // Ended mandates also return `MandateNotActive`, but they owe no
-            // charge, so they are never reported.
-            Error::MandateNotActive | Error::PlanChargesPaused => SkipReason::Paused,
-            Error::MaxChargesReached => SkipReason::Capped,
-            _ => SkipReason::Other,
-        };
-        Self { error, reason }
-    }
-}
-
-impl ChargeStop {
-    /// A debit the vault refused, with the vault's own error if it gave one.
-    pub(super) fn from_vault(vault_error: Option<soroban_sdk::Error>) -> Self {
-        let is = |code| vault_error == Some(soroban_sdk::Error::from_contract_error(code));
-        let reason = if is(VAULT_INSUFFICIENT_BALANCE) {
-            SkipReason::InsufficientFunds
-        } else if is(VAULT_SPEND_LIMIT_EXCEEDED) {
-            SkipReason::Capped
-        } else {
-            SkipReason::Other
-        };
-        Self {
-            error: Error::VaultCallFailed,
-            reason,
-        }
-    }
-}
-
+/// Split `amount` into `(fee, tip, referral, merchant)` at the rates frozen
+/// into `mandate`.
+///
+/// This is the one split `charge`, `charge_extra`, `quote_charge` and
+/// `simulate_charge` share, and it delegates to
+/// [`payflow_common::split_mandate_fee`] (#441): every step is
+/// `checked_mul`/`checked_div`/`checked_sub`, and the shares are computed
+/// without forming `amount * bps`, so they are exact for every `i128` amount.
+///
+/// Safe input range: any `amount` at the rates a mandate can carry
+/// (`fee_bps <= MAX_FEE_BPS` = 1 000, tip <= 500, referral <= 2 000). The
+/// only `Err(AmountOverflow)` left is a rate combination above 100%, which no
+/// contract-created mandate has.
 pub(super) fn split_amount(
     mandate: &Mandate,
     amount: i128,
 ) -> Result<(i128, i128, i128, i128), Error> {
-    let fee = amount
-        .checked_mul(i128::from(mandate.fee_bps))
-        .ok_or(Error::AmountOverflow)?
-        / BPS_DENOMINATOR;
-    let merchant_gross = amount - fee;
-
-    let tip = merchant_gross
-        .checked_mul(i128::from(mandate.keeper_bps.min(MAX_KEEPER_BPS)))
-        .ok_or(Error::AmountOverflow)?
-        / BPS_DENOMINATOR;
-    let referral = if mandate.referrer.is_some() {
-        merchant_gross
-            .checked_mul(i128::from(mandate.referral_bps.min(MAX_REFERRAL_BPS)))
-            .ok_or(Error::AmountOverflow)?
-            / BPS_DENOMINATOR
-    } else {
-        0
-    };
-
-    Ok((fee, tip, referral, merchant_gross - tip - referral))
+    split_mandate_fee(
+        amount,
+        mandate.fee_bps,
+        mandate.keeper_bps,
+        mandate.referral_bps,
+        mandate.referrer.is_some(),
+        MAX_KEEPER_BPS,
+        MAX_REFERRAL_BPS,
+    )
+    .ok_or(Error::AmountOverflow)
 }
 
 pub(super) fn split(mandate: &Mandate) -> Result<(i128, i128, i128, i128), Error> {

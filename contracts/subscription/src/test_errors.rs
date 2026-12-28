@@ -82,6 +82,14 @@ fn every_error_code_is_in_the_subscription_range() {
         (Error::PlanExpired, 73),
         (Error::DuplicateSubscriber, 74),
         (Error::PlanNotYetActive, 75),
+        (Error::SpendLimitExceeded, 76),
+        (Error::InvalidWindow, 77),
+        (Error::MandateDisputed, 78),
+        (Error::NoOpenDispute, 79),
+        (Error::DisputeAlreadyOpen, 80),
+        (Error::DisputeNotExpired, 81),
+        (Error::InvalidDisputeTimeout, 82),
+        (Error::NothingToDispute, 83),
     ];
 
     let mut seen = std::vec::Vec::new();

@@ -1,0 +1,25 @@
+[package]
+name = "payflow-governance"
+version = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+publish = false
+
+[lib]
+crate-type = ["lib", "cdylib"]
+name = "payflow_governance"
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+payflow-shared = { path = "../shared" }
+payflow-common = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+payflow-treasury = { path = "../treasury" }
+
+[lints]
+workspace = true

@@ -35,6 +35,8 @@ jobs:
             payflow_subscription.wasm \
             payflow_vault.wasm \
             payflow_plan_registry.wasm \
+            payflow_governance.wasm \
+            payflow_treasury.wasm \
             > SHA256SUMS
           echo "=== SHA256SUMS ==="
           cat SHA256SUMS
@@ -46,6 +48,8 @@ jobs:
             target/wasm32v1-none/release/payflow_subscription.wasm
             target/wasm32v1-none/release/payflow_vault.wasm
             target/wasm32v1-none/release/payflow_plan_registry.wasm
+            target/wasm32v1-none/release/payflow_governance.wasm
+            target/wasm32v1-none/release/payflow_treasury.wasm
             target/wasm32v1-none/release/SHA256SUMS
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

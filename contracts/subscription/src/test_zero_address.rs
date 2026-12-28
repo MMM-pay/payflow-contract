@@ -401,6 +401,34 @@ fn every_address_argument_refuses_the_zero_address() {
             ),
             "report_usage accepted a zero `merchant` ({strkey})"
         );
+        assert!(
+            matches!(
+                c.try_set_spend_limit(&zero, &0u64, &0i128, &0u32),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_spend_limit accepted a zero `subscriber` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_dispute_charge(&zero, &0u64),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "dispute_charge accepted a zero `subscriber` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_resolve_dispute(&zero, &0u64, &0i128),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "resolve_dispute accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_dispute_timeout(&zero, &0u32),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_dispute_timeout accepted a zero `admin` ({strkey})"
+        );
     }
 }
 #[test]
