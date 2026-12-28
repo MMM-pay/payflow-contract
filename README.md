@@ -238,6 +238,25 @@ Settlement token: the native XLM Stellar Asset Contract
 (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`). The same ids, the admin and the ledger the suite was
 deployed at are in [`deployments/testnet.env`](deployments/testnet.env).
 
+**Which code is deployed.** These ids run the contracts as of
+[`31b6a4c`](https://github.com/MMM-pay/payflow-contract/tree/31b6a4c)
+(2026-10-09): plans, the vault, and mandates with subscribe, permissionless
+`charge`, pause, cancel and merchant-side end, plus a protocol fee frozen
+into each mandate. `main` has grown well past that, with trials, discounts,
+plan versions and upgrades, refunds, mandate transfers, profiles,
+`deposit_for`, batch charging and keeper fees. All of it is covered by
+`cargo test`, but **none of it is deployed**: `payflow_subscription.wasm`
+on `main` is about 192 KB, over the network's 131,072-byte contract size
+limit (`ci/wasm_budgets.json`, `scripts/check_wasm_size.py`). Deploying it
+first needs the subscription contract split into smaller contracts.
+
+**Verify it on-chain in one command.** `npm run demo` in
+[payflow-frontend](https://github.com/MMM-pay/payflow-frontend#stellar-hacks-full-orbit-2026--start-here)
+drives these deployed contracts end to end with fresh Friendbot accounts:
+create a plan, deposit, subscribe, have a third-party keeper charge, refuse
+an early charge, charge again, cancel, withdraw. It prints every
+transaction hash.
+
 ## Testing networks
 
 See [TESTING_NETWORKS.md](docs/TESTING_NETWORKS.md) for guidance on testing on testnet vs Futurenet, including how to get Friendboard XLM, deploy contracts to each network, and run the full test suite.
