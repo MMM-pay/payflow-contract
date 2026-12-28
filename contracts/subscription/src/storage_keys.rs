@@ -116,13 +116,6 @@ pub enum DataKey {
     /// Fewest ledgers between scheduling a fee change and it taking effect,
     /// set at deploy time (#426). Missing means `DEFAULT_MIN_FEE_DELAY`.
     MinFeeDelay,
-    /// Protocol fee treasury address (#439).
-    Treasury,
-    /// Governance address authorized to change the fee and treasury (#438).
-    Governance,
-    /// Consecutive failed-charge streak used for automatic plan downgrades
-    /// (#436).
-    FailedChargeStreak(u64),
     /// Free trial length in seconds frozen into a mandate at sign-up (#217).
     /// Missing means zero. Appended last so earlier variants keep their
     /// serialized indices.
