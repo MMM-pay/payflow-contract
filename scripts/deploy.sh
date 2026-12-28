@@ -63,6 +63,12 @@ RESERVE_CAP_BPS="${RESERVE_CAP_BPS:-9000}"
 # Ledgers after each deposit during which the full balance can be withdrawn,
 # reserves included (#430). 17280 is about 24 hours; 0 turns it off.
 COOLDOWN_LEDGERS="${COOLDOWN_LEDGERS:-17280}"
+# Optional social recovery (#506): a JSON array of recovery addresses, the
+# M-of-N threshold, and the delay in seconds before a recovery completes.
+# The default empty array disables recovery.
+RECOVERY_ADDRESSES="${RECOVERY_ADDRESSES:-[]}"
+RECOVERY_THRESHOLD="${RECOVERY_THRESHOLD:-0}"
+RECOVERY_DELAY_SECS="${RECOVERY_DELAY_SECS:-0}"
 # Fewest ledgers between scheduling a protocol fee change and it taking effect
 # (#426). 51840 is about 72 hours. Cannot be changed after deployment.
 MIN_FEE_DELAY="${MIN_FEE_DELAY:-51840}"
@@ -142,7 +148,9 @@ if [[ "$DRY_RUN" == true ]]; then
   echo '==> 2/5 vault'
   print_command stellar contract deploy --wasm "$WASM_DIR/payflow_vault.wasm" \
     --source "$SOURCE" --network "$NETWORK" -- --admin "$ADMIN" \
-    --reserve_cap_bps "$RESERVE_CAP_BPS" --cooldown_ledgers "$COOLDOWN_LEDGERS"
+    --reserve_cap_bps "$RESERVE_CAP_BPS" --cooldown_ledgers "$COOLDOWN_LEDGERS" \
+    --recovery_addresses "$RECOVERY_ADDRESSES" --recovery_threshold "$RECOVERY_THRESHOLD" \
+    --recovery_delay_secs "$RECOVERY_DELAY_SECS"
   echo '    result: <VAULT_ID>'
   echo '==> 3/5 governance'
   print_command stellar contract deploy --wasm "$WASM_DIR/payflow_governance.wasm" \
@@ -218,7 +226,8 @@ REGISTRY="$(deploy payflow_plan_registry.wasm --admin "$ADMIN")"
 
 echo "==> 2/5 vault"
 VAULT="$(deploy payflow_vault.wasm --admin "$ADMIN" --reserve_cap_bps "$RESERVE_CAP_BPS" \
-  --cooldown_ledgers "$COOLDOWN_LEDGERS")"
+  --cooldown_ledgers "$COOLDOWN_LEDGERS" --recovery_addresses "$RECOVERY_ADDRESSES" \
+  --recovery_threshold "$RECOVERY_THRESHOLD" --recovery_delay_secs "$RECOVERY_DELAY_SECS")"
 
 # Fee changes and treasury changes go through a token-holder vote (#438).
 echo "==> 3/5 governance"
@@ -255,6 +264,9 @@ ADMIN=$ADMIN
 FEE_BPS=$FEE_BPS
 RESERVE_CAP_BPS=$RESERVE_CAP_BPS
 COOLDOWN_LEDGERS=$COOLDOWN_LEDGERS
+RECOVERY_ADDRESSES=$RECOVERY_ADDRESSES
+RECOVERY_THRESHOLD=$RECOVERY_THRESHOLD
+RECOVERY_DELAY_SECS=$RECOVERY_DELAY_SECS
 MIN_FEE_DELAY=$MIN_FEE_DELAY
 PLAN_REGISTRY_ID=$REGISTRY
 VAULT_ID=$VAULT
@@ -275,6 +287,9 @@ jq -n \
   --arg FEE_BPS "$FEE_BPS" \
   --arg RESERVE_CAP_BPS "$RESERVE_CAP_BPS" \
   --arg COOLDOWN_LEDGERS "$COOLDOWN_LEDGERS" \
+  --arg RECOVERY_ADDRESSES "$RECOVERY_ADDRESSES" \
+  --arg RECOVERY_THRESHOLD "$RECOVERY_THRESHOLD" \
+  --arg RECOVERY_DELAY_SECS "$RECOVERY_DELAY_SECS" \
   --arg MIN_FEE_DELAY "$MIN_FEE_DELAY" \
   --arg PLAN_REGISTRY_ID "$REGISTRY" \
   --arg VAULT_ID "$VAULT" \
@@ -295,6 +310,9 @@ jq -n \
     FEE_BPS: $FEE_BPS,
     RESERVE_CAP_BPS: $RESERVE_CAP_BPS,
     COOLDOWN_LEDGERS: $COOLDOWN_LEDGERS,
+    RECOVERY_ADDRESSES: $RECOVERY_ADDRESSES,
+    RECOVERY_THRESHOLD: $RECOVERY_THRESHOLD,
+    RECOVERY_DELAY_SECS: $RECOVERY_DELAY_SECS,
     MIN_FEE_DELAY: $MIN_FEE_DELAY,
     PLAN_REGISTRY_ID: $PLAN_REGISTRY_ID,
     VAULT_ID: $VAULT_ID,

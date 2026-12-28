@@ -24,6 +24,35 @@ Emitted when the admin replaces this contract's wasm. Persistent state is untouc
 | `admin` | `Address` | yes |  |
 | `new_wasm_hash` | `BytesN<32>` |  |  |
 
+### `MerchantOwnershipProposed` (`merchant_ownership_proposed`)
+
+Emitted when a merchant proposes transferring their entire catalogue to a new owner (#219). The transfer takes effect only once the new owner accepts with `accept_merchant_owner`.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant proposing the transfer. |
+| `new_owner` | `Address` | yes | Proposed new owner of all of `merchant`'s plans. |
+
+### `MerchantPlanTransferred` (`merchant_plan_transferred`)
+
+Emitted when a plan is transferred as part of a catalogue ownership handover (#219).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant whose plan is being transferred. |
+| `plan_id` | `u64` | yes | Plan being transferred. |
+| `new_owner` | `Address` |  | New owner of the plan. |
+
+### `PlanActivationSet` (`plan_activation_set`)
+
+Emitted when a merchant schedules, moves or clears the ledger at which a plan becomes subscribable (#216). `None` means the plan is subscribable whenever it is active.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose activation ledger changed. |
+| `activation_ledger` | `Option<u32>` |  | Ledger sequence from which the plan accepts new subscribers, or `None` when the schedule was cleared. |
+
 ### `PlanCategoriesSet` (`plan_categories_set`)
 
 Emitted when a merchant sets or replaces a plan's category tags (#434), including when a batch-created plan is published with tags. An empty `categories` means the tags were cleared.
@@ -65,6 +94,8 @@ Emitted when a merchant publishes a new plan.
 | `payout` | `Address` |  | Account that receives the merchant's share of each charge; defaults to the merchant itself. |
 | `max_subscribers` | `u32` |  | Seat cap frozen into the plan; 0 means unlimited. Carried in the event so indexers need no follow-up contract read. |
 | `retry_window_ledgers` | `Option<u32>` |  | Ledgers after a charge falls due during which a failure may be retried before it is flagged (#343). `None` means the plan has no retry window. |
+| `trial_period_secs` | `u64` |  | Free trial length in seconds (#217). `0` means no trial. |
+| `setup_fee` | `i128` |  | One-time setup fee added to the first charge (#217). `0` means none. |
 
 ### `PlanDeleted` (`plan_deleted`)
 
@@ -76,6 +107,36 @@ Emitted when a merchant permanently deletes a plan (#428). The subscription cont
 | `plan_id` | `u64` | yes | Plan that was deleted. The ID is never reused. |
 | `remaining` | `u32` |  | Mandate index positions not yet scanned for cancellation; 0 means every mandate on the plan is cancelled. |
 
+### `PlanExpired` (`plan_expired`)
+
+Emitted once, on the first successful `get_plan` at or after a plan's expiry ledger (#479), so indexers learn the plan has expired even though no transaction marks the moment itself. A subscribe attempt against the expired plan is rejected and rolled back, so it cannot carry this event; the next successful read emits it. Mandates opened before the expiry are unaffected and keep charging.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan that has expired. |
+| `expiry_ledger` | `u32` |  | Ledger sequence at which the plan stopped accepting new subscribers. |
+
+### `PlanExpirySet` (`plan_expiry_set`)
+
+Emitted when a merchant sets, moves or clears a plan's expiry ledger (#479). `None` means the plan no longer expires.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose expiry changed. |
+| `expiry_ledger` | `Option<u32>` |  | Ledger sequence at which the plan stops accepting new subscribers, or `None` when the expiry was cleared. |
+
+### `PlanFeeBpsSet` (`plan_fee_bps_set`)
+
+Emitted when a merchant sets, changes or clears a plan's protocol fee override (#224). The override applies only to mandates opened after the change; open mandates keep the fee frozen at their sign-up. `None` means the plan uses the subscription contract's global fee again.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose fee override changed. |
+| `fee_bps` | `Option<u32>` |  | New override in basis points, at most `MAX_FEE_BPS`, or `None` when the override was cleared. |
+
 ### `PlanGracePeriodSet` (`plan_grace_period_set`)
 
 Emitted when a merchant changes a plan's grace window (#312). Only new mandates opened after the change carry the new window.
@@ -85,6 +146,28 @@ Emitted when a merchant changes a plan's grace window (#312). Only new mandates 
 | `merchant` | `Address` | yes | Merchant owning the plan. |
 | `plan_id` | `u64` | yes | ID of the plan whose grace window changed. |
 | `grace_period_secs` | `u64` |  | Grace window in seconds. `0` disables the grace view. |
+
+### `PlanMaxSubscribersSet` (`plan_max_subscribers_set`)
+
+Emitted when a merchant sets, changes or removes a plan's seat cap (#214). Only sign-ups after the change are checked against the new cap; mandates that are already open are never closed by it.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose seat cap changed. |
+| `max_subscribers` | `u32` |  | Most mandates that may be open at once. `0` means unlimited. |
+
+### `PlanMetadataUpdated` (`plan_metadata_updated`)
+
+Emitted when a merchant publishes or replaces a plan's metadata hashes (#474), carrying the complete new set so an indexer needs no follow-up read. A `None` hash means that piece of metadata is not published.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose metadata changed. |
+| `name_hash` | `Option<BytesN<32>>` |  | SHA-256 of the plan's display name, if published. |
+| `description_hash` | `Option<BytesN<32>>` |  | SHA-256 of the plan's description, if published. |
+| `image_hash` | `Option<BytesN<32>>` |  | SHA-256 of the plan's image, if published. |
 
 ### `PlanMinimumCommitmentSet` (`plan_minimum_commitment_set`)
 
@@ -136,6 +219,26 @@ Emitted when a merchant renames a plan.
 | `plan_id` | `u64` | yes |  |
 | `name` | `String` |  |  |
 
+### `PlanSetupFeeSet` (`plan_setup_fee_set`)
+
+Emitted when a merchant changes a plan's one-time setup fee (#217). Only mandates opened after the change get the new fee.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose setup fee changed. |
+| `setup_fee` | `i128` |  | New one-time setup fee in the token's smallest unit. `0` disables it. |
+
+### `PlanSoftDeleted` (`plan_soft_deleted`)
+
+Emitted when a merchant soft-deletes a plan (#218): the plan stops taking new subscribers and cannot be reactivated, while its record stays readable for existing mandates and history. Existing mandates keep charging.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owned the plan. |
+| `plan_id` | `u64` | yes | Plan that was soft-deleted. |
+| `reason` | `String` |  | Merchant-supplied reason for retiring the plan. |
+
 ### `PlanStatusChanged` (`plan_status_changed`)
 
 Emitted when a merchant activates or deactivates a plan.
@@ -156,6 +259,29 @@ Emitted when a merchant points a plan at the plan that replaces it, if any.
 | `plan_id` | `u64` | yes | ID of the retiring plan. |
 | `successor_id` | `u64` |  | ID of the successor replacement plan. |
 
+### `PlanTagsSet` (`plan_tags_set`)
+
+Emitted when a merchant sets or replaces a plan's discovery tags through `set_plan_tags`. The tags are the same list stored as `categories`, so `list_plans` can filter on them.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose tags changed. |
+| `tags` | `Vec<String>` |  | The plan's complete new tag list. |
+
+### `PlanTemplateCreated` (`plan_template_created`)
+
+Emitted when a plan template is created (#470), including the monthly, quarterly and annual templates every new deployment starts with. Templates are immutable, so this is the only event a template ever has.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin that created the template. |
+| `template_id` | `u64` | yes | ID assigned to the template. |
+| `name` | `String` |  | Display name given to plans created from the template. |
+| `description` | `String` |  | Short summary given to plans created from the template. |
+| `period` | `u64` |  | Billing period in seconds. |
+| `keeper_bps` | `u32` |  | Keeper tip in basis points of the merchant share. |
+
 ### `PlanTransferred` (`plan_transferred`)
 
 Emitted when the proposed owner accepts and the plan becomes theirs. The plan moves between the two merchants' plan indexes.
@@ -165,6 +291,29 @@ Emitted when the proposed owner accepts and the plan becomes theirs. The plan mo
 | `merchant` | `Address` | yes |  |
 | `plan_id` | `u64` | yes |  |
 | `new_owner` | `Address` |  |  |
+
+### `PlanTrialPeriodSet` (`plan_trial_period_set`)
+
+Emitted when a merchant changes a plan's free trial length (#217). Only mandates opened after the change get the new trial.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes | Merchant that owns the plan. |
+| `plan_id` | `u64` | yes | Plan whose trial length changed. |
+| `trial_period_secs` | `u64` |  | New free trial length in seconds. `0` disables the trial. |
+
+### `PlanVersionCreated` (`plan_version_created`)
+
+Emitted when a new version of an existing plan is created.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `merchant` | `Address` | yes |  |
+| `plan_id` | `u64` | yes |  |
+| `version` | `u32` | yes |  |
+| `amount` | `i128` |  |  |
+| `period` | `u64` |  |  |
+| `name` | `String` |  |  |
 
 ### `PlansCreated` (`plans_created`)
 
@@ -308,6 +457,39 @@ Emitted when a merchant attaches a discount to a mandate (#37).
 | `discount_bps` | `u32` |  | Discount in basis points of the mandate's amount (e.g. 1000 = 10% off). |
 | `discount_charges` | `u32` |  | Number of charges for which the discount applies. |
 
+### `DisputeOpened` (`dispute_opened`)
+
+Emitted when a subscriber flags a charge under a mandate as disputed (#483). While the dispute is open the mandate cannot be charged.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate under dispute. |
+| `subscriber` | `Address` | yes | Subscriber who opened the dispute. |
+| `merchant` | `Address` | yes | Merchant that has to answer it. |
+| `amount` | `i128` |  | Disputed amount, recorded as held pending resolution. |
+| `opened_at` | `u64` |  | Unix seconds the dispute was opened. |
+| `resolve_by_ledger` | `u32` |  | Last ledger in which the merchant may resolve it. |
+
+### `DisputeResolved` (`dispute_resolved`)
+
+Emitted when a dispute is closed, by the merchant or by its timeout (#483).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate whose dispute closed. |
+| `subscriber` | `Address` | yes | Subscriber of the mandate. |
+| `outcome` | `DisputeOutcome` |  | How the dispute closed. |
+| `refunded` | `i128` |  | Amount the merchant refunded. `0` when it refunded nothing or the dispute timed out; a timeout cannot move the merchant's funds. |
+
+### `DisputeTimeoutChanged` (`dispute_timeout_changed`)
+
+Emitted when the admin changes the dispute resolution timeout (#483).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin that made the change. |
+| `ledger_count` | `u32` |  | New timeout in ledgers. |
+
 ### `ExtraChargeCapChanged` (`extra_charge_cap_changed`)
 
 Emitted when a subscriber sets, changes or revokes the one-off charge cap.
@@ -357,6 +539,30 @@ Emitted when the admin schedules a protocol fee change (#426). A later `FeePendi
 | `new_fee_bps` | `u32` |  | Protocol fee in basis points from `effective_at` on. |
 | `effective_at` | `u64` |  | First ledger sequence at which the new fee applies. |
 
+### `GracePeriodStarted` (`grace_period_started`)
+
+Emitted when a mandate enters its grace period after a failed charge (#469). The grace period starts when `mark_past_due` moves a due, unpaid mandate to `PastDue` and the mandate has a non-zero frozen grace window. A successful `charge` before `expires_at` restores `Active`; otherwise the mandate is cancelled once the window closes.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate in its grace period. |
+| `merchant` | `Address` | yes | Merchant owed the missed charge. |
+| `subscriber` | `Address` | yes | Subscriber who can still top up and settle the charge. |
+| `past_due_since` | `u64` |  | Unix seconds when the mandate was marked past due. |
+| `grace_period_secs` | `u64` |  | Frozen grace window in seconds. Zero never emits this event. |
+| `expires_at` | `u64` |  | Unix seconds when the grace period ends and cancellation is allowed. |
+
+### `MandateActivated` (`mandate_activated`)
+
+Emitted once, on the first settled charge of a mandate created with a future activation ledger (#508). Mandates created without one are active from creation and never emit this event.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the activated mandate. |
+| `subscriber` | `Address` | yes | Account of the subscriber. |
+| `start_ledger` | `u32` |  | Ledger sequence at which the mandate was scheduled to activate. |
+| `ledger` | `u32` |  | Ledger sequence in which the activating charge settled. |
+
 ### `MandateCancelled` (`mandate_cancelled`)
 
 Emitted for each mandate cancelled without its subscriber asking, because its plan is gone (#428).
@@ -398,9 +604,24 @@ Emitted when the merchant ends a mandate, for example because it stopped offerin
 | `subscriber` | `Address` |  | Subscriber whose mandate was ended. |
 | `charges_made` | `u32` |  | Total number of charges completed before ending. |
 
+### `MandateExpiring` (`mandate_expiring`)
+
+Structured notification (#486): emitted when a settled charge leaves its mandate with no further charge possible, so the mandate expires. A capped mandate reaches this on the charge that meets its `max_charges` or its `max_total`; `MandateCompleted` records the same settlement, and both ride in the same transaction. An off-chain system that renews subscribers or keeps a dunning list can act on this one event instead of recomputing every mandate's remaining schedule. Open-ended mandates never emit it.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate that expires. |
+| `subscriber` | `Address` | yes | Subscriber who will not be charged again under this mandate. |
+| `merchant` | `Address` | yes | Merchant that stops receiving charges under this mandate. |
+| `plan_id` | `u64` |  | Plan the mandate billed against. |
+| `token` | `Address` |  | Token the mandate billed in. |
+| `charges_made` | `u32` |  | Charges settled under the mandate, including this final one. |
+| `last_charge` | `u64` |  | Unix seconds of the final settled charge. |
+| `max_charges_reached` | `bool` |  | `true` when the mandate ended at its charge cap, `false` when it ended at its spend cap. |
+
 ### `MandateTransferred` (`mandate_transferred`)
 
-Emitted when a mandate's ownership moves from one subscriber to another via `propose_mandate_owner` / `accept_mandate_owner`. Future charges are debited from the new subscriber's vault; all frozen mandate terms and the merchant index are unchanged.
+Emitted when a mandate's ownership moves from one subscriber to another via `propose_mandate_owner` / `accept_mandate_owner`, or in one call via `transfer_mandate` (#471). Future charges are debited from the new subscriber's vault; the mandate's history, its frozen terms and the merchant index are unchanged. An unused one-off charge authorization does not carry over. Preceded by a `MandateUpdated` with the full mandate.
 
 | Field | Type | Topic | Description |
 | --- | --- | --- | --- |
@@ -416,6 +637,24 @@ Emitted after every state change to a mandate, carrying a complete snapshot of t
 | --- | --- | --- | --- |
 | `mandate_id` | `u64` | yes | Id of the updated mandate. |
 | `mandate` | `crate::types::Mandate` |  | Complete snapshot of the mandate after update. |
+
+### `MandateUpgraded` (`mandate_upgraded`)
+
+Emitted when a subscriber upgrades a mandate onto another plan via `upgrade_mandate` (or `upgrade`). `credit` is the prorated credit collected for the unused part of the current billing period and applied to the new plan. It is zero for a downgrade or when the prorated share truncates to zero. `credit_amount` carries the same value for consumers that name the field in full.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the upgraded mandate. |
+| `subscriber` | `Address` | yes | Subscriber who upgraded. |
+| `merchant` | `Address` | yes | Merchant receiving payment under the mandate. |
+| `old_plan_id` | `u64` |  | Previous plan ID. |
+| `new_plan_id` | `u64` |  | New plan ID. |
+| `old_amount` | `i128` |  | The price the mandate paid per period before the upgrade. |
+| `new_amount` | `i128` |  | The price the mandate pays per period from the upgrade on. |
+| `credit` | `i128` |  | Prorated credit collected now and applied to the new plan. |
+| `credit_amount` | `i128` |  | Same value as `credit`, named in full. |
+| `period` | `u64` |  | The new plan's period, in seconds. |
+| `next_charge` | `u64` |  | When the next charge falls due. The upgrade does not move it. |
 
 ### `MarkedPastDue` (`marked_past_due`)
 
@@ -462,7 +701,7 @@ Emitted with `Charged` when a charge settles for less than the full price becaus
 
 ### `PastDueExpired` (`past_due_expired`)
 
-Emitted when a past-due mandate is cancelled after the grace period (#34).
+Emitted when a past-due mandate is cancelled after the grace period (#34). Published by `expire_past_due`, and also by `mark_past_due` or `flag_failed_charge` when the frozen grace window has already elapsed (#469). It is followed by `Cancelled`.
 
 | Field | Type | Topic | Description |
 | --- | --- | --- | --- |
@@ -550,6 +789,30 @@ Emitted when a subscriber changes the seat count on their mandate. The new seat 
 | `old_seats` | `u32` |  | Seat count before the change. |
 | `new_seats` | `u32` |  | Seat count after the change, effective from the next charge. |
 
+### `SpendLimitChanged` (`spend_limit_changed`)
+
+Emitted when a subscriber sets, changes or clears the rolling spending limit of a mandate (#480).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate whose limit changed. |
+| `subscriber` | `Address` | yes | Subscriber who set the limit. |
+| `amount` | `i128` |  | New ceiling per window, or `0` when the limit was cleared. |
+| `window_ledgers` | `u32` |  | New window length in ledgers, or `0` when the limit was cleared. |
+
+### `SpendLimitReached` (`spend_limit_reached`)
+
+Emitted when a settled charge brings a mandate's rolling-window spend to its ceiling (#480). A charge that would go past the ceiling is rejected with `SpendLimitExceeded`, and the rejection rolls back the `SpendLimitReached` it would have published, so this event marks the charge that landed exactly on the limit. The next charge is refused until the window rolls over.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the mandate that reached its window ceiling. |
+| `subscriber` | `Address` | yes | Subscriber of the mandate. |
+| `amount` | `i128` |  | The window ceiling. |
+| `spent` | `i128` |  | Total settled inside the window, equal to `amount`. |
+| `window_start_ledger` | `u32` |  | Ledger sequence at which the current window opened. |
+| `window_ledgers` | `u32` |  | Window length in ledgers. |
+
 ### `Subscribed` (`subscribed`)
 
 Emitted when a subscriber opens a new mandate against a plan.
@@ -570,6 +833,9 @@ Emitted when a subscriber opens a new mandate against a plan.
 | `referrer` | `Option<Address>` |  | The referrer frozen into this mandate, if any. |
 | `referral_bps` | `u32` |  | The referral rate frozen into this mandate, in basis points of the merchant's share. |
 | `minimum_commitment` | `u32` |  | Minimum number of billing periods frozen into this mandate. |
+| `start_ledger` | `Option<u32>` |  | First ledger sequence at which the mandate may be charged (#508), or `None` when the mandate is active from creation. |
+| `trial_period_secs` | `u64` |  | Free trial length in seconds frozen from the plan (#217). `0` means no trial, so `next_charge` equals the start time. |
+| `setup_fee` | `i128` |  | One-time setup fee frozen from the plan (#217), added to the first charge. `0` means none. |
 
 ### `SubscribedMany` (`subscribed_many`)
 
@@ -678,6 +944,18 @@ Emitted when the admin sets the per-token deposit cap of a subscriber.
 | `token` | `Address` | yes | Token contract address subject to the cap. |
 | `cap` | `i128` |  | The new cap. Zero means unlimited. |
 
+### `DustSwept` (`dust_swept`)
+
+Emitted alongside `Withdraw` when a subscriber sweeps a sub-threshold leftover balance back to themselves with `sweep_dust` (#206). The `Withdraw` carries the movement for balance indexers; this records the threshold the caller accepted as dust.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `user` | `Address` | yes | Account that swept the dust. |
+| `token` | `Address` | yes | Token contract address of the swept asset. |
+| `amount` | `i128` |  | Amount of tokens swept: the whole unreserved balance. |
+| `threshold` | `i128` |  | Threshold the caller passed; `amount` never exceeds it. |
+| `balance` | `i128` |  | Remaining balance of the subscriber for this token: whatever stays reserved for mandates. |
+
 ### `EmergencyWithdraw` (`emergency_withdraw`)
 
 Emitted when the vault admin releases all per-mandate reserves for a subscriber via `emergency_withdraw` (#341).
@@ -695,6 +973,26 @@ Emitted when the admin changes the amount above which a withdrawal needs the sub
 | --- | --- | --- | --- |
 | `admin` | `Address` | yes | Admin that changed the threshold. |
 | `threshold` | `i128` |  | The new threshold in each token's smallest unit; 0 disables it. |
+
+### `LowBalance` (`low_balance`)
+
+Emitted after a charge that leaves a subscriber's balance below the threshold they set (#472), so a keeper or frontend can prompt a deposit. Emitted once per charge, after its `Debit` events, and again on every later charge that still leaves the balance below the threshold. Withdrawals never emit it. Carries only the deficit, to leave room for a full `charge_batch` under the network's per-transaction event limit. The balance is in the `Debit` just before it, and the threshold is that balance plus `deficit`.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `user` | `Address` | yes | Subscriber whose balance is low. |
+| `token` | `Address` | yes | Token the balance is held in. |
+| `deficit` | `i128` |  | Deposit needed to reach the threshold again: `threshold - balance`. |
+
+### `LowBalanceThresholdSet` (`low_balance_threshold_set`)
+
+Emitted when a subscriber sets, changes or removes the balance below which their charges raise a `LowBalance` alert (#472).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `user` | `Address` | yes | Subscriber whose threshold changed. |
+| `token` | `Address` | yes | Token the threshold applies to. |
+| `threshold` | `i128` |  | New threshold, in the token's smallest unit. 0 disables the alert. |
 
 ### `MinBalanceSet` (`min_balance_set`)
 
@@ -714,6 +1012,41 @@ Emitted when a subscriber designates, replaces or removes the operator allowed t
 | `subscriber` | `Address` | yes | Subscriber whose operator changed. |
 | `operator` | `Option<Address>` |  | New operator, or `None` when the subscriber removed it. |
 
+### `PausedEvent` (`paused_event`)
+
+Emitted when the admin activates the emergency pause (#204). While paused, debits are blocked but subscriber withdrawals stay allowed.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin that activated the pause. |
+
+### `RecoveryCancelled` (`recovery_cancelled`)
+
+Emitted when the current vault owner cancels a pending recovery during its delay (#506).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `owner` | `Address` | yes | Owner that cancelled the pending recovery. |
+
+### `RecoveryCompleted` (`recovery_completed`)
+
+Emitted when a pending recovery completes its delay and moves vault ownership to the recovered address (#506).
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `old_owner` | `Address` | yes | Vault owner before the recovery completed. |
+| `new_owner` | `Address` | yes | New vault owner after the recovery completed. |
+
+### `RecoveryInitiated` (`recovery_initiated`)
+
+Emitted when the configured recovery addresses start transferring vault ownership (#506). The change does not happen yet: `execute_after` is the Unix timestamp after which `complete_recovery` may apply it, and the current owner may cancel in the meantime.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `owner` | `Address` | yes | Current vault owner at the time the recovery started. |
+| `new_owner` | `Address` | yes | Address that will become the vault owner when the recovery completes. |
+| `execute_after` | `u64` |  | Unix timestamp in seconds after which the recovery can complete. |
+
 ### `ReserveSet` (`reserve_set`)
 
 Emitted when a subscriber sets, changes or releases the reserve earmarked for one mandate (#295). `amount` is the mandate's new reserve (0 means released) and `reserved_total` the subscriber's total reserve for the token afterwards, so an indexer can track both without a contract read. A debit that draws a reserve down does not emit this event; its `Debit` already reports the movement, and `reserved` returns the remainder.
@@ -725,6 +1058,46 @@ Emitted when a subscriber sets, changes or releases the reserve earmarked for on
 | `mandate_id` | `u64` | yes | Mandate the reserve is earmarked for. |
 | `amount` | `i128` |  | New reserve for this mandate. 0 means the reserve was released. |
 | `reserved_total` | `i128` |  | Total reserved by `user` in `token` across all mandates afterwards. |
+
+### `SnapshotIntervalSet` (`snapshot_interval_set`)
+
+Emitted when the admin changes how often balance snapshots are taken (#481). 0 disables snapshots; snapshots already taken stay readable until they expire.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin that changed the setting. |
+| `interval_ledgers` | `u32` |  | New minimum ledgers between snapshots of one (user, token) balance. |
+
+### `TokenAllowlistUpdated` (`token_allowlist_updated`)
+
+Emitted when the admin replaces the vault's token allowlist (#421). An empty `tokens` list means every token is allowed.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin that updated the allowlist. |
+| `tokens` | `Vec<Address>` |  | Complete list of approved token addresses. Empty allows every token. |
+
+### `UnpausedEvent` (`unpaused_event`)
+
+Emitted when the admin deactivates the emergency pause (#204), re-enabling debits.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `admin` | `Address` | yes | Admin that deactivated the pause. |
+
+### `VaultTransfer` (`vault_transfer`)
+
+Emitted when an owner moves funds between two vault contracts that share the same admin/owner (#485). The move is one atomic operation authorized once by `user`.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `user` | `Address` | yes | Owner whose balance moved; also the account that authorized the call. |
+| `token` | `Address` | yes | Token contract address of the transferred asset. |
+| `from_vault` | `Address` | yes | Vault contract the funds came from. |
+| `to_vault` | `Address` | yes | Vault contract that received and credited the funds. |
+| `amount` | `i128` |  | Amount of tokens moved. |
+| `from_balance` | `i128` |  | Remaining balance of `user` in the source vault. |
+| `to_balance` | `i128` |  | Updated balance of `user` in the destination vault. |
 
 ### `Withdraw` (`withdraw`)
 

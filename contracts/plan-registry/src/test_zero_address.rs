@@ -82,6 +82,34 @@ fn every_address_argument_refuses_the_zero_address() {
         );
         assert!(
             matches!(
+                c.try_set_plan_max_subscribers(&zero, &0u64, &0u32),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_max_subscribers accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_plan_trial_period(&zero, &0u64, &0u64),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_trial_period accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_plan_setup_fee(&zero, &0u64, &0i128),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_setup_fee accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_plan_fee_bps(&zero, &0u64, &Some(50u32)),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_fee_bps accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
                 c.try_delete_plan(&zero, &0u64),
                 Err(Ok(Error::InvalidAddress))
             ),
@@ -93,6 +121,13 @@ fn every_address_argument_refuses_the_zero_address() {
                 Err(Ok(Error::InvalidAddress))
             ),
             "set_plan_active accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_soft_delete_plan(&zero, &0u64, &String::from_str(&env, "")),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "soft_delete_plan accepted a zero `merchant` ({strkey})"
         );
         assert!(
             matches!(
@@ -128,6 +163,28 @@ fn every_address_argument_refuses_the_zero_address() {
                 Err(Ok(Error::InvalidAddress))
             ),
             "set_plan_minimum_commitment accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_plan_expiry(&zero, &0u64, &None::<u32>),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_expiry accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_plan_metadata(
+                    &zero,
+                    &0u64,
+                    &PlanMetadata {
+                        name_hash: None,
+                        description_hash: None,
+                        image_hash: None,
+                    }
+                ),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_plan_metadata accepted a zero `merchant` ({strkey})"
         );
         assert!(
             matches!(
@@ -179,6 +236,20 @@ fn every_address_argument_refuses_the_zero_address() {
                 Err(Ok(Error::InvalidAddress))
             ),
             "propose_plan_owner accepted a zero `new_owner` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_create_plan_from_template(&zero, &1u64, &real, &1_000i128),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "create_plan_from_template accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_create_plan_from_template(&real, &1u64, &zero, &1_000i128),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "create_plan_from_template accepted a zero `token` ({strkey})"
         );
         assert!(
             matches!(

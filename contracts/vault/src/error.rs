@@ -101,6 +101,55 @@ pub enum Error {
     /// `__constructor` was given a cooldown above `MAX_COOLDOWN_LEDGERS`
     /// (#430).
     InvalidCooldown = 231,
+    /// A cross-vault transfer was attempted between vaults that do not share
+    /// the same admin/owner (#485).
+    VaultOwnerMismatch = 232,
+    /// The source vault of a `credit_from_vault` call is not registered as a
+    /// trusted peer vault by the destination vault's admin (#485).
+    VaultNotTrusted = 233,
+    /// `set_snapshot_interval` was given an interval above
+    /// `MAX_SNAPSHOT_INTERVAL_LEDGERS` (#481).
+    InvalidSnapshotInterval = 234,
+    /// A debit was attempted while the vault is in emergency pause (#204).
+    /// Withdrawals stay allowed while paused.
+    Paused = 235,
+    /// `pause` was called while the vault is already paused (#204).
+    AlreadyPaused = 236,
+    /// `unpause` was called while the vault is not paused (#204).
+    NotPaused = 237,
+    /// `__constructor` was given a social-recovery configuration that cannot
+    /// hold: a threshold of 0 or above the number of recovery addresses, a
+    /// zero delay, a duplicate address, or a threshold or delay set while no
+    /// recovery addresses were given (#506).
+    InvalidRecoveryConfig = 238,
+    /// A recovery entry point was called on a vault deployed without any
+    /// recovery addresses, which disables the feature entirely (#506).
+    RecoveryNotConfigured = 239,
+    /// A signer offered to `initiate_recovery` is not one of the addresses
+    /// configured at deployment (#506).
+    NotRecoveryAddress = 240,
+    /// `initiate_recovery` was given fewer signers than the configured
+    /// M-of-N threshold (#506).
+    InsufficientRecoverySignatures = 241,
+    /// The same recovery address appears more than once in one
+    /// `initiate_recovery` call, which would let N-1 keys meet an N
+    /// threshold (#506).
+    DuplicateRecoverySigner = 242,
+    /// `complete_recovery` or `cancel_recovery` was called with no recovery
+    /// pending (#506).
+    NoPendingRecovery = 243,
+    /// `complete_recovery` was called before the configured delay elapsed,
+    /// the window in which the current owner may still cancel (#506).
+    RecoveryDelayNotElapsed = 244,
+    /// `set_subscription` was called after the subscription contract was
+    /// already configured. The pointer is fixed once set so the admin cannot
+    /// redirect debits to another contract (#212).
+    SubscriptionAlreadySet = 245,
+    /// `sweep_dust` was called while the subscriber's unreserved balance
+    /// for the token is above the threshold they called dust (#206). The
+    /// sweep refuses rather than taking a meaningful balance, so a caller
+    /// sweeping leftovers cannot accidentally exit a funded vault.
+    BalanceAboveDustThreshold = 246,
 }
 
 impl From<Error> for ErrorCode {

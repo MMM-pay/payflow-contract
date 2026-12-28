@@ -40,6 +40,16 @@ fn every_error_code_is_in_the_plan_registry_range() {
         (Error::InvalidCategory, 31),
         (Error::PreChargeNoticeTooLong, 32),
         (Error::SubscriptionCallFailed, 33),
+        (Error::InvalidExpiryLedger, 34),
+        (Error::InvalidSetupFee, 35),
+        (Error::MerchantOwnerProposalNotFound, 36),
+        (Error::NotPendingMerchantOwner, 37),
+        (Error::TemplateNotFound, 40),
+        (Error::TemplateIdOverflow, 41),
+        (Error::InvalidTombstoneReason, 42),
+        (Error::PlanSoftDeleted, 43),
+        (Error::InvalidActivationLedger, 44),
+        (Error::PlanFeeBpsTooHigh, 45),
     ];
 
     let mut seen = std::vec::Vec::new();

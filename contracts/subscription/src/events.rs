@@ -1,5 +1,6 @@
 //! Events emitted by the subscription contract.
 
+use crate::types::DisputeOutcome;
 use soroban_sdk::{contractevent, Address, BytesN, Symbol};
 
 /// Emitted when a subscriber opens a new mandate against a plan.
@@ -39,6 +40,15 @@ pub struct Subscribed {
     pub referral_bps: u32,
     /// Minimum number of billing periods frozen into this mandate.
     pub minimum_commitment: u32,
+    /// First ledger sequence at which the mandate may be charged (#508), or
+    /// `None` when the mandate is active from creation.
+    pub start_ledger: Option<u32>,
+    /// Free trial length in seconds frozen from the plan (#217). `0` means no
+    /// trial, so `next_charge` equals the start time.
+    pub trial_period_secs: u64,
+    /// One-time setup fee frozen from the plan (#217), added to the first
+    /// charge. `0` means none.
+    pub setup_fee: i128,
 }
 
 /// Emitted when a batch of mandates is opened in a single call by
@@ -235,6 +245,24 @@ pub struct PauseExpired {
     pub paused_at: u64,
 }
 
+/// Emitted once, on the first settled charge of a mandate created with a
+/// future activation ledger (#508). Mandates created without one are active
+/// from creation and never emit this event.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateActivated {
+    /// ID of the activated mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Account of the subscriber.
+    #[topic]
+    pub subscriber: Address,
+    /// Ledger sequence at which the mandate was scheduled to activate.
+    pub start_ledger: u32,
+    /// Ledger sequence in which the activating charge settled.
+    pub ledger: u32,
+}
+
 /// Emitted when a mandate reaches its maximum allowed charges and completes.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -272,9 +300,11 @@ pub struct Refunded {
 }
 
 /// Emitted when a mandate's ownership moves from one subscriber to another via
-/// `propose_mandate_owner` / `accept_mandate_owner`. Future charges are debited
-/// from the new subscriber's vault; all frozen mandate terms and the merchant
-/// index are unchanged.
+/// `propose_mandate_owner` / `accept_mandate_owner`, or in one call via
+/// `transfer_mandate` (#471). Future charges are debited from the new
+/// subscriber's vault; the mandate's history, its frozen terms and the merchant
+/// index are unchanged. An unused one-off charge authorization does not carry
+/// over. Preceded by a `MandateUpdated` with the full mandate.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MandateTransferred {
@@ -318,6 +348,43 @@ pub struct Upgraded {
     /// Difference collected now, prorated and rounded down. Zero for a
     /// downgrade.
     pub charged: i128,
+    /// The new plan's period, in seconds.
+    pub period: u64,
+    /// When the next charge falls due. The upgrade does not move it.
+    pub next_charge: u64,
+}
+
+/// Emitted when a subscriber upgrades a mandate onto another plan via
+/// `upgrade_mandate` (or `upgrade`).
+///
+/// `credit` is the prorated credit collected for the unused part of the
+/// current billing period and applied to the new plan. It is zero for a
+/// downgrade or when the prorated share truncates to zero. `credit_amount`
+/// carries the same value for consumers that name the field in full.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateUpgraded {
+    /// ID of the upgraded mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber who upgraded.
+    #[topic]
+    pub subscriber: Address,
+    /// Merchant receiving payment under the mandate.
+    #[topic]
+    pub merchant: Address,
+    /// Previous plan ID.
+    pub old_plan_id: u64,
+    /// New plan ID.
+    pub new_plan_id: u64,
+    /// The price the mandate paid per period before the upgrade.
+    pub old_amount: i128,
+    /// The price the mandate pays per period from the upgrade on.
+    pub new_amount: i128,
+    /// Prorated credit collected now and applied to the new plan.
+    pub credit: i128,
+    /// Same value as `credit`, named in full.
+    pub credit_amount: i128,
     /// The new plan's period, in seconds.
     pub period: u64,
     /// When the next charge falls due. The upgrade does not move it.
@@ -663,7 +730,37 @@ pub struct MarkedPastDue {
     pub past_due_since: u64,
 }
 
+/// Emitted when a mandate enters its grace period after a failed charge (#469).
+///
+/// The grace period starts when `mark_past_due` moves a due, unpaid mandate to
+/// `PastDue` and the mandate has a non-zero frozen grace window. A successful
+/// `charge` before `expires_at` restores `Active`; otherwise the mandate is
+/// cancelled once the window closes.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GracePeriodStarted {
+    /// ID of the mandate in its grace period.
+    #[topic]
+    pub mandate_id: u64,
+    /// Merchant owed the missed charge.
+    #[topic]
+    pub merchant: Address,
+    /// Subscriber who can still top up and settle the charge.
+    #[topic]
+    pub subscriber: Address,
+    /// Unix seconds when the mandate was marked past due.
+    pub past_due_since: u64,
+    /// Frozen grace window in seconds. Zero never emits this event.
+    pub grace_period_secs: u64,
+    /// Unix seconds when the grace period ends and cancellation is allowed.
+    pub expires_at: u64,
+}
+
 /// Emitted when a past-due mandate is cancelled after the grace period (#34).
+///
+/// Published by `expire_past_due`, and also by `mark_past_due` or
+/// `flag_failed_charge` when the frozen grace window has already elapsed
+/// (#469). It is followed by `Cancelled`.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PastDueExpired {
@@ -745,4 +842,130 @@ pub struct MandateCancelled {
     pub plan_id: u64,
     /// Why it was cancelled. Always `plan_deleted` today.
     pub reason: Symbol,
+}
+
+/// Emitted when a subscriber sets, changes or clears the rolling spending
+/// limit of a mandate (#480).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpendLimitChanged {
+    /// ID of the mandate whose limit changed.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber who set the limit.
+    #[topic]
+    pub subscriber: Address,
+    /// New ceiling per window, or `0` when the limit was cleared.
+    pub amount: i128,
+    /// New window length in ledgers, or `0` when the limit was cleared.
+    pub window_ledgers: u32,
+}
+
+/// Emitted when a settled charge brings a mandate's rolling-window spend to
+/// its ceiling (#480).
+///
+/// A charge that would go past the ceiling is rejected with
+/// `SpendLimitExceeded`, and the rejection rolls back the `SpendLimitReached`
+/// it would have published, so this event marks the charge that landed exactly
+/// on the limit. The next charge is refused until the window rolls over.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpendLimitReached {
+    /// ID of the mandate that reached its window ceiling.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber of the mandate.
+    #[topic]
+    pub subscriber: Address,
+    /// The window ceiling.
+    pub amount: i128,
+    /// Total settled inside the window, equal to `amount`.
+    pub spent: i128,
+    /// Ledger sequence at which the current window opened.
+    pub window_start_ledger: u32,
+    /// Window length in ledgers.
+    pub window_ledgers: u32,
+}
+
+/// Emitted when a subscriber flags a charge under a mandate as disputed
+/// (#483). While the dispute is open the mandate cannot be charged.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeOpened {
+    /// ID of the mandate under dispute.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber who opened the dispute.
+    #[topic]
+    pub subscriber: Address,
+    /// Merchant that has to answer it.
+    #[topic]
+    pub merchant: Address,
+    /// Disputed amount, recorded as held pending resolution.
+    pub amount: i128,
+    /// Unix seconds the dispute was opened.
+    pub opened_at: u64,
+    /// Last ledger in which the merchant may resolve it.
+    pub resolve_by_ledger: u32,
+}
+
+/// Emitted when a dispute is closed, by the merchant or by its timeout (#483).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeResolved {
+    /// ID of the mandate whose dispute closed.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber of the mandate.
+    #[topic]
+    pub subscriber: Address,
+    /// How the dispute closed.
+    pub outcome: DisputeOutcome,
+    /// Amount the merchant refunded. `0` when it refunded nothing or the
+    /// dispute timed out; a timeout cannot move the merchant's funds.
+    pub refunded: i128,
+}
+
+/// Emitted when the admin changes the dispute resolution timeout (#483).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisputeTimeoutChanged {
+    /// Admin that made the change.
+    #[topic]
+    pub admin: Address,
+    /// New timeout in ledgers.
+    pub ledger_count: u32,
+}
+
+/// Structured notification (#486): emitted when a settled charge leaves its
+/// mandate with no further charge possible, so the mandate expires.
+///
+/// A capped mandate reaches this on the charge that meets its `max_charges` or
+/// its `max_total`; [`MandateCompleted`] records the same settlement, and both
+/// ride in the same transaction. An off-chain system that renews subscribers or
+/// keeps a dunning list can act on this one event instead of recomputing every
+/// mandate's remaining schedule. Open-ended mandates never emit it.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateExpiring {
+    /// ID of the mandate that expires.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber who will not be charged again under this mandate.
+    #[topic]
+    pub subscriber: Address,
+    /// Merchant that stops receiving charges under this mandate.
+    #[topic]
+    pub merchant: Address,
+    /// Plan the mandate billed against.
+    pub plan_id: u64,
+    /// Token the mandate billed in.
+    pub token: Address,
+    /// Charges settled under the mandate, including this final one.
+    pub charges_made: u32,
+    /// Unix seconds of the final settled charge.
+    pub last_charge: u64,
+    /// `true` when the mandate ended at its charge cap, `false` when it ended
+    /// at its spend cap.
+    pub max_charges_reached: bool,
 }

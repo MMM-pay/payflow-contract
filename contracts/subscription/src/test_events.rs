@@ -95,6 +95,26 @@ fn subscribed_layout() {
             referrer: None,
             referral_bps: 0,
             minimum_commitment: 3,
+            start_ledger: Some(1_000),
+            trial_period_secs: 0,
+            setup_fee: 0,
+        },
+    );
+}
+
+#[test]
+fn mandate_activated_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "mandate_activated",
+        super::MandateActivated::spec_xdr(),
+        &super::MandateActivated {
+            mandate_id: 11,
+            subscriber: a,
+            start_ledger: 1_000,
+            ledger: 1_005,
         },
     );
 }
@@ -146,6 +166,7 @@ fn mandate_updated_layout() {
                     amount: 4_500,
                     period: 86_400,
                 },
+                start_ledger: None,
             },
         },
     );
@@ -360,6 +381,25 @@ fn refunded_layout() {
         },
     );
 }
+#[test]
+fn grace_period_started_layout() {
+    let env = Env::default();
+    let a = address(&env);
+    snapshot(
+        &env,
+        "grace_period_started",
+        super::GracePeriodStarted::spec_xdr(),
+        &super::GracePeriodStarted {
+            mandate_id: 11,
+            merchant: a.clone(),
+            subscriber: a,
+            past_due_since: 1_700_000_000,
+            grace_period_secs: 604_800,
+            expires_at: 1_700_604_800,
+        },
+    );
+}
+
 #[test]
 fn charge_failed_layout() {
     let env = Env::default();

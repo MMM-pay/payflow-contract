@@ -20,6 +20,9 @@ The three contracts:
   only contract that moves tokens on a charge. See
   [ADR 0001](adr/0001-vault-separate-from-billing.md).
 
+For the whole lifecycle in one diagram, from plan to settlement, see
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
 GitHub renders the `mermaid` blocks below. Elsewhere, paste a block into
 <https://mermaid.live>.
 
@@ -38,7 +41,7 @@ sequenceDiagram
     participant V as Vault
     participant T as Token
 
-    S->>Sub: subscribe / subscribe_at(plan_id, token, max_charges, max_total, start, referrer)
+    S->>Sub: subscribe / subscribe_at(plan_id, token, max_charges, max_total, start, start_ledger, referrer)
     Note over Sub: subscriber.require_auth()
     Sub--xS: ProtocolPaused, if the admin paused the protocol (#285)
     opt subscribe_with_deposit only
@@ -47,7 +50,7 @@ sequenceDiagram
         V->>T: transfer(subscriber → vault, deposit)
         Note over Sub,V: a rejected deposit fails the call with VaultCallFailed
     end
-    Note over Sub: check max_total ≥ 0, token accepted, and start in [now, now + 1 year]<br/>(InvalidMaxTotal, InvalidStart, TokenNotAccepted)
+    Note over Sub: check max_total ≥ 0, token accepted, start in [now, now + 1 year],<br/>and start_ledger ≥ current ledger (InvalidMaxTotal, InvalidStart, TokenNotAccepted)
     Sub->>Reg: get_plan(plan_id)
     Reg-->>Sub: Plan (price, period, accepted_tokens, merchant, keeper/referral bps, seat cap)
     Note over Sub: plan must be active and not full<br/>(PlanNotFound, PlanInactive, PlanFull)
@@ -61,6 +64,10 @@ sequenceDiagram
 
 No money moves on subscribe (unless `subscribe_with_deposit` deposits). The
 first charge is due at `start`.
+
+`subscribe_batch` runs the same steps for up to 7 subscribers on one plan
+(#473). Every subscriber authorizes the call, any failure rolls back the whole
+batch, and committed revenue is recomputed once at the end.
 
 ## Charge
 
@@ -82,7 +89,7 @@ sequenceDiagram
     K->>Sub: charge(keeper, mandate_id)
     Note over Sub: keeper.require_auth()
     Sub--xK: ProtocolPaused, if the admin paused the protocol (#285)
-    Note over Sub: read Mandate: must be active, due, under max_charges<br/>and max_total (MandateNotFound, MandateNotActive,<br/>NotDue, MaxChargesReached, AmountOverflow)
+    Note over Sub: read Mandate: must be active, at or past start_ledger,<br/>due, under max_charges and max_total (MandateNotFound,<br/>MandateNotActive, NotYetActive, NotDue, MaxChargesReached,\<br/>AmountOverflow)
     Sub->>Reg: plan_charges_paused(plan_id)
     Reg-->>Sub: bool
     Sub--xK: PlanChargesPaused, if the merchant paused this plan
@@ -93,6 +100,7 @@ sequenceDiagram
     V->>T: transfer(vault → fee_to, fee)
     V->>T: transfer(vault → keeper, tip), if non-zero
     V->>T: transfer(vault → referrer, referral), if non-zero
+    Note over V: event: LowBalance, if the subscriber set a threshold<br/>and the balance is now below it (#472)
     Note over Sub,V: a vault rejection (insufficient or reserved balance)<br/>fails the call with VaultCallFailed and no state changes
     Note over Sub: advance next_charge by one period, count the charge,<br/>complete the mandate at max_charges / max_total,<br/>clear any flagged failed charge
     Sub->>V: balance(subscriber, token)

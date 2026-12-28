@@ -90,12 +90,40 @@ pub enum Error {
     /// `delete_plan` could not cancel the plan's mandates because the call to
     /// the configured subscription contract failed (#428). Nothing is deleted.
     SubscriptionCallFailed = 133,
-    /// The downgrade threshold or fallback-plan relationship is invalid.
-    InvalidDowngradeThreshold = 134,
-    /// The configured fallback plan does not exist.
-    FallbackPlanNotFound = 135,
-    /// The fallback plan is not valid for the current plan.
-    InvalidFallbackPlan = 136,
+    /// `set_plan_expiry` was given an expiry ledger that is not in the
+    /// future: the plan would already be expired (#479).
+    InvalidExpiryLedger = 134,
+    /// A plan setup fee is negative or overflows when added to its charge.
+    InvalidSetupFee = 135,
+    /// `accept_merchant_owner` was called for a merchant with no pending
+    /// catalogue-ownership proposal, or after the proposal was already
+    /// consumed (#219).
+    MerchantOwnerProposalNotFound = 136,
+    /// The address accepting ownership is not the one the merchant proposed
+    /// in `propose_merchant_owner` (#219).
+    NotPendingMerchantOwner = 137,
+    /// The requested plan version does not exist.
+    PlanVersionNotFound = 138,
+    /// `create_plan` or `create_plans` was given more than
+    /// `MAX_ACCEPTED_TOKENS` accepted tokens (#234). Nothing is written.
+    TooManyAcceptedTokens = 139,
+    /// The requested plan template does not exist (#470).
+    TemplateNotFound = 140,
+    /// The next template ID cannot be represented: the counter is at
+    /// `u64::MAX` (#470). No template is written.
+    TemplateIdOverflow = 141,
+    /// `soft_delete_plan` was given an empty reason or one longer than
+    /// `MAX_TOMBSTONE_REASON_LEN` bytes (#218).
+    InvalidTombstoneReason = 142,
+    /// `soft_delete_plan` was called for a plan that is already soft-deleted,
+    /// or `set_plan_active(true)` tried to reactivate one (#218).
+    PlanSoftDeleted = 143,
+    /// `set_plan_activation_ledger` was given an activation ledger that is
+    /// not in the future (#216).
+    InvalidActivationLedger = 144,
+    /// `set_plan_fee_bps` or `create_plans` was given a fee above
+    /// `MAX_FEE_BPS` (#224). No override is written.
+    PlanFeeBpsTooHigh = 145,
 }
 
 impl From<Error> for ErrorCode {

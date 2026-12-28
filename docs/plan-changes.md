@@ -3,9 +3,14 @@
 Subscribers move an open mandate onto another plan of the same merchant and
 token through `Subscription::upgrade(subscriber, mandate_id, new_plan_id)`
 ([`contracts/subscription/src/lib.rs`](../contracts/subscription/src/lib.rs)).
-This single entry point handles both **upgrades** (moving to a higher-priced
-plan) and **downgrades** (moving to a lower-priced plan), as well as billing
-period changes.
+The `upgrade_mandate(subscriber, mandate_id, new_plan_id)` entry point does the
+same and returns the prorated credit. Both entry points handle **upgrades**
+(moving to a higher-priced plan) and **downgrades** (moving to a lower-priced plan), as well as billing
+period changes, and emit `MandateUpgraded` with the credit amount.
+
+The pure view `Subscription::calculate_proration(old_amount, new_amount,
+old_period, next_charge, now)` exposes the same integer math without reading
+storage, for offline quotes.
 
 For worked integer examples, see [ADR 0006: Prorated upgrade
 charging](adr/0006-prorated-upgrade-charging.md).

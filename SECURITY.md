@@ -47,13 +47,22 @@ These are understood tradeoffs, not undiscovered bugs:
   `charge_batch`, which settles what anyone could settle with `charge`, and set
   the batch limit. A compromised operator key cannot move funds elsewhere; the
   admin revokes it with `remove_operator`.
-- **Vault admin.** The vault admin can repoint `set_subscription` to a different
-  contract. A malicious admin could point it at a contract that drains balances.
-  Production deployment must place both admin keys behind a multisig.
+- **Vault admin.** `set_subscription` is one-time fixed wiring (#212): once a
+  subscription contract is recorded, a second call fails with
+  `SubscriptionAlreadySet`, so a compromised vault admin cannot point debits at
+  a contract they control. The admin can still change non-custodial
+  configuration (allowlists, deposit caps, minimum balance, snapshot interval,
+  large-withdrawal threshold), release reserves with `emergency_withdraw`
+  (which moves no tokens and only makes the subscriber's own balance
+  withdrawable), and replace the contract code with `upgrade_wasm`. Production
+  deployment must place both admin keys behind a multisig.
 - **No reentrancy guard.** The contracts call out to a SEP-41 token during
-  `debit`. State is written before the transfer in every path, so a malicious
-  token cannot observe stale balances, but a hostile token contract can still
-  fail or grief a charge.
+  `debit`, and `subscription:refund` calls the token directly. State is
+  written and its events published before every token transfer (`vault`
+  balance updates and `subscription` mandate updates), so a malicious token
+  cannot observe stale balances or refund ceilings (#233). The Soroban host
+  also refuses re-entry into a contract already on the call stack. A hostile
+  token contract can still fail or grief a charge.
 - **Keeper tips and front-running.** A plan may pay whoever settles a due
   charge a tip of at most 5% of the merchant's share (`MAX_KEEPER_BPS`), funded
   by the merchant. Settlement is open to any caller, so the first keeper to land
@@ -92,6 +101,79 @@ These are understood tradeoffs, not undiscovered bugs:
   (`MIN_PERIOD`) so skew cannot meaningfully accelerate billing.
 
 ## Externally visible behaviour changes
+
+### Authorization fuzzing covers every mutating entry point (#232)
+
+No externally visible behaviour changed. Each of `plan-registry`,
+`subscription` and `vault` now has a deterministic seeded fuzz test
+(`fuzz_mutating_functions_reject_absent_and_wrong_signers`) that drives every
+mutating entry point with no authorization, with an unrelated signer, and —
+where the function operates on stored state — with an unrelated account in the
+role argument. Every case must be rejected. The existing `require_auth` and
+ownership checks in the contracts already satisfy the assertion; the tests
+are the regression guard so a removed or misplaced check fails `cargo test`.
+
+### Grace period expiry now cancels a past-due mandate (#469)
+
+A plan's frozen grace window now drives the past-due lifecycle. `mark_past_due`
+emits the new `GracePeriodStarted` event with the deadline; a successful
+`charge` before the deadline still restores `Active`. After the deadline,
+`charge` and `charge_extra` fail with `MandatePastDue`, and `expire_past_due`,
+a repeated `mark_past_due` or `flag_failed_charge` cancels the mandate and
+emits `PastDueExpired` then `Cancelled`. Plans with a zero grace window keep
+the previous behaviour.
+### A plan accepts at most `MAX_ACCEPTED_TOKENS` tokens (#234)
+
+`plan-registry:create_plan` and `create_plans` now reject a plan whose
+`accepted_tokens` list holds more than `MAX_ACCEPTED_TOKENS` (10) entries,
+with the new error `TooManyAcceptedTokens` (139), before anything is written.
+Every loop over a plan's token list therefore has a fixed upper bound: the
+duplicate check and the per-token index writes at creation, and the later
+`delete_plan` mandate scan and committed-revenue recomputation that read the
+list again. Without the cap, one plan with a very long list could make those
+calls, and the transactions that run them, exhaust their resources.
+
+Plans published with more tokens before this change keep working: the cap
+applies to new plans only, and the views keep returning the stored list.
+
+Regression tests: `create_plans_rejects_more_accepted_tokens_than_the_cap`,
+`create_plans_accepts_the_maximum_accepted_tokens`.
+### Vault admin has no path to subscriber funds; subscription wiring is fixed (#212)
+
+Every vault admin entry point is now tested to move no tokens and change no
+subscriber balance: `set_subscription`, `set_allowlist_enabled`,
+`set_token_allowed`, `set_allowed_tokens`, `set_trusted_vault`,
+`set_deposit_cap`, `set_min_balance`, `set_snapshot_interval`,
+`set_large_withdrawal_threshold`, `emergency_withdraw`, `propose_admin`,
+`accept_admin` and `upgrade_wasm`. Two admin paths that could move funds were
+closed:
+
+- **`set_subscription` is fixed after the first wiring.** It now fails with
+  the new error `SubscriptionAlreadySet` (245) when a subscription contract is
+  already configured. Previously an admin could repoint the vault at a
+  contract they controlled and call its debit path to drain balances. A vault
+  deployed without a subscription can still set it once; a vault already
+  wired keeps its original pointer. Clients that previously replaced the
+  subscription address must deploy a new vault or hand off to a new deployment;
+  there is no in-place repoint.
+- **`credit_from_vault` pulls and verifies the tokens.** It used to trust any
+  trusted peer vault and credit a balance without checking that tokens arrived,
+  so a same-admin contract could mint an unbacked balance and withdraw other
+  subscribers' deposits. It now calls `transfer_in` and credits only after the
+  vault's token balance grows by exactly `amount`. `transfer_between_vaults`
+  pre-authorizes the destination's nested `token.transfer` with
+  `authorize_as_current_contract` before calling `credit_from_vault`; a source
+  vault that does not pre-authorize fails instead of leaving the destination
+  underfunded. Vaults that use cross-vault transfers must be upgraded together,
+  because an old source vault does not pre-authorize the new destination pull.
+  A trusted peer that shares the admin and holds no tokens can no longer credit
+  an arbitrary address.
+
+Regression tests: `admin_has_no_path_to_user_funds`,
+`admin_cannot_repoint_subscription_or_move_funds`,
+`set_subscription_is_fixed_after_the_first_wiring`,
+`subscription_pointer_cannot_be_replaced_and_only_wired_contract_debits` and
+`trusted_peer_cannot_credit_an_unbacked_balance`.
 
 ### Cancelled mandates are explicitly rejected by charge (#270)
 
@@ -265,6 +347,51 @@ rejection is down to the network id alone. A source check in the same module
 fails if a raw signature primitive (`ed25519_verify`, `secp256k1_recover`,
 `secp256r1_verify`) is ever added to the subscription contract: such a check
 would have to bind the network id, contract address and a nonce by hand.
+
+### Explicit auth on every mutating entry point (#231)
+
+The audit covered every public mutating entry point in `vault`, `subscription`
+and `plan-registry`. Every one authorizes through the host's `require_auth` on
+the correct account (caller, subscriber, merchant, plan owner, admin, operator,
+keeper or peer contract), or is deliberately permissionless and documented as
+such: `Subscription::flag_failed_charge`, `notify_upcoming_charge`,
+`extend_merchant_mandates_ttl`, `activate_fee`, `cancel_deleted_plan_page`,
+`mark_past_due` and `expire_past_due`. Those permissionless calls either only
+record a fact anyone can check, finish work a merchant already authorized, or
+move no money. `Subscription::charge` is also listed in the gate's allowlist
+for historical reasons from ADR 0005, but it now requires `keeper.require_auth`
+and is covered by negative auth tests.
+
+No missing authorization was found, so this change adds **no externally
+visible behaviour change** for valid callers and no new error code. Rejected
+callers fail at the host's authorization check before any state is written.
+
+What did change is the source-level auth coverage gate and its tests:
+
+- `scripts/check_auth_tests.sh` stopped scanning a `#[contractimpl]` block at
+the first four-space `}` after a function that returns a struct literal, so it
+silently skipped almost every entry point after that function. The parser now
+matches the closing brace of the whole impl block. With the full set of entry
+points checked (54 public in plan-registry, 85 in subscription, 62 in vault),
+the allowlist was completed for view and permissionless functions.
+- Negative auth tests were added where the gate found no real assertion that a
+  missing signature fails: in the vault,
+  `set_allowed_tokens_requires_admin_auth`,
+  `set_reserves_requires_the_user_auth`,
+  `set_trusted_vault_requires_admin_auth`,
+  `credit_from_vault_requires_the_peer_vault_auth` and
+  `transfer_between_vaults_requires_the_user_auth`; in plan-registry,
+  `set_subscription_contract_requires_admin_auth`,
+  `set_plan_minimum_commitment_requires_merchant_auth`,
+  `set_plan_trial_period_requires_merchant_auth`,
+  `set_plan_setup_fee_requires_merchant_auth`,
+  `propose_plan_owner_requires_merchant_auth`,
+  `accept_plan_owner_requires_new_owner_auth` and
+  `accept_merchant_owner_requires_new_owner_auth`; and in subscription,
+  `set_max_charges_requires_subscriber_auth`. The existing
+  `propose_merchant_owner_requires_merchant_auth` test now fails the call with
+  an empty auth set and checks that no proposal was stored, instead of only
+  asserting an event emitted under `mock_all_auths`.
 
 ## Token Address Validation (#235)
 

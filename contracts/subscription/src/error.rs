@@ -65,12 +65,14 @@ pub enum Error {
     /// The pause has exceeded its maximum length and must be expired with
     /// `expire_pause`, not resumed or extended.
     PauseExpired = 324,
-    /// A batch subscription was given more plans than `MAX_BATCH_PLANS`.
+    /// `subscribe_batch` was given more subscribers than
+    /// `MAX_SUBSCRIBE_BATCH` (#473).
     BatchTooLarge = 325,
-    /// A batch subscription was given no plans.
+    /// `subscribe_batch` was given no subscribers (#473).
     EmptyBatch = 326,
     /// `subscribe_at` was given a `start` before the current ledger timestamp
-    /// or more than `MAX_START_OFFSET` (one year) after it.
+    /// or more than `MAX_START_OFFSET` (one year) after it, or a `start_ledger`
+    /// earlier than the current ledger sequence (#508).
     InvalidStart = 327,
     /// A cancellation reason outside the documented `CANCEL_REASON_*` code
     /// set was supplied. The set is closed so an indexer can map every
@@ -145,11 +147,15 @@ pub enum Error {
     /// A `discount_bps` of `10_000` or greater would make the charge amount zero
     /// or negative, which is not a valid price (#37).
     InvalidDiscount = 349,
-    /// A mandate has entered the `PastDue` lifecycle state: it has missed a
-    /// charge and the subscriber's vault balance is too low to settle it (#34).
+    /// A mandate is `PastDue` and its frozen grace window has elapsed without
+    /// a successful charge (#34, #469). `charge` and `charge_extra` refuse to
+    /// revive it; the lapse is finalised by `expire_past_due`, a repeated
+    /// `mark_past_due` or `flag_failed_charge`.
     MandatePastDue = 350,
-    /// `mark_past_due` was called on a mandate that is not currently due, or
-    /// whose vault balance is sufficient to cover the charge (#34).
+    /// `mark_past_due` was called on a mandate that is not currently due,
+    /// whose vault balance is sufficient to cover the charge, or on a
+    /// `PastDue` mandate whose grace window has not elapsed; or
+    /// `expire_past_due` ran before the grace window elapsed (#34, #469).
     NotPastDue = 351,
     /// A mandate was submitted for `report_usage` but it does not belong to
     /// the calling merchant (#35).
@@ -202,6 +208,41 @@ pub enum Error {
     NoPendingFee = 370,
     /// The pending fee change has not reached its `effective_at` ledger (#426).
     FeeNotEffective = 371,
+    /// `charge` was attempted before the mandate's activation ledger (#508).
+    NotYetActive = 372,
+    /// A new subscription was rejected because the plan's expiry ledger has
+    /// been reached (#479). Mandates opened before the expiry are unaffected
+    /// and keep charging.
+    PlanExpired = 373,
+    /// `subscribe_batch` was given the same subscriber more than once (#473).
+    DuplicateSubscriber = 374,
+    /// A new subscription or upgrade was rejected because the plan's
+    /// activation ledger has not been reached yet (#216).
+    PlanNotYetActive = 375,
+    /// A charge would push the mandate past the ceiling of its rolling spend
+    /// window (#480). Nothing settles; retry once the window rolls over.
+    SpendLimitExceeded = 376,
+    /// `set_spend_limit` was given a negative ceiling, or a non-zero ceiling
+    /// with a zero ledger window (#480).
+    InvalidWindow = 377,
+    /// The mandate has an open dispute (#483), so it cannot be charged until
+    /// the merchant resolves it or its resolution timeout passes.
+    MandateDisputed = 378,
+    /// The dispute entry point was called for a mandate with no open dispute
+    /// (#483).
+    NoOpenDispute = 379,
+    /// `dispute_charge` was called for a mandate that already has an open
+    /// dispute (#483). One dispute at a time keeps the escrow record exact.
+    DisputeAlreadyOpen = 380,
+    /// `finalize_dispute` was called before the dispute's resolution timeout
+    /// passed (#483); the merchant still has time to answer.
+    DisputeNotExpired = 381,
+    /// `set_dispute_timeout` was given 0 or more than
+    /// `MAX_DISPUTE_TIMEOUT_LEDGERS` ledgers (#483).
+    InvalidDisputeTimeout = 382,
+    /// `dispute_charge` was called for a mandate that has never settled a
+    /// charge, so there is nothing to dispute (#483).
+    NothingToDispute = 383,
 }
 
 impl From<Error> for ErrorCode {

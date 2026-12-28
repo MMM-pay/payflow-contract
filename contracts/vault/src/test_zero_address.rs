@@ -19,7 +19,17 @@ fn every_address_argument_refuses_the_zero_address() {
     let env = Env::default();
     env.mock_all_auths();
     let real = Address::generate(&env);
-    let id = env.register(Vault, (Address::generate(&env), 10_000u32, 0u32));
+    let id = env.register(
+        Vault,
+        (
+            Address::generate(&env),
+            10_000u32,
+            0u32,
+            soroban_sdk::Vec::<Address>::new(&env),
+            0u32,
+            0u64,
+        ),
+    );
     let c = VaultClient::new(&env, &id);
     for strkey in [ZERO_ACCOUNT_STRKEY, ZERO_CONTRACT_STRKEY] {
         let zero = Address::from_str(&env, strkey);
@@ -106,6 +116,13 @@ fn every_address_argument_refuses_the_zero_address() {
         );
         assert!(
             matches!(
+                c.try_set_snapshot_interval(&zero, &0u32),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "set_snapshot_interval accepted a zero `admin` ({strkey})"
+        );
+        assert!(
+            matches!(
                 c.try_withdraw(&zero, &real, &0i128),
                 Err(Ok(Error::ZeroAddress))
             ),
@@ -152,6 +169,20 @@ fn every_address_argument_refuses_the_zero_address() {
                 Err(Ok(Error::ZeroAddress))
             ),
             "withdraw_all accepted a zero `token` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_sweep_dust(&zero, &real, &100i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "sweep_dust accepted a zero `user` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_sweep_dust(&real, &zero, &100i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "sweep_dust accepted a zero `token` ({strkey})"
         );
         assert!(
             matches!(
@@ -380,10 +411,87 @@ fn every_address_argument_refuses_the_zero_address() {
         );
         assert!(
             matches!(
+                c.try_set_low_balance_threshold(&zero, &real, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "set_low_balance_threshold accepted a zero `user` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_low_balance_threshold(&real, &zero, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "set_low_balance_threshold accepted a zero `token` ({strkey})"
+        );
+        assert!(
+            matches!(
                 c.try_emergency_withdraw(&real, &zero),
                 Err(Ok(Error::ZeroAddress))
             ),
             "emergency_withdraw accepted a zero `token` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_allowed_tokens(&zero, &soroban_sdk::Vec::new(&env)),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "set_allowed_tokens accepted a zero `admin` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_allowed_tokens(&real, &soroban_sdk::vec![&env, zero.clone()]),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "set_allowed_tokens accepted a zero token ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_trusted_vault(&zero, &true),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "set_trusted_vault accepted a zero `vault` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_transfer_between_vaults(&zero, &real, &real, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "transfer_between_vaults accepted a zero `user` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_transfer_between_vaults(&real, &zero, &real, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "transfer_between_vaults accepted a zero `token` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_transfer_between_vaults(&real, &real, &zero, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "transfer_between_vaults accepted a zero `to_vault` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_credit_from_vault(&zero, &real, &real, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "credit_from_vault accepted a zero `from_vault` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_credit_from_vault(&real, &zero, &real, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "credit_from_vault accepted a zero `user` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_credit_from_vault(&real, &real, &zero, &0i128),
+                Err(Ok(Error::ZeroAddress))
+            ),
+            "credit_from_vault accepted a zero `token` ({strkey})"
         );
     }
 }
@@ -393,5 +501,15 @@ fn constructor_refuses_a_zero_admin() {
     let env = Env::default();
     env.mock_all_auths();
     let zero = Address::from_str(&env, ZERO_ACCOUNT_STRKEY);
-    env.register(Vault, (zero.clone(), 10_000u32, 0u32));
+    env.register(
+        Vault,
+        (
+            zero.clone(),
+            10_000u32,
+            0u32,
+            soroban_sdk::Vec::<Address>::new(&env),
+            0u32,
+            0u64,
+        ),
+    );
 }

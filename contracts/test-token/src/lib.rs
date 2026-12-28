@@ -13,7 +13,8 @@
 #![deny(missing_docs)]
 
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, panic_with_error, Address, Env, String,
+    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, Address,
+    Env, String,
 };
 
 const DAY_IN_LEDGERS: u32 = 17_280;
@@ -61,16 +62,34 @@ mod types {
         TransferFeeBps,
         /// Number of decimals reported by `decimals()`.
         Decimals,
+        /// Whether `transfer` emits an observable event (off by default, so
+        /// existing event assertions are unchanged).
+        EmitTransferEvents,
     }
 }
 
 pub use types::{DataKey, Error};
 
 #[allow(missing_docs)]
+mod events {
+    use super::contractevent;
+
+    /// Emitted by `transfer` when the opt-in observation flag is enabled (#233).
+    #[contractevent]
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct TransferObserved {
+        /// Amount transferred.
+        pub amount: i128,
+    }
+}
+
+pub use events::TransferObserved;
+
+#[allow(missing_docs)]
 mod contract {
     use super::{
         contract, contractimpl, panic_with_error, Address, DataKey, Env, Error, String,
-        INSTANCE_BUMP, INSTANCE_THRESHOLD, PERSIST_BUMP, PERSIST_THRESHOLD,
+        TransferObserved, INSTANCE_BUMP, INSTANCE_THRESHOLD, PERSIST_BUMP, PERSIST_THRESHOLD,
     };
 
     /// A test-only token contract that can be configured to fail transfers.
@@ -167,6 +186,38 @@ mod contract {
         pub fn fail_transfers_to(env: Env, to: Address) -> bool {
             let key = DataKey::FailTransfersTo(to);
             env.storage().persistent().get(&key).unwrap_or(false)
+        }
+
+        /// Toggle the `transfer_observed` event that `transfer` publishes
+        /// (#233). Off by default so existing event snapshots are unchanged;
+        /// tests that check call ordering against the token turn it on.
+        ///
+        /// # Auth
+        /// Requires authorization from the contract admin.
+        ///
+        /// # Events
+        /// Emits no events.
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured.
+        pub fn set_emit_transfer_events(env: Env, enabled: bool) -> Result<(), Error> {
+            let admin = Self::admin(env.clone())?;
+            admin.require_auth();
+            env.storage()
+                .instance()
+                .set(&DataKey::EmitTransferEvents, &enabled);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            Ok(())
+        }
+
+        /// Whether `transfer` publishes the `transfer_observed` event.
+        pub fn emit_transfer_events(env: Env) -> bool {
+            env.storage()
+                .instance()
+                .get(&DataKey::EmitTransferEvents)
+                .unwrap_or(false)
         }
 
         /// Set the fee-on-transfer rate in basis points (`0`–`10_000`).
@@ -308,6 +359,10 @@ mod contract {
                     };
                     Self::write_balance(&env, &admin, new_admin);
                 }
+            }
+
+            if Self::emit_transfer_events(env.clone()) {
+                TransferObserved { amount }.publish(&env);
             }
         }
 

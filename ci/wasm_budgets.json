@@ -1,0 +1,18 @@
+{
+  "$comment": "Byte budget per deployable contract WASM, checked in CI by scripts/check_wasm_size.py (#457). A PR that grows a contract past its budget must raise max_bytes here and update reason to justify the increase. Budgets are normally the measured release size plus ~5%, rounded up to the next KiB. network_limit_bytes is Stellar's contract_max_size_bytes setting (`stellar network settings`): a larger contract cannot be deployed, so the check warns about it.",
+  "network_limit_bytes": 131072,
+  "contracts": {
+    "payflow_plan_registry": {
+      "max_bytes": 112640,
+      "reason": "106,641 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main (plan activation #216, plan soft-delete #541 and plan versioning) and adding the per-plan fee override (#224): set_plan_fee_bps, plan_fee_bps, the PlanFeeBpsSet event and batch fee_bps validation. Plus ~5%, rounded up to the next KiB. Still under the 131,072-byte network limit."
+    },
+    "payflow_subscription": {
+      "max_bytes": 202752,
+      "reason": "192,419 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main and adding per-mandate spend limits (#480) and dispute resolution (#483): set_spend_limit, dispute_charge, resolve_dispute, finalize_dispute, set_dispute_timeout, their three getters and five events. Plus ~5%, rounded up to the next KiB. It is 61,347 bytes over the 131,072-byte network limit and cannot be deployed until it shrinks; lower this to 131072 or less once it does. The gap has widened with every feature merged and will not close by compiler flags alone - the release profile is already opt-level=z, lto, panic=abort, codegen-units=1 and strip=symbols - so it needs the contract split across several deployed contracts."
+    },
+    "payflow_vault": {
+      "max_bytes": 102400,
+      "reason": "97,227 bytes measured (Ubuntu 24.04, rustc 1.96.0, stellar-cli 30.1.0) 2026-12-27 after merging main (social recovery #506 and vault balance changes) and adding estimate_storage_cost (#487) + ~5%, rounded up to the next KiB. Still well under the 131,072-byte network limit."
+    }
+  }
+}

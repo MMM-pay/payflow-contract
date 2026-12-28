@@ -146,14 +146,32 @@ fn every_address_argument_refuses_the_zero_address() {
         );
         assert!(
             matches!(
-                c.try_subscribe_at(&zero, &0u64, &real, &0u32, &0i128, &0u64, &None::<Address>),
+                c.try_subscribe_at(
+                    &zero,
+                    &0u64,
+                    &real,
+                    &0u32,
+                    &0i128,
+                    &0u64,
+                    &None,
+                    &None::<Address>
+                ),
                 Err(Ok(Error::InvalidAddress))
             ),
             "subscribe_at accepted a zero `subscriber` ({strkey})"
         );
         assert!(
             matches!(
-                c.try_subscribe_at(&real, &0u64, &zero, &0u32, &0i128, &0u64, &None::<Address>),
+                c.try_subscribe_at(
+                    &real,
+                    &0u64,
+                    &zero,
+                    &0u32,
+                    &0i128,
+                    &0u64,
+                    &None,
+                    &None::<Address>
+                ),
                 Err(Ok(Error::InvalidAddress))
             ),
             "subscribe_at accepted a zero `token` ({strkey})"
@@ -167,6 +185,7 @@ fn every_address_argument_refuses_the_zero_address() {
                     &0u32,
                     &0i128,
                     &0u64,
+                    &None,
                     &Some(zero.clone())
                 ),
                 Err(Ok(Error::InvalidAddress))
@@ -223,6 +242,35 @@ fn every_address_argument_refuses_the_zero_address() {
             ),
             "propose_mandate_owner accepted a zero `new_subscriber` ({strkey})"
         );
+        assert!(
+            matches!(
+                c.try_transfer_mandate(&zero, &real, &0u64, &0u32),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "transfer_mandate accepted a zero `subscriber` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_transfer_mandate(&real, &zero, &0u64, &0u32),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "transfer_mandate accepted a zero `new_subscriber` ({strkey})"
+        );
+        let batch = |last: &Address| soroban_sdk::vec![&env, real.clone(), last.clone()];
+        let other = Address::generate(&env);
+        for (subscribers, token, referrer, argument) in [
+            (batch(&zero), &real, None, "subscriber"),
+            (batch(&other), &zero, None, "token"),
+            (batch(&other), &real, Some(zero.clone()), "referrer"),
+        ] {
+            assert!(
+                matches!(
+                    c.try_subscribe_batch(&subscribers, &0u64, token, &0u32, &0i128, &referrer),
+                    Err(Ok(Error::InvalidAddress))
+                ),
+                "subscribe_batch accepted a zero `{argument}` ({strkey})"
+            );
+        }
         assert!(
             matches!(
                 c.try_accept_mandate_owner(&zero, &0u64),
@@ -352,6 +400,34 @@ fn every_address_argument_refuses_the_zero_address() {
                 Err(Ok(Error::InvalidAddress))
             ),
             "report_usage accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_spend_limit(&zero, &0u64, &0i128, &0u32),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_spend_limit accepted a zero `subscriber` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_dispute_charge(&zero, &0u64),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "dispute_charge accepted a zero `subscriber` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_resolve_dispute(&zero, &0u64, &0i128),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "resolve_dispute accepted a zero `merchant` ({strkey})"
+        );
+        assert!(
+            matches!(
+                c.try_set_dispute_timeout(&zero, &0u32),
+                Err(Ok(Error::InvalidAddress))
+            ),
+            "set_dispute_timeout accepted a zero `admin` ({strkey})"
         );
     }
 }
