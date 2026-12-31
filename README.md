@@ -251,7 +251,7 @@ limit (`ci/wasm_budgets.json`, `scripts/check_wasm_size.py`). Deploying it
 first needs the subscription contract split into smaller contracts.
 
 **Verify it on-chain in one command.** `npm run demo` in
-[payflow-frontend](https://github.com/MMM-pay/payflow-frontend#stellar-hacks-full-orbit-2026--start-here)
+[payflow-frontend](https://github.com/MMM-pay/payflow-frontend#1-judges-guide)
 drives these deployed contracts end to end with fresh Friendbot accounts:
 create a plan, deposit, subscribe, have a third-party keeper charge, refuse
 an early charge, charge again, cancel, withdraw. It prints every

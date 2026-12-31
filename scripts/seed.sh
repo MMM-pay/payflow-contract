@@ -18,6 +18,8 @@ TOKEN="${TOKEN:-${TOKEN_ID:-}}"
 : "${SUBSCRIPTION:?set SUBSCRIPTION or SUBSCRIPTION_ID}"
 : "${TOKEN:?set TOKEN or TOKEN_ID}"
 
+TERMS_URI="https://mmm-pay.github.io/payflow-docs/"
+
 command -v stellar >/dev/null || { echo "stellar CLI not found" >&2; exit 1; }
 
 ensure_identity() {
@@ -34,17 +36,17 @@ SUBSCRIBER="$(stellar keys address pf-demo-subscriber)"
 
 echo "==> publishing weekly, monthly, and yearly plans" >&2
 WEEKLY_PLAN="$(stellar contract invoke --id "$REGISTRY" --source pf-demo-merchant --network "$NETWORK" \
-  -- create_plan --merchant "$MERCHANT" --token "$TOKEN" --amount 10000000 --period 604800 \
+  -- create_plan --merchant "$MERCHANT" --accepted_tokens "[\"$TOKEN\"]" --amount 10000000 --period 604800 \
   --name "Demo Weekly" --description "Weekly demo plan" --keeper_bps 100 \
-  --category general --max_subscribers 0 | tail -1)"
+  --category general --terms_uri "$TERMS_URI" --available_until 0 --referral_bps 0 --max_subscribers 0 | tail -1)"
 MONTHLY_PLAN="$(stellar contract invoke --id "$REGISTRY" --source pf-demo-merchant --network "$NETWORK" \
-  -- create_plan --merchant "$MERCHANT" --token "$TOKEN" --amount 50000000 --period 2592000 \
+  -- create_plan --merchant "$MERCHANT" --accepted_tokens "[\"$TOKEN\"]" --amount 50000000 --period 2592000 \
   --name "Demo Monthly" --description "Monthly demo plan" --keeper_bps 100 \
-  --category general --max_subscribers 0 | tail -1)"
+  --category general --terms_uri "$TERMS_URI" --available_until 0 --referral_bps 0 --max_subscribers 0 | tail -1)"
 YEARLY_PLAN="$(stellar contract invoke --id "$REGISTRY" --source pf-demo-merchant --network "$NETWORK" \
-  -- create_plan --merchant "$MERCHANT" --token "$TOKEN" --amount 100000000 --period 31536000 \
+  -- create_plan --merchant "$MERCHANT" --accepted_tokens "[\"$TOKEN\"]" --amount 100000000 --period 31536000 \
   --name "Demo Yearly" --description "Yearly demo plan" --keeper_bps 100 \
-  --category general --max_subscribers 0 | tail -1)"
+  --category general --terms_uri "$TERMS_URI" --available_until 0 --referral_bps 0 --max_subscribers 0 | tail -1)"
 
 echo "==> funding the subscriber's vault balance" >&2
 stellar contract invoke --id "$VAULT" --source pf-demo-subscriber --network "$NETWORK" \
@@ -52,11 +54,11 @@ stellar contract invoke --id "$VAULT" --source pf-demo-subscriber --network "$NE
 
 echo "==> opening two active mandates and one mandate to end" >&2
 WEEKLY_MANDATE="$(stellar contract invoke --id "$SUBSCRIPTION" --source pf-demo-subscriber --network "$NETWORK" \
-  -- subscribe --subscriber "$SUBSCRIBER" --plan_id "$WEEKLY_PLAN" --max_charges 12 | tail -1)"
+  -- subscribe --subscriber "$SUBSCRIBER" --plan_id "$WEEKLY_PLAN" --token "$TOKEN" --max_charges 12 --max_total 0 | tail -1)"
 stellar contract invoke --id "$SUBSCRIPTION" --source pf-demo-subscriber --network "$NETWORK" \
-  -- subscribe --subscriber "$SUBSCRIBER" --plan_id "$MONTHLY_PLAN" --max_charges 12 >/dev/null
+  -- subscribe --subscriber "$SUBSCRIBER" --plan_id "$MONTHLY_PLAN" --token "$TOKEN" --max_charges 12 --max_total 0 >/dev/null
 ENDED_MANDATE="$(stellar contract invoke --id "$SUBSCRIPTION" --source pf-demo-subscriber --network "$NETWORK" \
-  -- subscribe --subscriber "$SUBSCRIBER" --plan_id "$YEARLY_PLAN" --max_charges 12 | tail -1)"
+  -- subscribe --subscriber "$SUBSCRIBER" --plan_id "$YEARLY_PLAN" --token "$TOKEN" --max_charges 12 --max_total 0 | tail -1)"
 stellar contract invoke --id "$SUBSCRIPTION" --source pf-demo-merchant --network "$NETWORK" \
   -- end_mandate --merchant "$MERCHANT" --mandate_id "$ENDED_MANDATE" >/dev/null
 

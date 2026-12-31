@@ -68,7 +68,11 @@ if [[ "$NETWORK" == "mainnet" ]]; then
 else
   RPC_URL="${RPC_URL:-https://soroban-testnet.stellar.org}"
 fi
-WASM_DIR="target/wasm32v1-none/release"
+# The packaged build: same code and interface, without the doc strings that
+# would put the subscription contract over the network's size limit.
+WASM_DIR="${WASM_DIR:-target/deploy}"
+# Set SKIP_BUILD=1 to deploy WASMs already in WASM_DIR, such as a CI artifact.
+SKIP_BUILD="${SKIP_BUILD:-}"
 
 command -v stellar >/dev/null || { echo "stellar CLI not found" >&2; exit 1; }
 
@@ -128,6 +132,7 @@ if [[ "$DRY_RUN" == true ]]; then
   printf 'DRY RUN: no commands will be executed except local key lookup.\n\n'
   echo '==> building'
   print_command stellar contract build
+  print_command python3 scripts/strip_spec_docs.py target/wasm32v1-none/release "$WASM_DIR"
   echo '==> reading latest ledger'
   print_command curl -s -X POST -H 'content-type: application/json' \
     -d '{"jsonrpc":"2.0","id":1,"method":"getLatestLedger"}' "$RPC_URL"
@@ -163,8 +168,11 @@ fi
 command -v jq >/dev/null || { echo "jq not found" >&2; exit 1; }
 command -v sha256sum >/dev/null || { echo "sha256sum not found" >&2; exit 1; }
 
-echo "==> building"
-stellar contract build >/dev/null
+if [[ -z "$SKIP_BUILD" ]]; then
+  echo "==> building"
+  stellar contract build >/dev/null
+  python3 scripts/strip_spec_docs.py target/wasm32v1-none/release "$WASM_DIR"
+fi
 
 wasm_sha256() {
   sha256sum "$WASM_DIR/$1" | cut -d ' ' -f 1

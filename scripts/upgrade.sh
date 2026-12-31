@@ -8,7 +8,7 @@
 #
 # The contract's admin must sign, so `source-identity` (default:
 # payflow-deployer) has to be the key that deployed the suite. The wasm is
-# uploaded first; its hash is then passed to the contract's `upgrade`
+# uploaded first; its hash is then passed to the contract's `upgrade_wasm`
 # function, which swaps the code without touching any storage.
 #
 # Reads the contract ids from deployments/<network>.env.
@@ -17,7 +17,7 @@ set -euo pipefail
 CONTRACT="${1:?usage: upgrade.sh <plan-registry|vault|subscription> <network> [source]}"
 NETWORK="${2:-testnet}"
 SOURCE="${3:-payflow-deployer}"
-WASM_DIR="target/wasm32v1-none/release"
+WASM_DIR="target/deploy"
 
 case "$CONTRACT" in
   plan-registry) WASM="payflow_plan_registry.wasm";  ID_VAR="PLAN_REGISTRY_ID" ;;
@@ -36,6 +36,7 @@ ID="${!ID_VAR:?missing $ID_VAR in $ENV_FILE}"
 
 echo "==> building"
 stellar contract build >/dev/null
+python3 scripts/strip_spec_docs.py target/wasm32v1-none/release "$WASM_DIR"
 
 echo "==> uploading $WASM"
 HASH="$(stellar contract upload --wasm "$WASM_DIR/$WASM" --source "$SOURCE" --network "$NETWORK" | tail -1)"
@@ -43,7 +44,7 @@ HASH="$(stellar contract upload --wasm "$WASM_DIR/$WASM" --source "$SOURCE" --ne
 echo "==> upgrading $CONTRACT ($ID)"
 echo "    new wasm hash: $HASH"
 stellar contract invoke --id "$ID" --source "$SOURCE" --network "$NETWORK" \
-  -- upgrade --new_wasm_hash "$HASH"
+  -- upgrade_wasm --new_wasm_hash "$HASH"
 
 if [[ "$CONTRACT" == "plan-registry" ]]; then
   : "${SUBSCRIPTION_ID:?missing SUBSCRIPTION_ID in $ENV_FILE}"

@@ -3,18 +3,17 @@
 
     python3 scripts/check_wasm_size.py [wasm-dir] [budget-file]
 
-Defaults: target/wasm32v1-none/release and ci/wasm_budgets.json. Run it after
-`stellar contract build`.
+Defaults: target/deploy and ci/wasm_budgets.json. Run it after
+`stellar contract build` and scripts/strip_spec_docs.py.
 
 Every deployable contract has a byte budget. The check fails when:
 
 - a contract is larger than its budget: shrink it, or raise the budget in the
   same PR and say why in that entry's "reason" (reviewers see the diff);
 - a built contract has no budget, so a new contract cannot skip the check;
-- a budgeted contract was not built, so a rename cannot either.
-
-It also warns, without failing, when a contract is larger than the budget
-file's optional "network_limit_bytes": the network refuses to deploy it.
+- a budgeted contract was not built, so a rename cannot either;
+- a contract is larger than the budget file's optional "network_limit_bytes",
+  whatever its budget: the network refuses to deploy it.
 
 A table of size, budget, change against the budget and headroom is printed,
 and appended to the GitHub job summary when one is available.
@@ -28,7 +27,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_WASM_DIR = ROOT / "target" / "wasm32v1-none" / "release"
+DEFAULT_WASM_DIR = ROOT / "target" / "deploy"
 DEFAULT_BUDGETS = ROOT / "ci" / "wasm_budgets.json"
 
 # Headroom above which a budget is worth tightening. Informational only.
@@ -80,17 +79,16 @@ def main(argv: list[str]) -> int:
     built = {p.stem: p.stat().st_size for p in sorted(wasm_dir.glob("*.wasm"))}
     if not built:
         print(
-            f"::error::No .wasm files in {wasm_dir}; run 'stellar contract build' first",
+            f"::error::No .wasm files in {wasm_dir}; run 'stellar contract build' and scripts/strip_spec_docs.py first",
             file=sys.stderr,
         )
         return 1
 
     errors: list[str] = []
     notes: list[str] = []
-    warnings: list[str] = []
     for name, size in built.items():
         if network_limit is not None and size > network_limit:
-            warnings.append(
+            errors.append(
                 f"{name}.wasm is {size:,} bytes, {size - network_limit:,} over the "
                 f"{network_limit:,}-byte network limit: it cannot be deployed."
             )
@@ -141,13 +139,9 @@ def main(argv: list[str]) -> int:
             fh.write(table + "\n\n")
             for line in errors:
                 fh.write(f"- ❌ {line}\n")
-            for line in warnings:
-                fh.write(f"- ⚠️ {line}\n")
             for line in notes:
                 fh.write(f"- ℹ️ {line}\n")
 
-    for line in warnings:
-        print(f"::warning::{line}")
     for line in notes:
         print(f"::notice::{line}")
     for line in errors:

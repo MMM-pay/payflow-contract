@@ -7,6 +7,24 @@ change the contract interface.
 
 ## Unreleased
 
+## [0.3.0] - 2026-12-31
+
+The first release of `main` that fits on the network, and the version deployed
+to testnet.
+
+### Fixed
+
+- **`main` can be deployed again.** The subscription WASM was 192,419 bytes,
+  over the network's 131,072-byte limit, but 109 KB of that was `///` comments
+  that soroban-sdk embeds in the contract spec. `scripts/strip_spec_docs.py`
+  packages a copy without them in `target/deploy/` (108,207 bytes, same code,
+  same interface), and `deploy.sh`, `upgrade.sh`, `verify.sh`, CI and releases
+  now use it. The size check fails, instead of warning, over the limit.
+- `scripts/upgrade.sh` calls `upgrade_wasm`. It still called `upgrade`, which on
+  the subscription contract now changes a mandate's plan.
+- `scripts/seed.sh`, and so `scripts/demo.sh`, uses the current `create_plan` and
+  `subscribe` arguments.
+
 ### Added
 
 - **#227: every event carries `version`**, the version of that event's layout,
@@ -1144,5 +1162,6 @@ First testnet deployment: plan registry, vault and subscription contracts with
 permissionless `charge`, spend caps, pause and cancel, and a capped protocol
 fee.
 
+[0.3.0]: https://github.com/MMM-pay/payflow-contract/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MMM-pay/payflow-contract/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/MMM-pay/payflow-contract/releases/tag/v0.1.0
