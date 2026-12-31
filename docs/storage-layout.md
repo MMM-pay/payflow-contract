@@ -45,7 +45,7 @@ Subscription contract, for one mandate:
 | `MandateSpendLimit(id)`, `MandateSpendWindow(id)` | the subscriber set a rolling-window spending limit (#480) | – | 0–2 |
 | `MandateDispute(id)` | a dispute is open on the mandate (#483) | – | 0–1 |
 | `PendingMandateOwner(id)` + `PendingSubscriberPosition(id)` | while an ownership transfer is pending | **0–2** | **0–1** |
-| `FirstFailedCharge`, `PastDueSince`, `PendingUsage`, `ChargeNoticeSent`, `PartialShortfall` | while that state applies | 0–5 | 0–5 |
+| `FirstFailedCharge`, `PastDueSince`, `PendingUsage`, `ChargeNoticeSent` | while that state applies | 0–5 | 0–5 |
 | `MandateTombstone(id)` | after `delete_mandate` | 0–1 | 0–1 |
 
 The merchant position entry is #444's: it lets a cancellation mark the
