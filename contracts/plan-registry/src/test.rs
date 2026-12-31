@@ -6904,6 +6904,7 @@ fn partial_charge_setting_is_published_and_changeable() {
             merchant: merchant.clone(),
             plan_id: off,
             allow_partial_charge: true,
+            version: EVENT_SCHEMA_VERSION
         }
         .to_xdr(&env, &client.address)]
     );
@@ -6946,6 +6947,7 @@ fn delete_plan_removes_the_plan_and_reports_what_is_left() {
             merchant: merchant.clone(),
             plan_id: first,
             remaining: 7,
+            version: EVENT_SCHEMA_VERSION
         }
         .to_xdr(&env, &client.address)]
     );
@@ -7008,6 +7010,7 @@ fn soft_delete_plan_keeps_the_plan_readable_and_records_the_reason() {
             merchant: merchant.clone(),
             plan_id: id,
             reason: reason.clone(),
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -7835,6 +7838,7 @@ fn set_plan_expiry_stores_moves_and_clears_the_expiry() {
             merchant: merchant.clone(),
             plan_id: id,
             expiry_ledger: Some(expiry),
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -7851,6 +7855,7 @@ fn set_plan_expiry_stores_moves_and_clears_the_expiry() {
             merchant: merchant.clone(),
             plan_id: id,
             expiry_ledger: None,
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -7942,6 +7947,7 @@ fn plan_expired_is_emitted_once_on_the_first_get_plan_after_expiry() {
             merchant: merchant.clone(),
             plan_id: id,
             expiry_ledger: expiry,
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -7962,6 +7968,7 @@ fn plan_expired_is_emitted_once_on_the_first_get_plan_after_expiry() {
             merchant: merchant.clone(),
             plan_id: id,
             expiry_ledger: later,
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -7986,6 +7993,7 @@ fn clearing_an_expiry_after_it_passes_announces_nothing() {
             merchant: merchant.clone(),
             plan_id: id,
             expiry_ledger: None,
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -8019,6 +8027,7 @@ fn set_plan_metadata_stores_updates_and_emits_the_hashes() {
             name_hash: metadata.name_hash.clone(),
             description_hash: metadata.description_hash.clone(),
             image_hash: metadata.image_hash.clone(),
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -8288,11 +8297,13 @@ fn create_plans_stores_trial_and_setup_fee_and_emits_them() {
                 retry_window_ledgers: None,
                 trial_period_secs: 604_800,
                 setup_fee: 2_500,
+                version: EVENT_SCHEMA_VERSION,
             }
             .to_xdr(&env, &client.address),
             PlansCreated {
                 merchant,
                 plan_ids: ids,
+                version: EVENT_SCHEMA_VERSION,
             }
             .to_xdr(&env, &client.address),
         ]
@@ -8362,6 +8373,7 @@ fn set_plan_trial_period_updates_the_plan_and_emits_an_event() {
             merchant: merchant.clone(),
             plan_id: id,
             trial_period_secs: 86_400,
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -8438,6 +8450,7 @@ fn set_plan_setup_fee_updates_the_plan_and_emits_an_event() {
             merchant: merchant.clone(),
             plan_id: id,
             setup_fee: 4_000,
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -8513,6 +8526,7 @@ fn set_plan_fee_bps_changes_only_the_override_and_emits_an_event() {
                 merchant: merchant.clone(),
                 plan_id: id,
                 fee_bps: fee,
+                version: EVENT_SCHEMA_VERSION,
             }
             .to_xdr(&env, &client.address)]
         );
@@ -8585,6 +8599,7 @@ fn create_plans_can_publish_a_plan_with_a_fee_override() {
             merchant: merchant.clone(),
             plan_id,
             fee_bps: Some(250),
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&env, &client.address)
     ));
@@ -8630,6 +8645,7 @@ fn set_plan_max_subscribers_changes_only_the_cap_and_emits_an_event() {
                 merchant: merchant.clone(),
                 plan_id: id,
                 max_subscribers: cap,
+                version: EVENT_SCHEMA_VERSION,
             }
             .to_xdr(&env, &client.address)]
         );
@@ -8785,6 +8801,7 @@ fn an_admin_template_carries_its_terms_into_the_plan() {
         description: description.clone(),
         period: 7 * DAY,
         keeper_bps: 50,
+        version: EVENT_SCHEMA_VERSION,
     };
     assert_eq!(
         env.events().all().events().last().unwrap(),
@@ -9891,6 +9908,7 @@ fn set_plan_activation_ledger_schedules_moves_and_clears() {
             merchant: merchant.clone(),
             plan_id: id,
             activation_ledger: Some(activation),
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&env, &client.address)]
     );

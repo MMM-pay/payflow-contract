@@ -27,6 +27,9 @@ page by hand: change the event's Rust documentation and rerun the script.
 Each event is published with its name in `snake_case` as the first topic,
 followed by the fields marked as topics below, in order. The remaining fields
 form the event data, which Soroban encodes as a map keyed by field name.
+Every event's data carries `version`, the version of that event's
+layout: read it first and pick the decoder it names. An event without the
+field was emitted before versions existed (#227).
 Layouts are pinned by the snapshot tests in each contract's
 `src/test_events.rs`; see [adding-events.md](adding-events.md) before changing
 one.

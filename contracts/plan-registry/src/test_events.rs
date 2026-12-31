@@ -95,6 +95,7 @@ fn plan_created_layout() {
             retry_window_ledgers: None,
             trial_period_secs: 0,
             setup_fee: 0,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -110,6 +111,7 @@ fn plans_created_layout() {
         &super::PlansCreated {
             merchant: address(&env),
             plan_ids: soroban_sdk::vec![&env, 7, 8, 9],
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -126,6 +128,7 @@ fn plan_status_changed_layout() {
             merchant: address(&env),
             plan_id: 7,
             active: true,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -142,6 +145,7 @@ fn plan_charges_paused_changed_layout() {
             merchant: address(&env),
             plan_id: 7,
             paused: true,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -158,6 +162,7 @@ fn plan_grace_period_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             grace_period_secs: 172_800,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -174,6 +179,7 @@ fn plan_renamed_layout() {
             merchant: address(&env),
             plan_id: 7,
             name: String::from_str(&env, "Renamed plan"),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -189,6 +195,7 @@ fn plan_minimum_commitment_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             minimum_periods: 3,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -204,6 +211,7 @@ fn profile_updated_layout() {
             merchant: address(&env),
             name: String::from_str(&env, "Sample Merchant"),
             url: String::from_str(&env, "https://example.test"),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -220,6 +228,7 @@ fn plan_successor_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             successor_id: 8,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -236,6 +245,7 @@ fn plan_ownership_proposed_layout() {
             merchant: address(&env),
             plan_id: 7,
             new_owner: address(&env),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -252,6 +262,7 @@ fn plan_transferred_layout() {
             merchant: address(&env),
             plan_id: 7,
             new_owner: address(&env),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -271,6 +282,7 @@ fn plan_categories_set_layout() {
                 String::from_str(&env, "saas"),
                 String::from_str(&env, "media")
             ],
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -286,6 +298,7 @@ fn plan_pre_charge_notice_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             pre_charge_notice_ledgers: 17_280,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -301,6 +314,7 @@ fn plan_partial_charge_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             allow_partial_charge: true,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -316,6 +330,7 @@ fn plan_deleted_layout() {
             merchant: address(&env),
             plan_id: 7,
             remaining: 3,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -331,6 +346,7 @@ fn plan_soft_deleted_layout() {
             merchant: address(&env),
             plan_id: 7,
             reason: String::from_str(&env, "superseded by v2"),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -346,6 +362,7 @@ fn plan_expiry_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             expiry_ledger: Some(123_456),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -361,6 +378,7 @@ fn plan_expired_layout() {
             merchant: address(&env),
             plan_id: 7,
             expiry_ledger: 123_456,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -378,6 +396,7 @@ fn plan_metadata_updated_layout() {
             name_hash: Some(soroban_sdk::BytesN::from_array(&env, &[1; 32])),
             description_hash: Some(soroban_sdk::BytesN::from_array(&env, &[2; 32])),
             image_hash: None,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -393,6 +412,7 @@ fn plan_trial_period_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             trial_period_secs: 604_800,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -408,6 +428,7 @@ fn plan_setup_fee_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             setup_fee: 2_500,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -423,6 +444,7 @@ fn plan_max_subscribers_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             max_subscribers: 25,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -438,6 +460,7 @@ fn plan_fee_bps_set_layout() {
             merchant: address(&env),
             plan_id: 7,
             fee_bps: Some(250),
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }
@@ -456,6 +479,7 @@ fn plan_template_created_layout() {
             description: soroban_sdk::String::from_str(&env, "Billed every 30 days"),
             period: 2_592_000,
             keeper_bps: 50,
+            version: super::EVENT_SCHEMA_VERSION,
         },
     );
 }

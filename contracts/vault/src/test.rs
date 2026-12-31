@@ -5171,6 +5171,7 @@ fn set_withdrawal_cosigner_stores_and_reports_the_cosigner() {
         &WithdrawalCosignerSet {
             subscriber: user.clone(),
             cosigner: Some(cosigner.clone()),
+            version: EVENT_SCHEMA_VERSION,
         },
     );
     assert_eq!(h.vault.withdrawal_cosigner(&user), Some(cosigner));
@@ -5279,6 +5280,7 @@ fn remove_withdrawal_cosigner_requires_subscriber_auth() {
         &WithdrawalCosignerSet {
             subscriber: user.clone(),
             cosigner: None,
+            version: EVENT_SCHEMA_VERSION,
         },
     );
     assert_eq!(h.vault.withdrawal_cosigner(&user), None);
@@ -5316,6 +5318,7 @@ fn set_large_withdrawal_threshold_stores_validates_and_emits() {
         &LargeWithdrawalThresholdSet {
             admin: admin.clone(),
             threshold: LARGE,
+            version: EVENT_SCHEMA_VERSION,
         },
     );
     assert_eq!(h.vault.large_withdrawal_threshold(), LARGE);
@@ -5690,6 +5693,7 @@ fn cooldown_returns_the_full_balance_and_releases_reserves() {
                 amount: 10_000,
                 released_reserves: 4_000,
                 cooldown_ends_at: ends_at,
+                version: EVENT_SCHEMA_VERSION
             }
             .to_xdr(&h.env, &h.vault_id),
             Withdraw {
@@ -5697,6 +5701,7 @@ fn cooldown_returns_the_full_balance_and_releases_reserves() {
                 token: h.token.clone(),
                 amount: 10_000,
                 balance: 0,
+                version: EVENT_SCHEMA_VERSION
             }
             .to_xdr(&h.env, &h.vault_id),
         ]
@@ -5988,6 +5993,7 @@ fn initiate_recovery_records_new_owner_and_delay() {
             owner: old_owner.clone(),
             new_owner: new_owner.clone(),
             execute_after: 1_000 + RECOVERY_DELAY_SECS,
+            version: EVENT_SCHEMA_VERSION,
         },
     );
     let pending = h.vault.pending_recovery().unwrap();
@@ -6112,6 +6118,7 @@ fn complete_recovery_transfers_ownership_after_the_delay() {
         &RecoveryCompleted {
             old_owner: old_owner.clone(),
             new_owner: new_owner.clone(),
+            version: EVENT_SCHEMA_VERSION,
         },
     );
     assert_eq!(h.vault.admin(), new_owner);
@@ -6354,6 +6361,7 @@ fn set_snapshot_interval_stores_the_interval_and_emits_an_event() {
         std::vec![SnapshotIntervalSet {
             admin: admin.clone(),
             interval_ledgers: 10,
+            version: EVENT_SCHEMA_VERSION,
         }
         .to_xdr(&h.env, &h.vault_id)]
     );
@@ -6497,6 +6505,7 @@ fn owner_can_cancel_a_pending_recovery_during_the_delay() {
         &h,
         &RecoveryCancelled {
             owner: old_owner.clone(),
+            version: EVENT_SCHEMA_VERSION,
         },
     );
     assert_eq!(h.vault.pending_recovery(), None);
@@ -7115,6 +7124,7 @@ fn low_balance(h: &Harness, user: &Address, balance: i128, threshold: i128) -> L
         user: user.clone(),
         token: h.token.clone(),
         deficit: threshold - balance,
+        version: EVENT_SCHEMA_VERSION,
     }
 }
 
@@ -7188,6 +7198,7 @@ fn the_threshold_is_per_user_and_token_and_can_be_updated_or_removed() {
             user: user.clone(),
             token: h.token.clone(),
             threshold,
+            version: EVENT_SCHEMA_VERSION,
         };
         assert_eq!(
             h.env.events().all().events(),

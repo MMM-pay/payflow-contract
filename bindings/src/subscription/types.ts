@@ -364,7 +364,77 @@ export const Error = {
    * A new subscription or upgrade was rejected because the plan's
    * activation ledger has not been reached yet (#216).
    */
-  375 : { message: "PlanNotYetActive" }
+  375 : { message: "PlanNotYetActive" },
+  /**
+   * A charge would push the mandate past the ceiling of its rolling spend
+   * window (#480). Nothing settles; retry once the window rolls over.
+   */
+  376 : { message: "SpendLimitExceeded" },
+  /**
+   * `set_spend_limit` was given a negative ceiling, or a non-zero ceiling
+   * with a zero ledger window (#480).
+   */
+  377 : { message: "InvalidWindow" },
+  /**
+   * The mandate has an open dispute (#483), so it cannot be charged until
+   * the merchant resolves it or its resolution timeout passes.
+   */
+  378 : { message: "MandateDisputed" },
+  /**
+   * The dispute entry point was called for a mandate with no open dispute
+   * (#483).
+   */
+  379 : { message: "NoOpenDispute" },
+  /**
+   * `dispute_charge` was called for a mandate that already has an open
+   * dispute (#483). One dispute at a time keeps the escrow record exact.
+   */
+  380 : { message: "DisputeAlreadyOpen" },
+  /**
+   * `finalize_dispute` was called before the dispute's resolution timeout
+   * passed (#483); the merchant still has time to answer.
+   */
+  381 : { message: "DisputeNotExpired" },
+  /**
+   * `set_dispute_timeout` was given 0 or more than
+   * `MAX_DISPUTE_TIMEOUT_LEDGERS` ledgers (#483).
+   */
+  382 : { message: "InvalidDisputeTimeout" },
+  /**
+   * `dispute_charge` was called for a mandate that has never settled a
+   * charge, so there is nothing to dispute (#483).
+   */
+  383 : { message: "NothingToDispute" }
+}
+
+/**
+ * A subscriber's dispute on a charge under one mandate (#483).
+ *
+ * The disputed amount is tracked on chain, the mandate cannot be charged
+ * while the dispute is open, and only the merchant's `resolve_dispute` or the
+ * timeout in [`Dispute::resolve_by_ledger`] closes it. Stored in a side key
+ * so the shared `Mandate` layout is unchanged.
+ */
+export interface Dispute {
+  /**
+   * Disputed amount: the mandate's recurring price when the dispute was
+   * opened. The exact amount a specific charge settled for is on that
+   * charge's `Charged` / `ChargeReceipt` event.
+   */
+  amount: bigint;
+  /**
+   * Unix seconds when the dispute was opened.
+   */
+  opened_at: bigint;
+  /**
+   * Ledger sequence in which the dispute was opened.
+   */
+  opened_ledger: number;
+  /**
+   * Last ledger in which the merchant may still resolve the dispute. From
+   * the next ledger on, anyone may call `finalize_dispute`.
+   */
+  resolve_by_ledger: number;
 }
 
 /**
@@ -549,6 +619,51 @@ export interface PendingFee {
    * Protocol fee in basis points that will apply.
    */
   fee_bps: number;
+}
+
+/**
+ * Why `charge_batch` skipped a due mandate, carried by `ChargeSkipped` (#229).
+ * Encoded as its number. Codes are append-only: never renumber or reuse one.
+ */
+export enum SkipReason {
+  /**
+   * The vault balance this mandate may spend does not cover the charge.
+   */
+  InsufficientFunds = 1,
+  /**
+   * The subscriber paused the mandate, or the merchant paused charging for
+   * its plan.
+   */
+  Paused = 2,
+  /**
+   * The charge would cross the mandate's charge or spend cap, its rolling
+   * spend limit (#480), or the subscriber's vault spend limit.
+   */
+  Capped = 3,
+  /**
+   * Anything else; `ChargeSkipped.error_code` has the detail.
+   */
+  Other = 4
+}
+
+/**
+ * Rolling-window spending limit on one mandate (#480).
+ *
+ * Independent of the mandate's `max_total` (a lifetime ceiling) and of the
+ * vault's per-`(user, token)` limit: this one caps how much a single mandate
+ * may settle inside a window of ledgers, so a metered plan with rapid repeat
+ * charges cannot drain a vault in a burst. Stored in a side key so the
+ * shared `Mandate` layout is unchanged.
+ */
+export interface SpendLimit {
+  /**
+   * Most the mandate may settle inside one window. `0` means no limit.
+   */
+  amount: bigint;
+  /**
+   * Window length in ledgers. `0` only when `amount` is `0`.
+   */
+  window_ledgers: number;
 }
 
 /**
@@ -768,6 +883,22 @@ export interface UpgradeRecord {
 }
 
 /**
+ * How a dispute was closed (#483).
+ */
+ export type DisputeOutcome =
+  /**
+   * The merchant answered with `resolve_dispute`; the mandate may be
+   * charged again.
+   */
+  { tag: "Resolved"; values: void } |
+  /**
+   * The resolution timeout passed with no merchant answer. The mandate is
+   * cancelled so no further charge can settle, and nothing more can leave
+   * the subscriber's vault under it.
+   */
+  { tag: "TimedOut"; values: void };
+
+/**
  * Summary of a mandate for list views. Contains the fields a wallet needs to
  * display a subscription without fetching the full mandate.
  */
@@ -973,6 +1104,10 @@ export interface ChargedEvent {
      * Account paid the referral share, if any.
      */
     referrer?: string | null;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1005,6 +1140,10 @@ export interface RefundedEvent {
      * Cumulative amount refunded on this mandate so far.
      */
     refunded_total?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1061,6 +1200,10 @@ export interface UpgradedEvent {
      * When the next charge falls due. The upgrade does not move it.
      */
     next_charge?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1089,6 +1232,10 @@ export interface CancelledEvent {
      * churn without a contract read per cancellation.
      */
     reason?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1115,6 +1262,10 @@ export interface FeePendingEvent {
      * First ledger sequence at which the new fee applies.
      */
     effective_at?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1197,6 +1348,10 @@ export interface SubscribedEvent {
      * charge. `0` means none.
      */
     setup_fee?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1252,6 +1407,10 @@ export interface ChargeFailedEvent {
      * Charges settled so far under this mandate.
      */
     charges_made?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1305,6 +1464,10 @@ export interface ExtraChargedEvent {
      * Account paid the referral share, if any.
      */
     referrer?: string | null;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1328,6 +1491,10 @@ export interface FeeActivatedEvent {
      * Ledger sequence from which the new fee applies.
      */
     effective_at?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1355,6 +1522,10 @@ export interface MandateEndedEvent {
      * Total number of charges completed before ending.
      */
     charges_made?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1376,6 +1547,10 @@ export interface PauseChangedEvent {
      * Whether the mandate is now paused (`true`) or resumed (`false`).
      */
     paused?: boolean;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1401,6 +1576,10 @@ export interface ReferralPaidEvent {
      * Amount paid to the referrer out of the merchant share.
      */
     amount?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1429,6 +1608,10 @@ export interface SeatsChangedEvent {
      * Seat count after the change, effective from the next charge.
      */
     new_seats?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1485,6 +1668,106 @@ export interface ChargeReceiptEvent {
      * Subscriber's vault balance in `token` after this charge settled.
      */
     vault_balance_remaining?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
+  };
+}
+
+/**
+ * Emitted by `charge_batch` for each due mandate it could not settle (#229),
+ * so a dashboard can tell why revenue did not arrive.
+ *
+ * A failed `charge` returns an error, which rolls back every event it would
+ * emit, so only the batch, which carries on past a failure, can report one. A
+ * mandate that is not due, has ended or does not exist is not reported.
+ *
+ * Topics mirror [`ChargeFailed`], so one filter on `merchant` or
+ * `subscriber` catches both.
+ */
+export interface ChargeSkippedEvent {
+  name: "ChargeSkipped";
+  data: {
+    /**
+     * ID of the due mandate that was not charged.
+     */
+    mandate_id: bigint;
+    /**
+     * Merchant owed the charge.
+     */
+    merchant: string;
+    /**
+     * Subscriber who would have been debited.
+     */
+    subscriber: string;
+    /**
+     * Plan the mandate bills against.
+     */
+    plan_id?: bigint;
+    /**
+     * Token the charge is denominated in.
+     */
+    token?: string;
+    /**
+     * Amount the charge would have debited, with any discount or reported
+     * usage applied.
+     */
+    amount?: bigint;
+    /**
+     * Unix seconds the charge fell due (`next_charge`).
+     */
+    due_at?: bigint;
+    /**
+     * Why the charge was skipped.
+     */
+    reason?: SkipReason;
+    /**
+     * The `Error` code `charge_batch` returns for this mandate.
+     */
+    error_code?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
+  };
+}
+
+/**
+ * Emitted when a subscriber flags a charge under a mandate as disputed
+ * (#483). While the dispute is open the mandate cannot be charged.
+ */
+export interface DisputeOpenedEvent {
+  name: "DisputeOpened";
+  data: {
+    /**
+     * ID of the mandate under dispute.
+     */
+    mandate_id: bigint;
+    /**
+     * Subscriber who opened the dispute.
+     */
+    subscriber: string;
+    /**
+     * Merchant that has to answer it.
+     */
+    merchant: string;
+    /**
+     * Disputed amount, recorded as held pending resolution.
+     */
+    amount?: bigint;
+    /**
+     * Unix seconds the dispute was opened.
+     */
+    opened_at?: bigint;
+    /**
+     * Last ledger in which the merchant may resolve it.
+     */
+    resolve_by_ledger?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1510,6 +1793,10 @@ export interface MarkedPastDueEvent {
      * Unix seconds when the mandate was marked past due.
      */
     past_due_since?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1544,6 +1831,10 @@ export interface PartialChargeEvent {
      * Amount actually debited from the subscriber, fee and tips included.
      */
     amount_billed?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1565,6 +1856,10 @@ export interface UsageReportedEvent {
      * Amount of usage reported for the current billing period.
      */
     amount?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1616,6 +1911,10 @@ export interface ChargeUpcomingEvent {
      * The plan's notice window, in ledgers, when the notice was emitted.
      */
     notice_ledgers?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1634,6 +1933,10 @@ export interface MandateDeletedEvent {
      * Account of the subscriber who deleted the mandate.
      */
     subscriber: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1653,6 +1956,10 @@ export interface MandateUpdatedEvent {
      * Complete snapshot of the mandate after update.
      */
     mandate?: Mandate;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1678,6 +1985,10 @@ export interface PastDueExpiredEvent {
      * Unix seconds when the mandate was first marked past due.
      */
     past_due_since?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1692,6 +2003,40 @@ export interface ProtocolPausedEvent {
      * Admin account that paused mandate creation.
      */
     admin: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
+  };
+}
+
+/**
+ * Emitted when a dispute is closed, by the merchant or by its timeout (#483).
+ */
+export interface DisputeResolvedEvent {
+  name: "DisputeResolved";
+  data: {
+    /**
+     * ID of the mandate whose dispute closed.
+     */
+    mandate_id: bigint;
+    /**
+     * Subscriber of the mandate.
+     */
+    subscriber: string;
+    /**
+     * How the dispute closed.
+     */
+    outcome?: DisputeOutcome;
+    /**
+     * Amount the merchant refunded. `0` when it refunded nothing or the
+     * dispute timed out; a timeout cannot move the merchant's funds.
+     */
+    refunded?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1741,6 +2086,10 @@ export interface MandateExpiringEvent {
      * at its spend cap.
      */
     max_charges_reached?: boolean;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1800,6 +2149,10 @@ export interface MandateUpgradedEvent {
      * When the next charge falls due. The upgrade does not move it.
      */
     next_charge?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1817,6 +2170,10 @@ export interface OperatorChangedEvent {
      * New operator, or `None` when the role was removed.
      */
     operator?: string | null;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1831,6 +2188,10 @@ export interface ContractUpgradedEvent {
   data: {
     admin: string;
     new_wasm_hash?: Uint8Array;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1856,6 +2217,10 @@ export interface DiscountAttachedEvent {
      * Number of charges for which the discount applies.
      */
     discount_charges?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1883,6 +2248,10 @@ export interface MandateActivatedEvent {
      * Ledger sequence in which the activating charge settled.
      */
     ledger?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1909,6 +2278,10 @@ export interface MandateCancelledEvent {
      * Why it was cancelled. Always `plan_deleted` today.
      */
     reason?: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1930,6 +2303,10 @@ export interface MandateCompletedEvent {
      * Total number of charges executed.
      */
     charges_made?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1943,6 +2320,10 @@ export interface ProtocolUnpausedEvent {
      * Admin account that resumed mandate creation.
      */
     admin: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1959,6 +2340,83 @@ export interface MaxChargesChangedEvent {
      * New cap. 0 means the mandate is now open-ended.
      */
     max_charges?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
+  };
+}
+
+/**
+ * Emitted when a subscriber sets, changes or clears the rolling spending
+ * limit of a mandate (#480).
+ */
+export interface SpendLimitChangedEvent {
+  name: "SpendLimitChanged";
+  data: {
+    /**
+     * ID of the mandate whose limit changed.
+     */
+    mandate_id: bigint;
+    /**
+     * Subscriber who set the limit.
+     */
+    subscriber: string;
+    /**
+     * New ceiling per window, or `0` when the limit was cleared.
+     */
+    amount?: bigint;
+    /**
+     * New window length in ledgers, or `0` when the limit was cleared.
+     */
+    window_ledgers?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
+  };
+}
+
+/**
+ * Emitted when a settled charge brings a mandate's rolling-window spend to
+ * its ceiling (#480).
+ *
+ * A charge that would go past the ceiling is rejected with
+ * `SpendLimitExceeded`, and the rejection rolls back the `SpendLimitReached`
+ * it would have published, so this event marks the charge that landed exactly
+ * on the limit. The next charge is refused until the window rolls over.
+ */
+export interface SpendLimitReachedEvent {
+  name: "SpendLimitReached";
+  data: {
+    /**
+     * ID of the mandate that reached its window ceiling.
+     */
+    mandate_id: bigint;
+    /**
+     * Subscriber of the mandate.
+     */
+    subscriber: string;
+    /**
+     * The window ceiling.
+     */
+    amount?: bigint;
+    /**
+     * Total settled inside the window, equal to `amount`.
+     */
+    spent?: bigint;
+    /**
+     * Ledger sequence at which the current window opened.
+     */
+    window_start_ledger?: number;
+    /**
+     * Window length in ledgers.
+     */
+    window_ledgers?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -1997,6 +2455,10 @@ export interface GracePeriodStartedEvent {
      * Unix seconds when the grace period ends and cancellation is allowed.
      */
     expires_at?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -2023,6 +2485,10 @@ export interface MandateTransferredEvent {
      * Subscriber the mandate moved to.
      */
     new_subscriber?: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -2042,6 +2508,31 @@ export interface ProtocolPauseChangedEvent {
      * `true` when the protocol is now paused, `false` when it resumed.
      */
     paused?: boolean;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
+  };
+}
+
+/**
+ * Emitted when the admin changes the dispute resolution timeout (#483).
+ */
+export interface DisputeTimeoutChangedEvent {
+  name: "DisputeTimeoutChanged";
+  data: {
+    /**
+     * Admin that made the change.
+     */
+    admin: string;
+    /**
+     * New timeout in ledgers.
+     */
+    ledger_count?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -2063,6 +2554,10 @@ export interface ExtraChargeCapChangedEvent {
      * Maximum amount authorized, or 0 when revoked.
      */
     cap?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -2080,6 +2575,10 @@ export interface ChargeBatchLimitChangedEvent {
      * Most mandates one `charge_batch` may now take.
      */
     limit?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -2110,6 +2609,10 @@ export interface CommittedRevenueChangedEvent {
      * Billing period in seconds.
      */
     period?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -2162,5 +2665,5 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | MandateUpgradedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateActivatedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | GracePeriodStartedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
+    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | ChargeSkippedEvent | DisputeOpenedEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | DisputeResolvedEvent | MandateExpiringEvent | MandateUpgradedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateActivatedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | SpendLimitChangedEvent | SpendLimitReachedEvent | GracePeriodStartedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | DisputeTimeoutChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
     

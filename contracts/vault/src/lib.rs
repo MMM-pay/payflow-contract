@@ -108,6 +108,8 @@ mod test_decimals;
 #[cfg(test)]
 mod test_errors;
 #[cfg(test)]
+mod test_event_matrix;
+#[cfg(test)]
 mod test_events;
 #[cfg(test)]
 mod test_zero_address;
@@ -118,7 +120,7 @@ pub use events::{
     DustSwept, EmergencyWithdraw, LargeWithdrawalThresholdSet, LowBalance, LowBalanceThresholdSet,
     MinBalanceSet, OperatorSet, PausedEvent, RecoveryCancelled, RecoveryCompleted,
     RecoveryInitiated, ReserveSet, SnapshotIntervalSet, TokenAllowlistUpdated, UnpausedEvent,
-    VaultTransfer, Withdraw, WithdrawTo, WithdrawalCosignerSet,
+    VaultTransfer, Withdraw, WithdrawTo, WithdrawalCosignerSet, EVENT_SCHEMA_VERSION,
 };
 pub use payflow_shared::ContractHealth;
 pub use types::{
@@ -207,7 +209,7 @@ mod contract {
         SnapshotIntervalSet, SpendLimit, SpendWindow, String, Symbol, TokenAllowlistUpdated,
         UnpausedEvent, UpgradeRecord, VaultTransfer, Vec, Withdraw, WithdrawTo,
         WithdrawalCosignerSet, BPS_DENOMINATOR, DEFAULT_COOLDOWN_LEDGERS, DEFAULT_RESERVE_CAP_BPS,
-        DEFAULT_SNAPSHOT_INTERVAL_LEDGERS, INSTANCE_BUMP, INSTANCE_THRESHOLD,
+        DEFAULT_SNAPSHOT_INTERVAL_LEDGERS, EVENT_SCHEMA_VERSION, INSTANCE_BUMP, INSTANCE_THRESHOLD,
         MAX_BALANCES_PER_CALL, MAX_BALANCE_SNAPSHOTS, MAX_COOLDOWN_LEDGERS, MAX_RESERVE_UPDATES,
         MAX_SNAPSHOT_INTERVAL_LEDGERS, MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP,
         PERSIST_THRESHOLD, SNAPSHOT_RETENTION_LEDGERS, VAULT_OPERATION_WINDOW_SECS,
@@ -496,7 +498,12 @@ mod contract {
                 p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
             }
 
-            TokenAllowlistUpdated { admin, tokens }.publish(&env);
+            TokenAllowlistUpdated {
+                admin,
+                tokens,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(&env);
             Ok(())
         }
 
@@ -556,6 +563,7 @@ mod contract {
                 user,
                 token,
                 cap: amount,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -618,6 +626,7 @@ mod contract {
                 token,
                 amount,
                 balance: new_balance,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -668,6 +677,7 @@ mod contract {
             OperatorSet {
                 subscriber,
                 operator,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -757,6 +767,7 @@ mod contract {
                 token,
                 amount,
                 balance: new_balance,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -806,7 +817,12 @@ mod contract {
             }
             i.extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
 
-            MinBalanceSet { admin, min }.publish(&env);
+            MinBalanceSet {
+                admin,
+                min,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(&env);
             Ok(())
         }
 
@@ -869,6 +885,7 @@ mod contract {
             SnapshotIntervalSet {
                 admin,
                 interval_ledgers,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -942,6 +959,7 @@ mod contract {
                     amount,
                     released_reserves,
                     cooldown_ends_at,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
                 Withdraw {
@@ -949,6 +967,7 @@ mod contract {
                     token,
                     amount,
                     balance: 0,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
                 return Ok(());
@@ -963,6 +982,7 @@ mod contract {
                 token,
                 amount,
                 balance: new_balance,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1018,6 +1038,7 @@ mod contract {
                 token,
                 amount,
                 balance: new_balance,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1080,6 +1101,7 @@ mod contract {
                 token,
                 amount,
                 balance: reserved,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(amount)
@@ -1162,6 +1184,7 @@ mod contract {
                 amount,
                 threshold,
                 balance: reserved,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Withdraw {
@@ -1169,6 +1192,7 @@ mod contract {
                 token,
                 amount,
                 balance: reserved,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(amount)
@@ -1227,6 +1251,7 @@ mod contract {
             WithdrawalCosignerSet {
                 subscriber,
                 cosigner: Some(cosigner),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1257,6 +1282,7 @@ mod contract {
             WithdrawalCosignerSet {
                 subscriber,
                 cosigner: None,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1312,7 +1338,12 @@ mod contract {
             instance.set(&DataKey::LargeWithdrawalThreshold, &threshold);
             instance.extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
 
-            LargeWithdrawalThresholdSet { admin, threshold }.publish(&env);
+            LargeWithdrawalThresholdSet {
+                admin,
+                threshold,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(&env);
             Ok(())
         }
 
@@ -1578,6 +1609,7 @@ mod contract {
                 mandate_id,
                 amount,
                 reserved_total: new_total,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1654,6 +1686,7 @@ mod contract {
                     mandate_id,
                     amount,
                     reserved_total: event_total,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -2014,6 +2047,7 @@ mod contract {
                 amount,
                 from_balance: new_balance,
                 to_balance,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2248,6 +2282,7 @@ mod contract {
                 owner,
                 new_owner,
                 execute_after,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2292,6 +2327,7 @@ mod contract {
             RecoveryCompleted {
                 old_owner,
                 new_owner: pending.new_owner,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2319,7 +2355,11 @@ mod contract {
                 .instance()
                 .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
 
-            RecoveryCancelled { owner }.publish(&env);
+            RecoveryCancelled {
+                owner,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(&env);
             Ok(())
         }
 
@@ -2353,6 +2393,7 @@ mod contract {
             ContractUpgraded {
                 admin,
                 new_wasm_hash: new_wasm_hash.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2501,6 +2542,7 @@ mod contract {
                 user,
                 token,
                 threshold,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2547,6 +2589,7 @@ mod contract {
             EmergencyWithdraw {
                 subscriber,
                 amount: released,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2587,7 +2630,11 @@ mod contract {
             env.storage()
                 .instance()
                 .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
-            PausedEvent { admin }.publish(&env);
+            PausedEvent {
+                admin,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(&env);
             Ok(())
         }
 
@@ -2622,7 +2669,11 @@ mod contract {
             env.storage()
                 .instance()
                 .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
-            UnpausedEvent { admin }.publish(&env);
+            UnpausedEvent {
+                admin,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(&env);
             Ok(())
         }
 
@@ -2803,6 +2854,7 @@ mod contract {
                 to: to.clone(),
                 amount,
                 balance: new_balance,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
             Self::alert_low_balance(env, user, token, new_balance);
@@ -2825,6 +2877,7 @@ mod contract {
                     user: user.clone(),
                     token: token.clone(),
                     deficit: threshold - balance,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }
@@ -2870,6 +2923,7 @@ mod contract {
                 to: to_a.clone(),
                 amount: amount_a,
                 balance: after_a,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -2881,6 +2935,7 @@ mod contract {
                     to: to_b.clone(),
                     amount: amount_b,
                     balance: after_both,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }
@@ -2931,11 +2986,7 @@ mod contract {
             // We want the first event to show balance after first leg, etc.
             // after_all is the balance after ALL legs.
             // after_first = after_all + sum(legs[1..])
-            let mut running_balance = after_all;
-            for i in (1..legs.len()).rev() {
-                let leg = legs.get_unchecked(i);
-                running_balance += leg.1;
-            }
+            let mut running_balance = after_all + total;
 
             for i in 0..legs.len() {
                 let leg = legs.get_unchecked(i);
@@ -2943,6 +2994,7 @@ mod contract {
                 let amount = leg.1;
 
                 if amount > 0 {
+                    running_balance -= amount;
                     Self::transfer_out(env, token, to, amount)?;
 
                     Debit {
@@ -2951,10 +3003,9 @@ mod contract {
                         to: to.clone(),
                         amount,
                         balance: running_balance,
+                        version: EVENT_SCHEMA_VERSION,
                     }
                     .publish(env);
-
-                    running_balance -= amount;
                 }
             }
 

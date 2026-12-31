@@ -389,6 +389,10 @@ export interface DebitEvent {
      * Remaining spendable balance of the subscriber for this token.
      */
     balance?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -414,6 +418,10 @@ export interface DepositEvent {
      * Updated spendable balance of the subscriber for this token.
      */
     balance?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -439,6 +447,10 @@ export interface WithdrawEvent {
      * Remaining spendable balance of the subscriber for this token.
      */
     balance?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -472,6 +484,10 @@ export interface DustSweptEvent {
      * reserved for mandates.
      */
     balance?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -502,6 +518,10 @@ export interface LowBalanceEvent {
      * Deposit needed to reach the threshold again: `threshold - balance`.
      */
     deficit?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -537,6 +557,10 @@ export interface ReserveSetEvent {
      * Total reserved by `user` in `token` across all mandates afterwards.
      */
     reserved_total?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -568,6 +592,10 @@ export interface WithdrawToEvent {
      * Remaining spendable balance of the subscriber for this token.
      */
     balance?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -586,6 +614,10 @@ export interface OperatorSetEvent {
      * New operator, or `None` when the subscriber removed it.
      */
     operator?: string | null;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -600,6 +632,10 @@ export interface PausedEventEvent {
      * Admin that activated the pause.
      */
     admin: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -621,6 +657,10 @@ export interface DepositCapSetEvent {
      * The new cap. Zero means unlimited.
      */
     cap?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -639,6 +679,10 @@ export interface MinBalanceSetEvent {
      * New minimum, in the token's smallest unit. 0 disables it.
      */
     min?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -653,6 +697,10 @@ export interface UnpausedEventEvent {
      * Admin that deactivated the pause.
      */
     admin: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -692,6 +740,10 @@ export interface VaultTransferEvent {
      * Updated balance of `user` in the destination vault.
      */
     to_balance?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -704,6 +756,10 @@ export interface ContractUpgradedEvent {
   data: {
     admin: string;
     new_wasm_hash?: Uint8Array;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -736,6 +792,10 @@ export interface DelegatedDepositEvent {
      * Updated balance of the subscriber for this token.
      */
     balance?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -754,6 +814,10 @@ export interface EmergencyWithdrawEvent {
      * Sum of released reserves across all mandates for the token.
      */
     amount?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -768,6 +832,10 @@ export interface RecoveryCancelledEvent {
      * Owner that cancelled the pending recovery.
      */
     owner: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -786,6 +854,10 @@ export interface RecoveryCompletedEvent {
      * New vault owner after the recovery completed.
      */
     new_owner: string;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -810,6 +882,10 @@ export interface RecoveryInitiatedEvent {
      * Unix timestamp in seconds after which the recovery can complete.
      */
     execute_after?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -840,6 +916,10 @@ export interface CooldownWithdrawalEvent {
      * Ledger sequence at which the cooldown would have ended.
      */
     cooldown_ends_at?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -859,6 +939,10 @@ export interface SnapshotIntervalSetEvent {
      * New minimum ledgers between snapshots of one (user, token) balance.
      */
     interval_ledgers?: number;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -877,6 +961,10 @@ export interface TokenAllowlistUpdatedEvent {
      * Complete list of approved token addresses. Empty allows every token.
      */
     tokens?: Array<string>;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -895,6 +983,10 @@ export interface WithdrawalCosignerSetEvent {
      * The new co-signer; `None` means the co-signer was removed.
      */
     cosigner?: string | null;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -917,6 +1009,10 @@ export interface LowBalanceThresholdSetEvent {
      * New threshold, in the token's smallest unit. 0 disables the alert.
      */
     threshold?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 
@@ -935,6 +1031,10 @@ export interface LargeWithdrawalThresholdSetEvent {
      * The new threshold in each token's smallest unit; 0 disables it.
      */
     threshold?: bigint;
+    /**
+     * Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+     */
+    version?: number;
   };
 }
 

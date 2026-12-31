@@ -149,6 +149,8 @@ mod test;
 #[cfg(test)]
 mod test_errors;
 #[cfg(test)]
+mod test_event_matrix;
+#[cfg(test)]
 mod test_events;
 #[cfg(test)]
 mod test_fuzz;
@@ -157,21 +159,22 @@ mod test_zero_address;
 
 pub use error::Error;
 pub use events::{
-    Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeReceipt, ChargeUpcoming, Charged,
-    CommittedRevenueChanged, ContractUpgraded, DiscountAttached, DisputeOpened, DisputeResolved,
-    DisputeTimeoutChanged, ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending,
-    GracePeriodStarted, MandateActivated, MandateCancelled, MandateCompleted, MandateDeleted,
-    MandateEnded, MandateTransferred, MandateUpdated, MandateUpgraded, MarkedPastDue,
-    MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
-    ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged,
-    SpendLimitChanged, SpendLimitReached, Subscribed, Upgraded, UsageReported,
+    Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeReceipt, ChargeSkipped, ChargeUpcoming,
+    Charged, CommittedRevenueChanged, ContractUpgraded, DiscountAttached, DisputeOpened,
+    DisputeResolved, DisputeTimeoutChanged, ExtraChargeCapChanged, ExtraCharged, FeeActivated,
+    FeePending, GracePeriodStarted, MandateActivated, MandateCancelled, MandateCompleted,
+    MandateDeleted, MandateEnded, MandateExpiring, MandateTransferred, MandateUpdated,
+    MandateUpgraded, MarkedPastDue, MaxChargesChanged, OperatorChanged, PartialCharge,
+    PastDueExpired, PauseChanged, PauseExpired, ProtocolPauseChanged, ProtocolPaused,
+    ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged, SpendLimitChanged, SpendLimitReached,
+    Subscribed, SubscribedMany, Upgraded, UsageReported, EVENT_SCHEMA_VERSION,
 };
 pub use interfaces::{PlanRegistryClient, VaultClient};
 pub use types::{
     BatchChargeResult, ChargeQuote, ChargeResult, ChargeSimulation, ContractHealth, DataKey,
     Dispute, DisputeOutcome, EstimatedEnd, LegacyMandate, Mandate, MandateStatus, MandateSummary,
     MandateTerms, PendingFee, PendingMandateTransfer, Plan, PlanChargeTerms, PlanSnapshot,
-    ProrationQuote, SpendLimit, SpendWindow, UpgradeRecord,
+    ProrationQuote, SkipReason, SpendLimit, SpendWindow, UpgradeRecord,
 };
 
 use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
@@ -288,24 +291,25 @@ mod contract {
     use super::{
         contract, contractimpl, token, Address, BatchChargeResult, BytesN, Cancelled,
         ChargeBatchLimitChanged, ChargeFailed, ChargeQuote, ChargeReceipt, ChargeResult,
-        ChargeSimulation, ChargeUpcoming, Charged, CommittedRevenueChanged, ContractExecutable,
-        ContractHealth, ContractUpgraded, DataKey, DiscountAttached, Dispute, DisputeOpened,
-        DisputeOutcome, DisputeResolved, DisputeTimeoutChanged, Env, Error, EstimatedEnd,
-        ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending, GracePeriodStarted,
-        LegacyMandate, Mandate, MandateActivated, MandateCancelled, MandateCompleted,
-        MandateDeleted, MandateEnded, MandateStatus, MandateSummary, MandateTerms,
-        MandateTransferred, MandateUpdated, MandateUpgraded, MarkedPastDue, MaxChargesChanged,
-        OperatorChanged, PartialCharge, PastDueExpired, PauseChanged, PendingFee,
-        PendingMandateTransfer, Plan, PlanChargeTerms, PlanRegistryClient, PlanSnapshot,
-        ProrationQuote, ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid,
-        Refunded, SeatsChanged, SpendLimit, SpendLimitChanged, SpendLimitReached, SpendWindow,
-        String, Subscribed, Symbol, TryFromVal, UpgradeRecord, Upgraded, UsageReported, Val,
-        VaultClient, Vec, BPS_DENOMINATOR, CANCELLED_PLAN_DELETED, CANCEL_REASON_NONE,
-        CLOSED_SLOT_WORD_BITS, DEFAULT_CHARGE_BATCH, DEFAULT_DISPUTE_TIMEOUT_LEDGERS,
-        DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_CANCEL_REASON,
-        MAX_CHARGE_BATCH, MAX_DISPUTE_TIMEOUT_LEDGERS, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE,
-        MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET, MAX_SUBSCRIBE_BATCH,
-        PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
+        ChargeSimulation, ChargeSkipped, ChargeUpcoming, Charged, CommittedRevenueChanged,
+        ContractExecutable, ContractHealth, ContractUpgraded, DataKey, DiscountAttached, Dispute,
+        DisputeOpened, DisputeOutcome, DisputeResolved, DisputeTimeoutChanged, Env, Error,
+        EstimatedEnd, ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending,
+        GracePeriodStarted, LegacyMandate, Mandate, MandateActivated, MandateCancelled,
+        MandateCompleted, MandateDeleted, MandateEnded, MandateStatus, MandateSummary,
+        MandateTerms, MandateTransferred, MandateUpdated, MandateUpgraded, MarkedPastDue,
+        MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
+        PendingFee, PendingMandateTransfer, Plan, PlanChargeTerms, PlanRegistryClient,
+        PlanSnapshot, ProrationQuote, ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused,
+        ReferralPaid, Refunded, SeatsChanged, SpendLimit, SpendLimitChanged, SpendLimitReached,
+        SpendWindow, String, Subscribed, Symbol, TryFromVal, UpgradeRecord, Upgraded,
+        UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR, CANCELLED_PLAN_DELETED,
+        CANCEL_REASON_NONE, CLOSED_SLOT_WORD_BITS, DEFAULT_CHARGE_BATCH,
+        DEFAULT_DISPUTE_TIMEOUT_LEDGERS, DEFAULT_MIN_FEE_DELAY, EVENT_SCHEMA_VERSION,
+        INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_CANCEL_REASON, MAX_CHARGE_BATCH,
+        MAX_DISPUTE_TIMEOUT_LEDGERS, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE, MAX_PLAN_CANCEL_PAGE,
+        MAX_REFERRAL_BPS, MAX_START_OFFSET, MAX_SUBSCRIBE_BATCH, PERSIST_BUMP, PERSIST_THRESHOLD,
+        SECONDS_PER_LEDGER,
     };
     use payflow_common::{
         estimated_last_due, load_instance_or_err, load_or_err, next_due_at, prorated_upgrade,
@@ -1074,6 +1078,7 @@ mod contract {
             MandateUpdated {
                 mandate_id: id,
                 mandate,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1095,6 +1100,7 @@ mod contract {
                 start_ledger,
                 trial_period_secs,
                 setup_fee,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1147,7 +1153,7 @@ mod contract {
             payflow_common::validate_address(&env, &keeper, Error::InvalidAddress)?;
             keeper.require_auth();
             Self::require_not_protocol_paused(&env)?;
-            Self::do_charge(&env, keeper, mandate_id)
+            Self::do_charge(&env, keeper, mandate_id).map_err(|stop| stop.error)
         }
 
         /// Charge several mandates in one transaction (#424).
@@ -1164,7 +1170,8 @@ mod contract {
         /// Requires authorization from `operator`.
         ///
         /// # Events
-        /// As `charge`, for each mandate charged.
+        /// As `charge`, for each mandate charged, and [`ChargeSkipped`] for
+        /// each due mandate that could not be (#229).
         ///
         /// # Errors
         /// Returns [`Error::NotOperator`] if `operator` does not hold the role,
@@ -1186,7 +1193,10 @@ mod contract {
             for mandate_id in mandate_ids.iter() {
                 let error_code = match Self::do_charge(&env, operator.clone(), mandate_id) {
                     Ok(_) => 0,
-                    Err(error) => error as u32,
+                    Err(stop) => {
+                        Self::publish_charge_skipped(&env, mandate_id, &stop);
+                        stop.error as u32
+                    }
                 };
                 results.push_back(BatchChargeResult {
                     mandate_id,
@@ -1200,41 +1210,45 @@ mod contract {
         /// Settlement shared by `charge` and `charge_batch`, which authorize the
         /// keeper first. `charge_batch` continues after an error, so every
         /// error must be returned before the vault debit and any state write.
-        fn do_charge(env: &Env, keeper: Address, mandate_id: u64) -> Result<ChargeResult, Error> {
+        fn do_charge(
+            env: &Env,
+            keeper: Address,
+            mandate_id: u64,
+        ) -> Result<ChargeResult, super::charge::ChargeStop> {
             let mut mandate = Self::read_mandate(env, mandate_id)?;
             if matches!(
                 mandate.status,
                 MandateStatus::Cancelled | MandateStatus::Completed
             ) {
-                return Err(Error::MandateNotActive);
+                return Err(Error::MandateNotActive.into());
             }
             Self::apply_plan_snapshot(&mut mandate);
 
             // An open dispute holds the mandate (#483): nothing may settle
             // until the merchant answers or the dispute's timeout passes.
             if Self::read_dispute(env, mandate_id).is_some() {
-                return Err(Error::MandateDisputed);
+                return Err(Error::MandateDisputed.into());
             }
 
             let now = env.ledger().timestamp();
             if !super::lifecycle::active_at(&mandate, now) {
-                return Err(Error::MandateNotActive);
+                return Err(Error::MandateNotActive.into());
             }
             if !super::lifecycle::ledger_active(&mandate, env.ledger().sequence()) {
-                return Err(Error::NotYetActive);
+                return Err(Error::NotYetActive.into());
             }
 
             // Once the frozen grace window has closed without a successful
             // charge, the mandate has lapsed: a late top-up cannot resurrect it.
             if mandate.status == MandateStatus::PastDue && Self::grace_elapsed(env, mandate_id) {
-                return Err(Error::MandatePastDue);
+                return Err(Error::MandatePastDue.into());
             }
 
             if now < mandate.next_charge {
-                return Err(Error::NotDue);
+                return Err(Error::NotDue.into());
             }
             if mandate.max_charges != 0 && mandate.charges_made >= mandate.max_charges {
-                return Err(Error::MaxChargesReached);
+                return Err(Error::MaxChargesReached.into());
             }
             // A scheduled mandate emits MandateActivated once, with its first
             // settled charge (#508). Capture it before charges_made moves.
@@ -1260,13 +1274,13 @@ mod contract {
                 .checked_add(amount_due)
                 .ok_or(Error::AmountOverflow)?;
             if mandate.max_total != 0 && full_total > mandate.max_total {
-                return Err(Error::MaxChargesReached);
+                return Err(Error::MaxChargesReached.into());
             }
             // One registry call yields both the paused flag checked here and
             // the plan fields the committed-revenue refresh needs below.
             let terms = Self::read_plan_charge_terms(env, mandate.plan_id)?;
             if terms.charges_paused {
-                return Err(Error::PlanChargesPaused);
+                return Err(Error::PlanChargesPaused.into());
             }
 
             let vault_addr: Address = Self::cfg_address(env, DataKey::Vault)?;
@@ -1342,6 +1356,7 @@ mod contract {
                         spent: window.spent,
                         window_start_ledger: window.start_ledger,
                         window_ledgers: limit.window_ledgers,
+                        version: EVENT_SCHEMA_VERSION,
                     }
                     .publish(env);
                 }
@@ -1402,6 +1417,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -1411,6 +1427,7 @@ mod contract {
                     subscriber: mandate.subscriber.clone(),
                     start_ledger,
                     ledger: env.ledger().sequence(),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }
@@ -1428,6 +1445,7 @@ mod contract {
                 next_charge: mandate.next_charge,
                 referral,
                 referrer: mandate.referrer.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -1443,6 +1461,7 @@ mod contract {
                 referral,
                 merchant_net: merchant_amount,
                 vault_balance_remaining,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -1454,6 +1473,7 @@ mod contract {
                     token: mandate.token.clone(),
                     amount_due,
                     amount_billed: charge_amount,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }
@@ -1465,6 +1485,7 @@ mod contract {
                         referrer: referrer.clone(),
                         token: mandate.token.clone(),
                         amount: referral,
+                        version: EVENT_SCHEMA_VERSION,
                     }
                     .publish(env);
                 }
@@ -1483,12 +1504,14 @@ mod contract {
                     last_charge: now,
                     max_charges_reached: mandate.max_charges != 0
                         && mandate.charges_made >= mandate.max_charges,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
                 MandateCompleted {
                     mandate_id,
                     subscriber: mandate.subscriber,
                     charges_made: mandate.charges_made,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }
@@ -1511,6 +1534,41 @@ mod contract {
                 next_charge,
                 completed,
             })
+        }
+
+        /// Report a due mandate `charge_batch` could not settle (#229). Emits
+        /// nothing when no charge was owed: the mandate is missing, has ended,
+        /// or is not active (#508) or due yet.
+        fn publish_charge_skipped(env: &Env, mandate_id: u64, stop: &super::charge::ChargeStop) {
+            let Some(mut mandate) = Self::read_mandate_opt(env, mandate_id) else {
+                return;
+            };
+            if matches!(
+                mandate.status,
+                MandateStatus::Cancelled | MandateStatus::Completed
+            ) || env.ledger().timestamp() < mandate.next_charge
+                || !super::lifecycle::ledger_active(&mandate, env.ledger().sequence())
+            {
+                return;
+            }
+            Self::apply_plan_snapshot(&mut mandate);
+            // What the charge would have debited, any unpaid setup fee (#217)
+            // included. Sign-up already refused a sum that overflows.
+            let amount = Self::effective_charge_amount(env, &mandate)
+                .saturating_add(Self::read_setup_fee(env, mandate_id));
+            ChargeSkipped {
+                mandate_id,
+                merchant: mandate.merchant,
+                subscriber: mandate.subscriber,
+                plan_id: mandate.plan_id,
+                token: mandate.token,
+                amount,
+                due_at: mandate.next_charge,
+                reason: stop.reason,
+                error_code: stop.error as u32,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(env);
         }
 
         /// Set or revoke a one-time authorization for an additional charge.
@@ -1564,12 +1622,14 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             ExtraChargeCapChanged {
                 mandate_id,
                 subscriber,
                 cap,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1711,6 +1771,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             if let Some(start_ledger) = activating_start_ledger {
@@ -1719,6 +1780,7 @@ mod contract {
                     subscriber: mandate.subscriber.clone(),
                     start_ledger,
                     ledger: env.ledger().sequence(),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -1734,6 +1796,7 @@ mod contract {
                 keeper,
                 referral,
                 referrer: mandate.referrer.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             if completed {
@@ -1749,12 +1812,14 @@ mod contract {
                     last_charge: now,
                     max_charges_reached: mandate.max_charges != 0
                         && mandate.charges_made >= mandate.max_charges,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
                 MandateCompleted {
                     mandate_id,
                     subscriber: mandate.subscriber,
                     charges_made: mandate.charges_made,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -1817,6 +1882,7 @@ mod contract {
                 amount: Self::effective_charge_amount(&env, &mandate),
                 due_at: mandate.next_charge,
                 notice_ledgers,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(mandate.next_charge)
@@ -1956,6 +2022,7 @@ mod contract {
                 due_at: mandate.next_charge,
                 failed_at: now,
                 charges_made: mandate.charges_made,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2190,6 +2257,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -2204,6 +2272,7 @@ mod contract {
                 charged,
                 period: plan.period,
                 next_charge: mandate.next_charge,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -2219,6 +2288,7 @@ mod contract {
                 credit_amount: charged,
                 period: plan.period,
                 next_charge: mandate.next_charge,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -2324,6 +2394,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2332,6 +2403,7 @@ mod contract {
                 subscriber,
                 charges_made: mandate.charges_made,
                 reason,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2515,6 +2587,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2523,6 +2596,7 @@ mod contract {
                 merchant,
                 subscriber: mandate.subscriber,
                 charges_made: mandate.charges_made,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2582,6 +2656,7 @@ mod contract {
             MandateDeleted {
                 mandate_id,
                 subscriber,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2633,6 +2708,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2640,6 +2716,7 @@ mod contract {
                 mandate_id,
                 subscriber,
                 paused,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2703,6 +2780,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2710,6 +2788,7 @@ mod contract {
                 mandate_id,
                 subscriber,
                 paused: true,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2780,6 +2859,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2789,6 +2869,7 @@ mod contract {
                 merchant: merchant.clone(),
                 amount,
                 refunded_total: mandate.refunded,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2854,6 +2935,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2862,6 +2944,7 @@ mod contract {
                 subscriber,
                 old_seats,
                 new_seats: seats,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2921,6 +3004,7 @@ mod contract {
                 old_fee_bps,
                 new_fee_bps: new_bps,
                 effective_at,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2989,6 +3073,7 @@ mod contract {
             OperatorChanged {
                 admin,
                 operator: Some(operator),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -3014,6 +3099,7 @@ mod contract {
                 OperatorChanged {
                     admin,
                     operator: None,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -3054,7 +3140,12 @@ mod contract {
                 .instance()
                 .set(&DataKey::ChargeBatchLimit, &limit);
             Self::bump_instance(&env);
-            ChargeBatchLimitChanged { operator, limit }.publish(&env);
+            ChargeBatchLimitChanged {
+                operator,
+                limit,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(&env);
             Ok(())
         }
 
@@ -3143,7 +3234,12 @@ mod contract {
                 env.storage()
                     .instance()
                     .set(&DataKey::ProtocolPaused, &paused);
-                ProtocolPauseChanged { admin, paused }.publish(&env);
+                ProtocolPauseChanged {
+                    admin,
+                    paused,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(&env);
             }
             env.storage()
                 .instance()
@@ -3647,6 +3743,7 @@ mod contract {
                     // A bulk cancel is not an explained cancellation: the
                     // subscriber chose to stop everything, not to say why.
                     reason: CANCEL_REASON_NONE,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
                 cancelled += 1;
@@ -3921,6 +4018,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -3928,6 +4026,7 @@ mod contract {
                 mandate_id,
                 subscriber,
                 max_charges,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -3936,6 +4035,7 @@ mod contract {
                     mandate_id,
                     subscriber: mandate.subscriber,
                     charges_made: mandate.charges_made,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -4026,6 +4126,7 @@ mod contract {
                 subscriber,
                 amount,
                 window_ledgers: stored_window,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -4108,6 +4209,7 @@ mod contract {
                 amount: dispute.amount,
                 opened_at: dispute.opened_at,
                 resolve_by_ledger: dispute.resolve_by_ledger,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -4181,6 +4283,7 @@ mod contract {
                 MandateUpdated {
                     mandate_id,
                     mandate: mandate.clone(),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
 
@@ -4190,6 +4293,7 @@ mod contract {
                     merchant: merchant.clone(),
                     amount: refund_amount,
                     refunded_total: mandate.refunded,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
                 refunded = refund_amount;
@@ -4204,6 +4308,7 @@ mod contract {
                 subscriber: mandate.subscriber.clone(),
                 outcome: DisputeOutcome::Resolved,
                 refunded,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -4261,6 +4366,7 @@ mod contract {
                 MandateUpdated {
                     mandate_id,
                     mandate: mandate.clone(),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -4270,6 +4376,7 @@ mod contract {
                 subscriber: mandate.subscriber.clone(),
                 outcome: DisputeOutcome::TimedOut,
                 refunded: 0,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -4318,6 +4425,7 @@ mod contract {
             DisputeTimeoutChanged {
                 admin,
                 ledger_count,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -4353,6 +4461,7 @@ mod contract {
             ContractUpgraded {
                 admin,
                 new_wasm_hash: new_wasm_hash.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -4551,6 +4660,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -4559,6 +4669,7 @@ mod contract {
                 merchant,
                 discount_bps,
                 discount_charges,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -4639,6 +4750,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -4647,6 +4759,7 @@ mod contract {
                 merchant: mandate.merchant.clone(),
                 subscriber: mandate.subscriber.clone(),
                 past_due_since: now,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -4659,6 +4772,7 @@ mod contract {
                     past_due_since: now,
                     grace_period_secs,
                     expires_at: now.saturating_add(grace_period_secs),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -4743,6 +4857,7 @@ mod contract {
                 mandate_id,
                 merchant,
                 amount,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -4976,6 +5091,7 @@ mod contract {
                     subscriber: mandate.subscriber,
                     plan_id,
                     reason: Symbol::new(env, CANCELLED_PLAN_DELETED),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }
@@ -5149,9 +5265,17 @@ mod contract {
                     .instance()
                     .set(&DataKey::MandateCreationPaused, &paused);
                 if paused {
-                    ProtocolPaused { admin }.publish(env);
+                    ProtocolPaused {
+                        admin,
+                        version: EVENT_SCHEMA_VERSION,
+                    }
+                    .publish(env);
                 } else {
-                    ProtocolUnpaused { admin }.publish(env);
+                    ProtocolUnpaused {
+                        admin,
+                        version: EVENT_SCHEMA_VERSION,
+                    }
+                    .publish(env);
                 }
             }
             Self::bump_instance(env);
@@ -5186,6 +5310,7 @@ mod contract {
                 old_fee_bps: current,
                 new_fee_bps: pending.fee_bps,
                 effective_at: pending.effective_at,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
             Ok(pending.fee_bps)
@@ -5337,6 +5462,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -5344,6 +5470,7 @@ mod contract {
                 mandate_id,
                 subscriber: mandate.subscriber.clone(),
                 past_due_since,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -5352,6 +5479,7 @@ mod contract {
                 subscriber: mandate.subscriber,
                 charges_made: mandate.charges_made,
                 reason: CANCEL_REASON_NONE,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -5552,12 +5680,14 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
             MandateTransferred {
                 mandate_id,
                 old_subscriber,
                 new_subscriber,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
             Ok(())
@@ -5756,6 +5886,7 @@ mod contract {
                 token: token.clone(),
                 new_committed,
                 period,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
         }

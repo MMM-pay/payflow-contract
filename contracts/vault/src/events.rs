@@ -2,6 +2,14 @@
 
 use soroban_sdk::{contractevent, Address, BytesN, Vec};
 
+/// Layout version carried by every event in its `version` data field
+/// (#227), so an indexer can pick a decoder without guessing.
+///
+/// The version belongs to the event, not to the contract. When one event's
+/// topics or data change, give that event its own constant with the next
+/// number and leave the others alone. See `docs/adding-events.md`.
+pub const EVENT_SCHEMA_VERSION: u32 = 1;
+
 /// Emitted when a subscriber funds their vault balance.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -16,6 +24,8 @@ pub struct Deposit {
     pub amount: i128,
     /// Updated spendable balance of the subscriber for this token.
     pub balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin replaces the vault's token allowlist (#421). An
@@ -28,6 +38,8 @@ pub struct TokenAllowlistUpdated {
     pub admin: Address,
     /// Complete list of approved token addresses. Empty allows every token.
     pub tokens: Vec<Address>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber's designated operator (for example a custody
@@ -50,6 +62,8 @@ pub struct DelegatedDeposit {
     pub amount: i128,
     /// Updated balance of the subscriber for this token.
     pub balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber designates, replaces or removes the operator
@@ -62,6 +76,8 @@ pub struct OperatorSet {
     pub subscriber: Address,
     /// New operator, or `None` when the subscriber removed it.
     pub operator: Option<Address>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin changes the minimum balance a `withdraw` or
@@ -74,6 +90,8 @@ pub struct MinBalanceSet {
     pub admin: Address,
     /// New minimum, in the token's smallest unit. 0 disables it.
     pub min: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber pulls funds back out.
@@ -90,6 +108,8 @@ pub struct Withdraw {
     pub amount: i128,
     /// Remaining spendable balance of the subscriber for this token.
     pub balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted alongside `Withdraw` when a subscriber sweeps a sub-threshold
@@ -112,6 +132,8 @@ pub struct DustSwept {
     /// Remaining balance of the subscriber for this token: whatever stays
     /// reserved for mandates.
     pub balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber pulls funds out to a destination other than
@@ -133,6 +155,8 @@ pub struct WithdrawTo {
     pub amount: i128,
     /// Remaining spendable balance of the subscriber for this token.
     pub balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin sets the per-token deposit cap of a subscriber.
@@ -147,6 +171,8 @@ pub struct DepositCapSet {
     pub token: Address,
     /// The new cap. Zero means unlimited.
     pub cap: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the subscription contract debits a subscriber to pay a merchant.
@@ -166,6 +192,8 @@ pub struct Debit {
     pub amount: i128,
     /// Remaining spendable balance of the subscriber for this token.
     pub balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber sets, changes or releases the reserve earmarked
@@ -191,6 +219,8 @@ pub struct ReserveSet {
     pub amount: i128,
     /// Total reserved by `user` in `token` across all mandates afterwards.
     pub reserved_total: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin replaces this contract's wasm. Persistent state is
@@ -201,6 +231,8 @@ pub struct ContractUpgraded {
     #[topic]
     pub admin: Address,
     pub new_wasm_hash: BytesN<32>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the vault admin releases all per-mandate reserves for a
@@ -213,6 +245,8 @@ pub struct EmergencyWithdraw {
     pub subscriber: Address,
     /// Sum of released reserves across all mandates for the token.
     pub amount: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber designates, replaces or removes the co-signer
@@ -225,6 +259,8 @@ pub struct WithdrawalCosignerSet {
     pub subscriber: Address,
     /// The new co-signer; `None` means the co-signer was removed.
     pub cosigner: Option<Address>,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin changes the amount above which a withdrawal needs
@@ -237,6 +273,8 @@ pub struct LargeWithdrawalThresholdSet {
     pub admin: Address,
     /// The new threshold in each token's smallest unit; 0 disables it.
     pub threshold: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the configured recovery addresses start transferring vault
@@ -254,6 +292,8 @@ pub struct RecoveryInitiated {
     pub new_owner: Address,
     /// Unix timestamp in seconds after which the recovery can complete.
     pub execute_after: u64,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a pending recovery completes its delay and moves vault
@@ -267,6 +307,8 @@ pub struct RecoveryCompleted {
     /// New vault owner after the recovery completed.
     #[topic]
     pub new_owner: Address,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the current vault owner cancels a pending recovery during its
@@ -277,6 +319,8 @@ pub struct RecoveryCancelled {
     /// Owner that cancelled the pending recovery.
     #[topic]
     pub owner: Address,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when an owner moves funds between two vault contracts that share
@@ -303,6 +347,8 @@ pub struct VaultTransfer {
     pub from_balance: i128,
     /// Updated balance of `user` in the destination vault.
     pub to_balance: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted alongside `Withdraw` when a subscriber takes their full balance
@@ -322,6 +368,8 @@ pub struct CooldownWithdrawal {
     pub released_reserves: i128,
     /// Ledger sequence at which the cooldown would have ended.
     pub cooldown_ends_at: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin changes how often balance snapshots are taken
@@ -335,6 +383,8 @@ pub struct SnapshotIntervalSet {
     pub admin: Address,
     /// New minimum ledgers between snapshots of one (user, token) balance.
     pub interval_ledgers: u32,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin activates the emergency pause (#204). While paused,
@@ -345,6 +395,8 @@ pub struct PausedEvent {
     /// Admin that activated the pause.
     #[topic]
     pub admin: Address,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when the admin deactivates the emergency pause (#204), re-enabling
@@ -355,6 +407,8 @@ pub struct UnpausedEvent {
     /// Admin that deactivated the pause.
     #[topic]
     pub admin: Address,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted when a subscriber sets, changes or removes the balance below which
@@ -370,6 +424,8 @@ pub struct LowBalanceThresholdSet {
     pub token: Address,
     /// New threshold, in the token's smallest unit. 0 disables the alert.
     pub threshold: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
 
 /// Emitted after a charge that leaves a subscriber's balance below the
@@ -393,4 +449,6 @@ pub struct LowBalance {
     pub token: Address,
     /// Deposit needed to reach the threshold again: `threshold - balance`.
     pub deficit: i128,
+    /// Layout version of this event, see `EVENT_SCHEMA_VERSION`.
+    pub version: u32,
 }
