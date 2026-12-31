@@ -7,6 +7,11 @@ change the contract interface.
 
 ## Unreleased
 
+## [0.3.0] - 2026-12-31
+
+The first release of `main` that fits on the network, and the version deployed
+to testnet.
+
 ### Fixed
 
 - **`main` can be deployed again.** The subscription WASM was 192,419 bytes,
@@ -1139,5 +1144,6 @@ First testnet deployment: plan registry, vault and subscription contracts with
 permissionless `charge`, spend caps, pause and cancel, and a capped protocol
 fee.
 
+[0.3.0]: https://github.com/MMM-pay/payflow-contract/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MMM-pay/payflow-contract/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/MMM-pay/payflow-contract/releases/tag/v0.1.0

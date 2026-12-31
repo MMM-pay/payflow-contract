@@ -1263,7 +1263,7 @@ dependencies = [
 
 [[package]]
 name = "payflow-plan-registry"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "payflow-common",
  "payflow-shared",
@@ -1272,14 +1272,14 @@ dependencies = [
 
 [[package]]
 name = "payflow-shared"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "soroban-sdk",
 ]
 
 [[package]]
 name = "payflow-subscription"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ed25519-dalek 3.0.0",
  "payflow-common",
@@ -1292,14 +1292,14 @@ dependencies = [
 
 [[package]]
 name = "payflow-test-token"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "soroban-sdk",
 ]
 
 [[package]]
 name = "payflow-vault"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "payflow-common",
  "payflow-shared",
