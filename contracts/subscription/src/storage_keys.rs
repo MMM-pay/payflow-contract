@@ -136,4 +136,18 @@ pub enum DataKey {
     /// Ledgers a dispute waits for the merchant to answer before it can be
     /// finalized (#483). Missing means `DEFAULT_DISPUTE_TIMEOUT_LEDGERS`.
     DisputeTimeout,
+    /// Configured admin multisig signers (#478). Missing means the admin is
+    /// still a single signer and critical operations run directly.
+    AdminSigners,
+    /// Number of distinct signer approvals required by the admin multisig
+    /// (#478). Missing while the multisig is not configured.
+    AdminThreshold,
+    /// Pending admin operation awaiting signer approvals (#478).
+    PendingAdminOp(u64),
+    /// Next sequential pending-admin-operation ID (#478).
+    NextAdminOpId,
+    /// Early termination fee frozen into a mandate at sign-up (#475), in the
+    /// token's smallest unit. Missing means zero. Stored as a side key so the
+    /// shared `Mandate` layout stays compatible across contract upgrades.
+    MandateEarlyTerminationFee(u64),
 }

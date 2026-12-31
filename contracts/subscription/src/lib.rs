@@ -157,24 +157,26 @@ mod test_zero_address;
 
 pub use error::Error;
 pub use events::{
+    AdminOperationApproved, AdminOperationExecuted, AdminOperationProposed, AdminSignersSet,
     Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeReceipt, ChargeUpcoming, Charged,
     CommittedRevenueChanged, ContractUpgraded, DiscountAttached, DisputeOpened, DisputeResolved,
-    DisputeTimeoutChanged, ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending,
-    GracePeriodStarted, MandateActivated, MandateCancelled, MandateCompleted, MandateDeleted,
-    MandateEnded, MandateTransferred, MandateUpdated, MandateUpgraded, MarkedPastDue,
-    MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
-    ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged,
-    SpendLimitChanged, SpendLimitReached, Subscribed, Upgraded, UsageReported,
+    DisputeTimeoutChanged, EarlyTerminationCharged, ExtraChargeCapChanged, ExtraCharged,
+    FeeActivated, FeePending, GracePeriodStarted,
+    MandateActivated, MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded,
+    MandateTransferred, MandateUpdated, MandateUpgraded, MarkedPastDue, MaxChargesChanged,
+    OperatorChanged, PartialCharge, PastDueExpired, PauseChanged, ProtocolPauseChanged,
+    ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged, SpendLimitChanged,
+    SpendLimitReached, Subscribed, Upgraded, UsageReported,
 };
 pub use interfaces::{PlanRegistryClient, VaultClient};
 pub use types::{
-    BatchChargeResult, ChargeQuote, ChargeResult, ChargeSimulation, ContractHealth, DataKey,
-    Dispute, DisputeOutcome, EstimatedEnd, LegacyMandate, Mandate, MandateStatus, MandateSummary,
-    MandateTerms, PendingFee, PendingMandateTransfer, Plan, PlanChargeTerms, PlanSnapshot,
-    ProrationQuote, SpendLimit, SpendWindow, UpgradeRecord,
+    AdminOperation, BatchChargeResult, ChargeQuote, ChargeResult, ChargeSimulation, ContractHealth,
+    DataKey, Dispute, DisputeOutcome, EarlyTerminationTerms, EstimatedEnd, LegacyMandate, Mandate,
+    MandateStatus, MandateSummary, MandateTerms, PendingFee, PendingMandateTransfer, PendingOperation,
+    Plan, PlanChargeTerms, PlanSnapshot, ProrationQuote, SpendLimit, SpendWindow, UpgradeRecord,
 };
 
-use payflow_shared::{MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
+use payflow_shared::{EVENT_SCHEMA_VERSION, MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
 use soroban_sdk::{
     contract, contractimpl, token, Address, BytesN, ContractExecutable, Env, String, Symbol,
     TryFromVal, Val, Vec,
@@ -267,6 +269,10 @@ pub const MAX_START_OFFSET: u64 = 365 * 24 * 60 * 60;
 /// an expected ledger sequence for display (#287).
 pub const SECONDS_PER_LEDGER: u64 = 5;
 
+/// Largest admin multisig signer set accepted by `configure_admin_signers`
+/// (#478). Bounds instance-storage size and approval iteration cost.
+pub const MAX_ADMIN_SIGNERS: u32 = 20;
+
 /// Ledgers a dispute waits for the merchant to answer before anyone may
 /// finalize it (#483): fourteen days of 5-second ledgers. Used until the admin
 /// calls `set_dispute_timeout`.
@@ -286,26 +292,28 @@ pub const MAX_DISPUTE_TIMEOUT_LEDGERS: u32 = 365 * DAY_IN_LEDGERS;
 #[allow(missing_docs)]
 mod contract {
     use super::{
-        contract, contractimpl, token, Address, BatchChargeResult, BytesN, Cancelled,
-        ChargeBatchLimitChanged, ChargeFailed, ChargeQuote, ChargeReceipt, ChargeResult,
+        contract, contractimpl, token, Address, AdminOperation, AdminOperationApproved,
+        AdminOperationExecuted, AdminOperationProposed, AdminSignersSet, BatchChargeResult, BytesN,
+        Cancelled, ChargeBatchLimitChanged, ChargeFailed, ChargeQuote, ChargeReceipt, ChargeResult,
         ChargeSimulation, ChargeUpcoming, Charged, CommittedRevenueChanged, ContractExecutable,
         ContractHealth, ContractUpgraded, DataKey, DiscountAttached, Dispute, DisputeOpened,
-        DisputeOutcome, DisputeResolved, DisputeTimeoutChanged, Env, Error, EstimatedEnd,
-        ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending, GracePeriodStarted,
-        LegacyMandate, Mandate, MandateActivated, MandateCancelled, MandateCompleted,
-        MandateDeleted, MandateEnded, MandateStatus, MandateSummary, MandateTerms,
-        MandateTransferred, MandateUpdated, MandateUpgraded, MarkedPastDue, MaxChargesChanged,
-        OperatorChanged, PartialCharge, PastDueExpired, PauseChanged, PendingFee,
-        PendingMandateTransfer, Plan, PlanChargeTerms, PlanRegistryClient, PlanSnapshot,
-        ProrationQuote, ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid,
-        Refunded, SeatsChanged, SpendLimit, SpendLimitChanged, SpendLimitReached, SpendWindow,
-        String, Subscribed, Symbol, TryFromVal, UpgradeRecord, Upgraded, UsageReported, Val,
-        VaultClient, Vec, BPS_DENOMINATOR, CANCELLED_PLAN_DELETED, CANCEL_REASON_NONE,
-        CLOSED_SLOT_WORD_BITS, DEFAULT_CHARGE_BATCH, DEFAULT_DISPUTE_TIMEOUT_LEDGERS,
-        DEFAULT_MIN_FEE_DELAY, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_CANCEL_REASON,
-        MAX_CHARGE_BATCH, MAX_DISPUTE_TIMEOUT_LEDGERS, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE,
-        MAX_PLAN_CANCEL_PAGE, MAX_REFERRAL_BPS, MAX_START_OFFSET, MAX_SUBSCRIBE_BATCH,
-        PERSIST_BUMP, PERSIST_THRESHOLD, SECONDS_PER_LEDGER,
+        DisputeOutcome, DisputeResolved, DisputeTimeoutChanged, EarlyTerminationCharged,
+        EarlyTerminationTerms, Env, Error, EstimatedEnd, ExtraChargeCapChanged, ExtraCharged,
+        FeeActivated, FeePending, GracePeriodStarted, LegacyMandate, Mandate,
+        MandateActivated, MandateCancelled, MandateCompleted, MandateDeleted, MandateEnded,
+        MandateStatus, MandateSummary, MandateTerms, MandateTransferred, MandateUpdated,
+        MandateUpgraded, MarkedPastDue, MaxChargesChanged, OperatorChanged, PartialCharge,
+        PastDueExpired, PauseChanged, PendingFee, PendingMandateTransfer, PendingOperation, Plan,
+        PlanChargeTerms, PlanRegistryClient, PlanSnapshot, ProrationQuote, ProtocolPauseChanged,
+        ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged, SpendLimit,
+        SpendLimitChanged, SpendLimitReached, SpendWindow, String, Subscribed, Symbol, TryFromVal,
+        UpgradeRecord, Upgraded, UsageReported, Val, VaultClient, Vec, BPS_DENOMINATOR,
+        CANCELLED_PLAN_DELETED, CANCEL_REASON_NONE, CLOSED_SLOT_WORD_BITS, DEFAULT_CHARGE_BATCH,
+        DEFAULT_DISPUTE_TIMEOUT_LEDGERS, DEFAULT_MIN_FEE_DELAY, EVENT_SCHEMA_VERSION, INSTANCE_BUMP,
+        INSTANCE_THRESHOLD, MAX_ADMIN_SIGNERS, MAX_CANCEL_REASON, MAX_CHARGE_BATCH,
+        MAX_DISPUTE_TIMEOUT_LEDGERS, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_PAGE, MAX_PLAN_CANCEL_PAGE,
+        MAX_REFERRAL_BPS, MAX_START_OFFSET, MAX_SUBSCRIBE_BATCH, PERSIST_BUMP, PERSIST_THRESHOLD,
+        SECONDS_PER_LEDGER,
     };
     use payflow_common::{
         estimated_last_due, load_instance_or_err, load_or_err, next_due_at, prorated_upgrade,
@@ -935,7 +943,12 @@ mod contract {
             // re-read it, so later plan edits cannot shorten a window an open
             // mandate was promised (#312).
             let grace_period_secs = Self::read_plan_grace_period(&env, &registry, plan_id)?;
-            let minimum_commitment = Self::read_plan_minimum_commitment(&env, &registry, plan_id);
+            // Freeze the plan's early termination terms the same way (#475):
+            // later plan edits never change the exit cost of an open mandate.
+            let early_termination =
+                Self::read_plan_early_termination(&env, &registry, plan_id);
+            let minimum_commitment = Self::read_plan_minimum_commitment(&env, &registry, plan_id)
+                .max(early_termination.minimum_periods);
             if minimum_commitment != 0 {
                 if max_charges != 0 && max_charges < minimum_commitment {
                     return Err(Error::MinimumCommitmentNotMet);
@@ -1024,6 +1037,15 @@ mod contract {
             if setup_fee != 0 {
                 Self::write_setup_fee(&env, id, setup_fee);
             }
+            if early_termination.fee_amount != 0 {
+                let fee_key = DataKey::MandateEarlyTerminationFee(id);
+                env.storage()
+                    .persistent()
+                    .set(&fee_key, &early_termination.fee_amount);
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&fee_key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            }
             // Freeze the plan's retry window the same way (#343): the registry
             // is the source of truth at sign-up, and a later plan edit cannot
             // shorten what this mandate was promised.
@@ -1074,6 +1096,7 @@ mod contract {
             MandateUpdated {
                 mandate_id: id,
                 mandate,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1095,6 +1118,7 @@ mod contract {
                 start_ledger,
                 trial_period_secs,
                 setup_fee,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1356,6 +1380,7 @@ mod contract {
                         spent: window.spent,
                         window_start_ledger: window.start_ledger,
                         window_ledgers: limit.window_ledgers,
+                        version: EVENT_SCHEMA_VERSION,
                     }
                     .publish(env);
                 }
@@ -1423,6 +1448,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -1432,6 +1458,7 @@ mod contract {
                     subscriber: mandate.subscriber.clone(),
                     start_ledger,
                     ledger: env.ledger().sequence(),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }
@@ -1449,6 +1476,7 @@ mod contract {
                 next_charge: mandate.next_charge,
                 referral,
                 referrer: mandate.referrer.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -1464,6 +1492,7 @@ mod contract {
                 referral,
                 merchant_net: merchant_amount,
                 vault_balance_remaining,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -1475,6 +1504,7 @@ mod contract {
                     token: mandate.token.clone(),
                     amount_due,
                     amount_billed: charge_amount,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }
@@ -1486,6 +1516,7 @@ mod contract {
                         referrer: referrer.clone(),
                         token: mandate.token.clone(),
                         amount: referral,
+                        version: EVENT_SCHEMA_VERSION,
                     }
                     .publish(env);
                 }
@@ -1504,12 +1535,14 @@ mod contract {
                     last_charge: now,
                     max_charges_reached: mandate.max_charges != 0
                         && mandate.charges_made >= mandate.max_charges,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
                 MandateCompleted {
                     mandate_id,
                     subscriber: mandate.subscriber,
                     charges_made: mandate.charges_made,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }
@@ -1585,12 +1618,14 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             ExtraChargeCapChanged {
                 mandate_id,
                 subscriber,
                 cap,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1732,6 +1767,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             if let Some(start_ledger) = activating_start_ledger {
@@ -1740,6 +1776,7 @@ mod contract {
                     subscriber: mandate.subscriber.clone(),
                     start_ledger,
                     ledger: env.ledger().sequence(),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -1755,6 +1792,7 @@ mod contract {
                 keeper,
                 referral,
                 referrer: mandate.referrer.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             if completed {
@@ -1770,12 +1808,14 @@ mod contract {
                     last_charge: now,
                     max_charges_reached: mandate.max_charges != 0
                         && mandate.charges_made >= mandate.max_charges,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
                 MandateCompleted {
                     mandate_id,
                     subscriber: mandate.subscriber,
                     charges_made: mandate.charges_made,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -1838,6 +1878,7 @@ mod contract {
                 amount: Self::effective_charge_amount(&env, &mandate),
                 due_at: mandate.next_charge,
                 notice_ledgers,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(mandate.next_charge)
@@ -1977,6 +2018,7 @@ mod contract {
                 due_at: mandate.next_charge,
                 failed_at: now,
                 charges_made: mandate.charges_made,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2211,6 +2253,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -2225,6 +2268,7 @@ mod contract {
                 charged,
                 period: plan.period,
                 next_charge: mandate.next_charge,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -2240,6 +2284,7 @@ mod contract {
                 credit_amount: charged,
                 period: plan.period,
                 next_charge: mandate.next_charge,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -2331,9 +2376,20 @@ mod contract {
             {
                 return Err(Error::MandateNotActive);
             }
-            if mandate.charges_made < mandate.minimum_commitment {
+            let early_termination_fee: i128 = env
+                .storage()
+                .persistent()
+                .get(&DataKey::MandateEarlyTerminationFee(mandate_id))
+                .unwrap_or(0);
+            if mandate.charges_made < mandate.minimum_commitment && early_termination_fee <= 0 {
                 return Err(Error::MinimumCommitmentNotMet);
             }
+
+            // Charge the optional early termination fee before closing the
+            // mandate (#475). The fee is waived once the minimum commitment
+            // is met; if it applies but cannot be debited, the cancel fails
+            // and the mandate stays open.
+            Self::charge_early_termination_fee(&env, &mandate)?;
 
             mandate.status = MandateStatus::Cancelled;
             Self::close_merchant_slot(&env, &mandate);
@@ -2345,6 +2401,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2353,6 +2410,7 @@ mod contract {
                 subscriber,
                 charges_made: mandate.charges_made,
                 reason,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2536,6 +2594,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2544,6 +2603,7 @@ mod contract {
                 merchant,
                 subscriber: mandate.subscriber,
                 charges_made: mandate.charges_made,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2604,6 +2664,7 @@ mod contract {
             MandateDeleted {
                 mandate_id,
                 subscriber,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2655,6 +2716,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2662,6 +2724,7 @@ mod contract {
                 mandate_id,
                 subscriber,
                 paused,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2725,6 +2788,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2732,6 +2796,7 @@ mod contract {
                 mandate_id,
                 subscriber,
                 paused: true,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2804,6 +2869,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2813,6 +2879,7 @@ mod contract {
                 merchant: merchant.clone(),
                 amount,
                 refunded_total: mandate.refunded,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2878,6 +2945,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2886,6 +2954,7 @@ mod contract {
                 subscriber,
                 old_seats,
                 new_seats: seats,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2922,6 +2991,9 @@ mod contract {
             effective_at: u64,
         ) -> Result<(), Error> {
             Self::require_admin(&env, &admin)?;
+            if Self::multisig_configured(&env) {
+                return Err(Error::MultisigRequired);
+            }
             if new_bps > MAX_FEE_BPS {
                 return Err(Error::FeeTooHigh);
             }
@@ -2945,6 +3017,7 @@ mod contract {
                 old_fee_bps,
                 new_fee_bps: new_bps,
                 effective_at,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -3013,6 +3086,7 @@ mod contract {
             OperatorChanged {
                 admin,
                 operator: Some(operator),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -3038,6 +3112,7 @@ mod contract {
                 OperatorChanged {
                     admin,
                     operator: None,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -3078,7 +3153,7 @@ mod contract {
                 .instance()
                 .set(&DataKey::ChargeBatchLimit, &limit);
             Self::bump_instance(&env);
-            ChargeBatchLimitChanged { operator, limit }.publish(&env);
+            ChargeBatchLimitChanged { operator, limit, version: EVENT_SCHEMA_VERSION }.publish(&env);
             Ok(())
         }
 
@@ -3161,18 +3236,10 @@ mod contract {
         pub fn set_protocol_paused(env: Env, paused: bool) -> Result<(), Error> {
             let admin: Address = Self::cfg_address(&env, DataKey::Admin)?;
             admin.require_auth();
-
-            let current = Self::protocol_paused(env.clone());
-            if current != paused {
-                env.storage()
-                    .instance()
-                    .set(&DataKey::ProtocolPaused, &paused);
-                ProtocolPauseChanged { admin, paused }.publish(&env);
+            if Self::multisig_configured(&env) {
+                return Err(Error::MultisigRequired);
             }
-            env.storage()
-                .instance()
-                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
-            Ok(())
+            Self::apply_set_protocol_paused(&env, admin, paused)
         }
 
         /// Whether the admin has paused the protocol (#285).
@@ -3650,11 +3717,18 @@ mod contract {
                 {
                     continue;
                 }
-                if mandate.charges_made < mandate.minimum_commitment {
+                let early_termination_fee: i128 = env
+                    .storage()
+                    .persistent()
+                    .get(&DataKey::MandateEarlyTerminationFee(mandate_id))
+                    .unwrap_or(0);
+                if mandate.charges_made < mandate.minimum_commitment && early_termination_fee <= 0
+                {
                     continue;
                 }
 
                 let plan_id = mandate.plan_id;
+                Self::charge_early_termination_fee(&env, &mandate)?;
                 mandate.status = MandateStatus::Cancelled;
                 // No `close_merchant_slot` here (#444): closing costs up to three
                 // more footprint entries per mandate, and a full page of 50 would
@@ -3671,6 +3745,7 @@ mod contract {
                     // A bulk cancel is not an explained cancellation: the
                     // subscriber chose to stop everything, not to say why.
                     reason: CANCEL_REASON_NONE,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
                 cancelled += 1;
@@ -3945,6 +4020,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -3952,6 +4028,7 @@ mod contract {
                 mandate_id,
                 subscriber,
                 max_charges,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -3960,6 +4037,7 @@ mod contract {
                     mandate_id,
                     subscriber: mandate.subscriber,
                     charges_made: mandate.charges_made,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -4050,6 +4128,7 @@ mod contract {
                 subscriber,
                 amount,
                 window_ledgers: stored_window,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -4132,6 +4211,7 @@ mod contract {
                 amount: dispute.amount,
                 opened_at: dispute.opened_at,
                 resolve_by_ledger: dispute.resolve_by_ledger,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -4207,6 +4287,7 @@ mod contract {
                 MandateUpdated {
                     mandate_id,
                     mandate: mandate.clone(),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
 
@@ -4216,6 +4297,7 @@ mod contract {
                     merchant: merchant.clone(),
                     amount: refund_amount,
                     refunded_total: mandate.refunded,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
                 refunded = refund_amount;
@@ -4230,6 +4312,7 @@ mod contract {
                 subscriber: mandate.subscriber.clone(),
                 outcome: DisputeOutcome::Resolved,
                 refunded,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -4287,6 +4370,7 @@ mod contract {
                 MandateUpdated {
                     mandate_id,
                     mandate: mandate.clone(),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -4296,6 +4380,7 @@ mod contract {
                 subscriber: mandate.subscriber.clone(),
                 outcome: DisputeOutcome::TimedOut,
                 refunded: 0,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -4344,6 +4429,7 @@ mod contract {
             DisputeTimeoutChanged {
                 admin,
                 ledger_count,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -4372,20 +4458,10 @@ mod contract {
         pub fn upgrade_wasm(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
             let admin: Address = Self::cfg_address(&env, DataKey::Admin)?;
             admin.require_auth();
-
-            env.deployer()
-                .update_current_contract(ContractExecutable::Wasm(new_wasm_hash.clone()));
-
-            ContractUpgraded {
-                admin,
-                new_wasm_hash: new_wasm_hash.clone(),
+            if Self::multisig_configured(&env) {
+                return Err(Error::MultisigRequired);
             }
-            .publish(&env);
-
-            // Record the upgrade in history.
-            Self::record_upgrade(&env, new_wasm_hash);
-
-            Ok(())
+            Self::apply_upgrade_wasm(&env, admin, new_wasm_hash)
         }
 
         /// Record an upgrade in the contract's upgrade history.
@@ -4449,6 +4525,218 @@ mod contract {
                 }
             }
             load_instance_or_err(&env, &DataKey::FeeBps, Error::NotInitialized)
+        }
+
+        /// Configure the admin multisig signer set and execution threshold
+        /// (#478).
+        ///
+        /// Bootstrap-only: before signers are configured, the current admin may
+        /// call this once to turn on M-of-N approvals. After that, changing the
+        /// signer set or threshold must go through the multisig itself, using
+        /// [`AdminOperation::SetAdminSigners`], so a compromised single key
+        /// cannot disable the multisig.
+        ///
+        /// # Auth
+        /// Requires authorization from the current admin.
+        ///
+        /// # Events
+        /// Emits [`AdminSignersSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::MultisigRequired`] if signers are already configured,
+        /// [`Error::InvalidAdminSigners`] if `signers` is empty, larger than
+        /// `MAX_ADMIN_SIGNERS`, or has duplicates, or
+        /// [`Error::InvalidAdminThreshold`] if `threshold` is zero or exceeds
+        /// the number of signers.
+        pub fn configure_admin_signers(
+            env: Env,
+            signers: Vec<Address>,
+            threshold: u32,
+        ) -> Result<(), Error> {
+            let admin: Address = Self::cfg_address(&env, DataKey::Admin)?;
+            admin.require_auth();
+            if Self::multisig_configured(&env) {
+                return Err(Error::MultisigRequired);
+            }
+            Self::validate_admin_signers(&env, &signers, threshold)?;
+            Self::store_admin_signers(&env, &signers, threshold);
+
+            AdminSignersSet {
+                admin,
+                signers,
+                threshold,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Signer addresses that may propose and approve admin operations
+        /// (#478). Empty while the multisig is not configured.
+        pub fn admin_signers(env: Env) -> Vec<Address> {
+            env.storage()
+                .instance()
+                .get(&DataKey::AdminSigners)
+                .unwrap_or_else(|| Vec::new(&env))
+        }
+
+        /// Number of distinct approvals required by the admin multisig (#478).
+        /// Zero while the multisig is not configured.
+        pub fn admin_threshold(env: Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::AdminThreshold)
+                .unwrap_or(0)
+        }
+
+        /// Propose a critical admin operation (#478).
+        ///
+        /// `proposer` must be one of the configured signers. Their signature
+        /// counts as the first approval. When the threshold is met immediately
+        /// (for example threshold 1), the operation executes in this call;
+        /// otherwise it is stored as pending until enough distinct signers
+        /// approve it with [`approve_admin_op`](Self::approve_admin_op).
+        ///
+        /// # Auth
+        /// Requires authorization from `proposer`.
+        ///
+        /// # Events
+        /// Emits [`AdminOperationExecuted`] when the threshold is met in this
+        /// call, or [`AdminOperationProposed`] when it stays pending.
+        ///
+        /// # Errors
+        /// Returns [`Error::MultisigNotConfigured`] if no signers are set,
+        /// [`Error::NotAdminSigner`] if `proposer` is not a signer, or
+        /// [`Error::AdminOpIdOverflow`] if the operation id counter overflows.
+        pub fn propose_admin_op(
+            env: Env,
+            proposer: Address,
+            operation: AdminOperation,
+        ) -> Result<u64, Error> {
+            proposer.require_auth();
+            if !Self::multisig_configured(&env) {
+                return Err(Error::MultisigNotConfigured);
+            }
+            Self::require_admin_signer(&env, &proposer)?;
+
+            let op_id = Self::read_next_admin_op_id(&env)?;
+            let next_id = op_id.checked_add(1).ok_or(Error::AdminOpIdOverflow)?;
+            env.storage()
+                .instance()
+                .set(&DataKey::NextAdminOpId, &next_id);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+
+            let threshold = Self::read_admin_threshold(&env);
+            if threshold <= 1 {
+                Self::execute_admin_operation(&env, &proposer, operation)?;
+                AdminOperationExecuted {
+                    executor: proposer,
+                    op_id,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(&env);
+            } else {
+                let mut approvals = Vec::new(&env);
+                approvals.push_back(proposer.clone());
+                let pending = PendingOperation {
+                    id: op_id,
+                    proposer: proposer.clone(),
+                    operation: operation.clone(),
+                    approvals,
+                };
+                Self::write_pending_admin_op(&env, &pending);
+                AdminOperationProposed {
+                    proposer,
+                    op_id,
+                    operation,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(&env);
+            }
+            Ok(op_id)
+        }
+
+        /// Approve a pending admin operation (#478).
+        ///
+        /// Each configured signer may approve once. When the distinct approval
+        /// count reaches the configured threshold, the operation executes and
+        /// the pending record is removed; otherwise the approval is stored and
+        /// the operation remains pending.
+        ///
+        /// # Auth
+        /// Requires authorization from `approver`.
+        ///
+        /// # Events
+        /// Emits [`AdminOperationExecuted`] when this approval meets the
+        /// threshold, or [`AdminOperationApproved`] otherwise.
+        ///
+        /// # Errors
+        /// Returns [`Error::MultisigNotConfigured`] if no signers are set,
+        /// [`Error::NotAdminSigner`] if `approver` is not a signer,
+        /// [`Error::PendingAdminOpNotFound`] if no pending operation has that
+        /// id, or [`Error::AdminOpAlreadyApproved`] if `approver` already
+        /// approved it.
+        pub fn approve_admin_op(
+            env: Env,
+            approver: Address,
+            op_id: u64,
+        ) -> Result<(), Error> {
+            approver.require_auth();
+            if !Self::multisig_configured(&env) {
+                return Err(Error::MultisigNotConfigured);
+            }
+            Self::require_admin_signer(&env, &approver)?;
+
+            let key = DataKey::PendingAdminOp(op_id);
+            let mut pending: PendingOperation =
+                load_or_err(&env, &key, Error::PendingAdminOpNotFound)?;
+            for existing in pending.approvals.iter() {
+                if existing == approver {
+                    return Err(Error::AdminOpAlreadyApproved);
+                }
+            }
+            pending.approvals.push_back(approver.clone());
+            let approvals_count = pending.approvals.len();
+
+            if approvals_count >= Self::read_admin_threshold(&env) {
+                env.storage().persistent().remove(&key);
+                Self::execute_admin_operation(&env, &approver, pending.operation)?;
+                AdminOperationExecuted {
+                    executor: approver,
+                    op_id,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(&env);
+            } else {
+                env.storage().persistent().set(&key, &pending);
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+                AdminOperationApproved {
+                    approver,
+                    op_id,
+                    approvals: approvals_count,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(&env);
+            }
+            Ok(())
+        }
+
+        /// Read a pending admin operation by id (#478), or `None` if it has
+        /// executed or never existed.
+        pub fn pending_admin_op(env: Env, op_id: u64) -> Option<PendingOperation> {
+            env.storage()
+                .persistent()
+                .get(&DataKey::PendingAdminOp(op_id))
+        }
+
+        /// The id the next proposed admin operation will receive (#478).
+        pub fn next_admin_op_id(env: Env) -> Result<u64, Error> {
+            Self::read_next_admin_op_id(&env)
         }
 
         /// Propose handing the admin role to `new_admin` (#238).
@@ -4577,6 +4865,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -4585,6 +4874,7 @@ mod contract {
                 merchant,
                 discount_bps,
                 discount_charges,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -4665,6 +4955,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -4673,6 +4964,7 @@ mod contract {
                 merchant: mandate.merchant.clone(),
                 subscriber: mandate.subscriber.clone(),
                 past_due_since: now,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -4685,6 +4977,7 @@ mod contract {
                     past_due_since: now,
                     grace_period_secs,
                     expires_at: now.saturating_add(grace_period_secs),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -4769,6 +5062,7 @@ mod contract {
                 mandate_id,
                 merchant,
                 amount,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -4787,6 +5081,244 @@ mod contract {
     }
 
     impl Subscription {
+        /// Read a plan's early termination terms (#475), falling back to zero
+        /// terms when an older registry does not expose the view.
+        fn read_plan_early_termination(
+            env: &Env,
+            registry: &Address,
+            plan_id: u64,
+        ) -> EarlyTerminationTerms {
+            match PlanRegistryClient::new(env, registry).try_plan_early_termination(&plan_id) {
+                Ok(Ok(terms)) => terms,
+                _ => EarlyTerminationTerms {
+                    fee_amount: 0,
+                    minimum_periods: 0,
+                },
+            }
+        }
+
+        /// Debit and announce an early termination fee when a mandate cancels
+        /// before completing its minimum commitment (#475). Does nothing when
+        /// the mandate has met the commitment or no fee is configured.
+        fn charge_early_termination_fee(env: &Env, mandate: &Mandate) -> Result<(), Error> {
+            let fee: i128 = env
+                .storage()
+                .persistent()
+                .get(&DataKey::MandateEarlyTerminationFee(mandate.id))
+                .unwrap_or(0);
+            if mandate.charges_made >= mandate.minimum_commitment || fee <= 0 {
+                return Ok(());
+            }
+
+            let vault_addr: Address = Self::cfg_address(env, DataKey::Vault)?;
+            if VaultClient::new(env, &vault_addr)
+                .try_debit_mandate(
+                    &mandate.subscriber,
+                    &mandate.token,
+                    &mandate.id,
+                    &mandate.payout,
+                    &fee,
+                )
+                .is_err()
+            {
+                return Err(Error::VaultCallFailed);
+            }
+
+            EarlyTerminationCharged {
+                mandate_id: mandate.id,
+                subscriber: mandate.subscriber.clone(),
+                merchant: mandate.merchant.clone(),
+                token: mandate.token.clone(),
+                amount: fee,
+                minimum_periods: mandate.minimum_commitment,
+                charges_made: mandate.charges_made,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(env);
+            Ok(())
+        }
+
+        /// Apply a protocol fee change after authorization or multisig
+        /// approval has been established (#478).
+        fn apply_set_fee_bps(
+            env: &Env,
+            _admin: Address,
+            new_fee_bps: u32,
+        ) -> Result<(), Error> {
+            if new_fee_bps > MAX_FEE_BPS {
+                return Err(Error::FeeTooHigh);
+            }
+            let old_fee_bps: u32 =
+                load_instance_or_err(env, &DataKey::FeeBps, Error::NotInitialized)?;
+            env.storage().instance().set(&DataKey::FeeBps, &new_fee_bps);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            FeeActivated {
+                old_fee_bps,
+                new_fee_bps,
+                effective_at: u64::from(env.ledger().sequence()),
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(env);
+            Ok(())
+        }
+
+        /// Apply a protocol pause change after authorization or multisig
+        /// approval has been established (#478).
+        fn apply_set_protocol_paused(
+            env: &Env,
+            admin: Address,
+            paused: bool,
+        ) -> Result<(), Error> {
+            let current = Self::protocol_paused(env.clone());
+            if current != paused {
+                env.storage()
+                    .instance()
+                    .set(&DataKey::ProtocolPaused, &paused);
+                ProtocolPauseChanged {
+                    admin,
+                    paused,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(env);
+            }
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            Ok(())
+        }
+
+        /// Apply a wasm upgrade after authorization or multisig approval has
+        /// been established (#158, #478).
+        fn apply_upgrade_wasm(
+            env: &Env,
+            admin: Address,
+            new_wasm_hash: BytesN<32>,
+        ) -> Result<(), Error> {
+            env.deployer()
+                .update_current_contract(ContractExecutable::Wasm(new_wasm_hash.clone()));
+            ContractUpgraded {
+                admin,
+                new_wasm_hash: new_wasm_hash.clone(),
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(env);
+            Self::record_upgrade(env, new_wasm_hash);
+            Ok(())
+        }
+
+        /// Whether an admin multisig signer set is configured (#478). While
+        /// it is absent, the classic single-admin path stays in force.
+        fn multisig_configured(env: &Env) -> bool {
+            env.storage().instance().has(&DataKey::AdminSigners)
+        }
+
+        fn read_admin_threshold(env: &Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::AdminThreshold)
+                .unwrap_or(0)
+        }
+
+        fn require_admin_signer(env: &Env, signer: &Address) -> Result<(), Error> {
+            let signers: Vec<Address> = env
+                .storage()
+                .instance()
+                .get(&DataKey::AdminSigners)
+                .unwrap_or_else(|| Vec::new(env));
+            for configured in signers.iter() {
+                if configured == *signer {
+                    return Ok(());
+                }
+            }
+            Err(Error::NotAdminSigner)
+        }
+
+        fn validate_admin_signers(
+            env: &Env,
+            signers: &Vec<Address>,
+            threshold: u32,
+        ) -> Result<(), Error> {
+            let len = signers.len();
+            if len == 0 || len > MAX_ADMIN_SIGNERS {
+                return Err(Error::InvalidAdminSigners);
+            }
+            if threshold == 0 || threshold > len {
+                return Err(Error::InvalidAdminThreshold);
+            }
+            for i in 0..len {
+                let signer = signers.get_unchecked(i);
+                if signer == env.current_contract_address() {
+                    return Err(Error::InvalidAddress);
+                }
+                for j in (i + 1)..len {
+                    if signers.get_unchecked(j) == signer {
+                        return Err(Error::InvalidAdminSigners);
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        fn store_admin_signers(env: &Env, signers: &Vec<Address>, threshold: u32) {
+            env.storage()
+                .instance()
+                .set(&DataKey::AdminSigners, signers);
+            env.storage()
+                .instance()
+                .set(&DataKey::AdminThreshold, &threshold);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+        }
+
+        fn read_next_admin_op_id(env: &Env) -> Result<u64, Error> {
+            Ok(env
+                .storage()
+                .instance()
+                .get(&DataKey::NextAdminOpId)
+                .unwrap_or(1u64))
+        }
+
+        fn write_pending_admin_op(env: &Env, pending: &PendingOperation) {
+            let key = DataKey::PendingAdminOp(pending.id);
+            env.storage().persistent().set(&key, pending);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+        }
+
+        fn execute_admin_operation(
+            env: &Env,
+            executor: &Address,
+            operation: AdminOperation,
+        ) -> Result<(), Error> {
+            match operation {
+                AdminOperation::SetFeeBps(new_fee_bps) => {
+                    Self::apply_set_fee_bps(env, executor.clone(), new_fee_bps)
+                }
+                AdminOperation::SetProtocolPaused(paused) => {
+                    Self::apply_set_protocol_paused(env, executor.clone(), paused)
+                }
+                AdminOperation::UpgradeWasm(new_wasm_hash) => {
+                    Self::apply_upgrade_wasm(env, executor.clone(), new_wasm_hash)
+                }
+                AdminOperation::SetAdminSigners(signers, threshold) => {
+                    Self::validate_admin_signers(env, &signers, threshold)?;
+                    Self::store_admin_signers(env, &signers, threshold);
+                    AdminSignersSet {
+                        admin: executor.clone(),
+                        signers,
+                        threshold,
+                        version: EVENT_SCHEMA_VERSION,
+                    }
+                    .publish(env);
+                    Ok(())
+                }
+            }
+        }
+
         /// Everything `upgrade` checks about the mandate and its target plan,
         /// plus the prorated debit. Shared with `quote_upgrade` so a quote can
         /// never disagree with what `upgrade` charges (#427).
@@ -5009,6 +5541,7 @@ mod contract {
                     subscriber: mandate.subscriber,
                     plan_id,
                     reason: Symbol::new(env, CANCELLED_PLAN_DELETED),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }
@@ -5182,9 +5715,9 @@ mod contract {
                     .instance()
                     .set(&DataKey::MandateCreationPaused, &paused);
                 if paused {
-                    ProtocolPaused { admin }.publish(env);
+                    ProtocolPaused { admin, version: EVENT_SCHEMA_VERSION }.publish(env);
                 } else {
-                    ProtocolUnpaused { admin }.publish(env);
+                    ProtocolUnpaused { admin, version: EVENT_SCHEMA_VERSION }.publish(env);
                 }
             }
             Self::bump_instance(env);
@@ -5219,6 +5752,7 @@ mod contract {
                 old_fee_bps: current,
                 new_fee_bps: pending.fee_bps,
                 effective_at: pending.effective_at,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
             Ok(pending.fee_bps)
@@ -5370,6 +5904,7 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate: mandate.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -5377,6 +5912,7 @@ mod contract {
                 mandate_id,
                 subscriber: mandate.subscriber.clone(),
                 past_due_since,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -5385,6 +5921,7 @@ mod contract {
                 subscriber: mandate.subscriber,
                 charges_made: mandate.charges_made,
                 reason: CANCEL_REASON_NONE,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -5585,12 +6122,14 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
             MandateTransferred {
                 mandate_id,
                 old_subscriber,
                 new_subscriber,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
             Ok(())
@@ -5789,6 +6328,7 @@ mod contract {
                 token: token.clone(),
                 new_committed,
                 period,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
         }

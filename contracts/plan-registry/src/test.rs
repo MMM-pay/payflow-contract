@@ -6904,6 +6904,7 @@ fn partial_charge_setting_is_published_and_changeable() {
             merchant: merchant.clone(),
             plan_id: off,
             allow_partial_charge: true,
+            version: 1,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -6946,6 +6947,7 @@ fn delete_plan_removes_the_plan_and_reports_what_is_left() {
             merchant: merchant.clone(),
             plan_id: first,
             remaining: 7,
+            version: 1,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -7008,6 +7010,7 @@ fn soft_delete_plan_keeps_the_plan_readable_and_records_the_reason() {
             merchant: merchant.clone(),
             plan_id: id,
             reason: reason.clone(),
+            version: 1,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -7835,6 +7838,7 @@ fn set_plan_expiry_stores_moves_and_clears_the_expiry() {
             merchant: merchant.clone(),
             plan_id: id,
             expiry_ledger: Some(expiry),
+            version: 1,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -7851,6 +7855,7 @@ fn set_plan_expiry_stores_moves_and_clears_the_expiry() {
             merchant: merchant.clone(),
             plan_id: id,
             expiry_ledger: None,
+            version: 1,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -7942,6 +7947,7 @@ fn plan_expired_is_emitted_once_on_the_first_get_plan_after_expiry() {
             merchant: merchant.clone(),
             plan_id: id,
             expiry_ledger: expiry,
+            version: 1,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -7962,6 +7968,7 @@ fn plan_expired_is_emitted_once_on_the_first_get_plan_after_expiry() {
             merchant: merchant.clone(),
             plan_id: id,
             expiry_ledger: later,
+            version: 1,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -7986,6 +7993,7 @@ fn clearing_an_expiry_after_it_passes_announces_nothing() {
             merchant: merchant.clone(),
             plan_id: id,
             expiry_ledger: None,
+            version: 1,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -8019,6 +8027,7 @@ fn set_plan_metadata_stores_updates_and_emits_the_hashes() {
             name_hash: metadata.name_hash.clone(),
             description_hash: metadata.description_hash.clone(),
             image_hash: metadata.image_hash.clone(),
+            version: 1,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -8288,11 +8297,13 @@ fn create_plans_stores_trial_and_setup_fee_and_emits_them() {
                 retry_window_ledgers: None,
                 trial_period_secs: 604_800,
                 setup_fee: 2_500,
+                version: 1,
             }
             .to_xdr(&env, &client.address),
             PlansCreated {
                 merchant,
                 plan_ids: ids,
+                version: 1,
             }
             .to_xdr(&env, &client.address),
         ]
@@ -8362,6 +8373,7 @@ fn set_plan_trial_period_updates_the_plan_and_emits_an_event() {
             merchant: merchant.clone(),
             plan_id: id,
             trial_period_secs: 86_400,
+            version: 1,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -8438,6 +8450,7 @@ fn set_plan_setup_fee_updates_the_plan_and_emits_an_event() {
             merchant: merchant.clone(),
             plan_id: id,
             setup_fee: 4_000,
+            version: 1,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -8513,6 +8526,7 @@ fn set_plan_fee_bps_changes_only_the_override_and_emits_an_event() {
                 merchant: merchant.clone(),
                 plan_id: id,
                 fee_bps: fee,
+                version: 1,
             }
             .to_xdr(&env, &client.address)]
         );
@@ -8585,6 +8599,7 @@ fn create_plans_can_publish_a_plan_with_a_fee_override() {
             merchant: merchant.clone(),
             plan_id,
             fee_bps: Some(250),
+            version: 1,
         }
         .to_xdr(&env, &client.address)
     ));
@@ -8630,6 +8645,7 @@ fn set_plan_max_subscribers_changes_only_the_cap_and_emits_an_event() {
                 merchant: merchant.clone(),
                 plan_id: id,
                 max_subscribers: cap,
+                version: 1,
             }
             .to_xdr(&env, &client.address)]
         );
@@ -8785,6 +8801,7 @@ fn an_admin_template_carries_its_terms_into_the_plan() {
         description: description.clone(),
         period: 7 * DAY,
         keeper_bps: 50,
+        version: 1,
     };
     assert_eq!(
         env.events().all().events().last().unwrap(),
@@ -8976,6 +8993,7 @@ const REGISTRY_PERMISSIONLESS: &[&str] = &[
     "next_plan_id",
     "plan_charge_terms",
     "plan_charges_paused",
+    "plan_early_termination",
     "plan_grace_period",
     "plan_minimum_commitment",
     "plan_paused",
@@ -9000,6 +9018,10 @@ const REGISTRY_PERMISSIONLESS: &[&str] = &[
     "plan_metadata",
     "plan_tombstone",        // view (#218)
     "estimate_storage_cost", // pure view (#487)
+    "admin_signers",
+    "admin_threshold",
+    "pending_admin_op",
+    "next_admin_op_id",
 ];
 
 /// Every `pub fn` inside the `#[contractimpl]` block, minus the
@@ -9287,6 +9309,25 @@ fn every_mutating_entry_point_rejects_an_unauthenticated_call() {
     rejected!(
         "accept_merchant_owner",
         client.try_accept_merchant_owner(&merchant, &stranger, &0, &10)
+    );
+    rejected!(
+        "set_plan_early_termination",
+        client.try_set_plan_early_termination(&merchant, &plan_id, &100, &1)
+    );
+    rejected!(
+        "configure_admin_signers",
+        client.try_configure_admin_signers(&soroban_sdk::vec![&env, stranger.clone()], &1)
+    );
+    rejected!(
+        "propose_admin_op",
+        client.try_propose_admin_op(
+            &stranger,
+            &AdminOperation::SetAdminSigners(soroban_sdk::vec![&env, stranger.clone()], 1)
+        )
+    );
+    rejected!(
+        "approve_admin_op",
+        client.try_approve_admin_op(&stranger, &1)
     );
 
     assert_sweep_matches_source(
@@ -9891,6 +9932,7 @@ fn set_plan_activation_ledger_schedules_moves_and_clears() {
             merchant: merchant.clone(),
             plan_id: id,
             activation_ledger: Some(activation),
+            version: 1,
         }
         .to_xdr(&env, &client.address)]
     );
@@ -9966,4 +10008,130 @@ fn set_plan_activation_ledger_requires_merchant_auth() {
         .is_err());
     env.mock_all_auths();
     assert_eq!(client.plan_activation_ledger(&id), None);
+}
+
+// ---------------------------------------------------------------------------
+// #475 early termination terms and #478 admin multisig
+// ---------------------------------------------------------------------------
+
+fn create_plan_for_terms(env: &Env, client: &PlanRegistryClient<'_>, merchant: &Address) -> u64 {
+    let token = Address::generate(env);
+    client.create_plan(
+        merchant,
+        &soroban_sdk::vec![env, token.clone()],
+        &1_000,
+        &2_592_000,
+        &String::from_str(env, "Terms Plan"),
+        &String::from_str(env, ""),
+        &0,
+        &Symbol::new(env, ""),
+        &String::from_str(env, ""),
+        &0u64,
+        &0u32,
+        &None::<Address>,
+        &0u32,
+        &None::<u32>,
+    )
+}
+
+#[test]
+fn plan_early_termination_defaults_to_zero_and_round_trips() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = create_plan_for_terms(&env, &client, &merchant);
+
+    let defaults = client.plan_early_termination(&id);
+    assert_eq!(defaults.fee_amount, 0);
+    assert_eq!(defaults.minimum_periods, 0);
+
+    client.set_plan_early_termination(&merchant, &id, &2_500, &3);
+    let terms = client.plan_early_termination(&id);
+    assert_eq!(terms.fee_amount, 2_500);
+    assert_eq!(terms.minimum_periods, 3);
+
+    assert_eq!(
+        client.try_set_plan_early_termination(&merchant, &id, &-1, &1),
+        Err(Ok(Error::InvalidAmount))
+    );
+}
+
+#[test]
+fn set_plan_early_termination_requires_merchant_auth() {
+    let (env, client, _) = setup();
+    let merchant = Address::generate(&env);
+    let id = create_plan_for_terms(&env, &client, &merchant);
+    env.set_auths(&[]);
+    assert!(client
+        .try_set_plan_early_termination(&merchant, &id, &100, &1)
+        .is_err());
+}
+
+#[test]
+fn configure_admin_signers_requires_admin_auth() {
+    let (env, client, _) = setup();
+    let signers = soroban_sdk::vec![&env, Address::generate(&env)];
+    env.set_auths(&[]);
+    assert!(client.try_configure_admin_signers(&signers, &1).is_err());
+    assert_eq!(client.admin_threshold(), 0);
+    assert_eq!(client.admin_signers().len(), 0);
+}
+
+#[test]
+fn propose_admin_op_requires_proposer_auth() {
+    let (env, client, _) = setup();
+    let s1 = Address::generate(&env);
+    let s2 = Address::generate(&env);
+    let signers = soroban_sdk::vec![&env, s1.clone(), s2.clone()];
+    client.configure_admin_signers(&signers, &2);
+
+    let op = AdminOperation::SetAdminSigners(
+        soroban_sdk::vec![&env, s1.clone(), s2.clone(), Address::generate(&env)],
+        1,
+    );
+    env.set_auths(&[]);
+    assert!(client.try_propose_admin_op(&s1, &op).is_err());
+    assert!(client.pending_admin_op(&1).is_none());
+}
+
+#[test]
+fn approve_admin_op_requires_approver_auth() {
+    let (env, client, _) = setup();
+    let s1 = Address::generate(&env);
+    let s2 = Address::generate(&env);
+    let signers = soroban_sdk::vec![&env, s1.clone(), s2.clone()];
+    client.configure_admin_signers(&signers, &2);
+    let op = AdminOperation::SetAdminSigners(
+        soroban_sdk::vec![&env, s1.clone(), s2.clone(), Address::generate(&env)],
+        1,
+    );
+    let op_id = client.propose_admin_op(&s1, &op);
+
+    env.set_auths(&[]);
+    assert!(client.try_approve_admin_op(&s2, &op_id).is_err());
+    assert_eq!(client.admin_threshold(), 2);
+}
+
+#[test]
+fn admin_multisig_executes_when_threshold_is_reached() {
+    let (env, client, _) = setup();
+    let s1 = Address::generate(&env);
+    let s2 = Address::generate(&env);
+    let s3 = Address::generate(&env);
+    client.configure_admin_signers(&soroban_sdk::vec![&env, s1.clone(), s2.clone()], &2);
+    assert_eq!(client.admin_threshold(), 2);
+    assert_eq!(client.admin_signers().len(), 2);
+
+    let op = AdminOperation::SetAdminSigners(
+        soroban_sdk::vec![&env, s1.clone(), s2.clone(), s3.clone()],
+        1,
+    );
+    let op_id = client.propose_admin_op(&s1, &op);
+    assert_eq!(op_id, 1);
+    assert!(client.pending_admin_op(&op_id).is_some());
+    assert_eq!(client.admin_threshold(), 2);
+
+    client.approve_admin_op(&s2, &op_id);
+    assert!(client.pending_admin_op(&op_id).is_none());
+    assert_eq!(client.admin_threshold(), 1);
+    assert_eq!(client.admin_signers().len(), 3);
 }

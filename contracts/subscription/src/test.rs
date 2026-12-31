@@ -5960,6 +5960,7 @@ fn charge_receipt_reports_split_and_remaining_vault_balance() {
         referral: 0,
         merchant_net,
         vault_balance_remaining: 100_000 - PRICE,
+        version: 1,
     }
     .to_xdr(&w.env, &w.sub_id);
     assert!(w.env.events().all().events().contains(&expected));
@@ -6002,6 +6003,7 @@ fn charge_receipt_accounts_for_referral_and_still_sums_to_gross() {
         referral,
         merchant_net,
         vault_balance_remaining: 100_000 - PRICE,
+        version: 1,
     }
     .to_xdr(&w.env, &w.sub_id);
     assert!(w.env.events().all().events().contains(&expected));
@@ -13125,6 +13127,7 @@ fn deleting_a_plan_cancels_its_open_mandates() {
             subscriber: subscriber.clone(),
             plan_id: plan,
             reason: Symbol::new(&w.env, "plan_deleted"),
+            version: 1,
         }
         .to_xdr(&w.env, &w.sub_id)
     };
@@ -13304,6 +13307,7 @@ fn partial_charge_bills_what_the_vault_holds_then_the_full_price() {
         token: w.token.clone(),
         amount_due: PRICE,
         amount_billed: 4_000,
+        version: 1,
     }
     .to_xdr(&w.env, &w.sub_id);
     assert!(w.env.events().all().events().contains(&event));
@@ -15207,11 +15211,13 @@ fn transfer_mandate_changes_only_the_owner_and_future_charges_follow() {
     let updated = MandateUpdated {
         mandate_id: id,
         mandate: expected.clone(),
+        version: 1,
     };
     let transferred = MandateTransferred {
         mandate_id: id,
         old_subscriber: old.clone(),
         new_subscriber: new.clone(),
+        version: 1,
     };
     assert_eq!(
         w.env.events().all().events(),
@@ -15622,6 +15628,7 @@ fn a_charge_reports_a_low_vault_balance() {
         user,
         token: w.token.clone(),
         deficit: PRICE,
+        version: 1,
     }
     .to_xdr(&w.env, &w.vault.address);
     let events = w.env.events().all();
@@ -15808,6 +15815,10 @@ const SUBSCRIPTION_PERMISSIONLESS: &[&str] = &[
     "mandate_spend_limit",
     "dispute_timeout",
     "mandate_dispute",
+    "admin_signers",
+    "admin_threshold",
+    "pending_admin_op",
+    "next_admin_op_id",
 ];
 
 /// Every `pub fn` inside the `#[contractimpl]` block, minus the
@@ -16044,6 +16055,21 @@ fn every_mutating_entry_point_rejects_an_unauthenticated_call() {
     rejected!(
         "set_dispute_timeout",
         w.sub.try_set_dispute_timeout(&stranger, &100)
+    );
+    rejected!(
+        "configure_admin_signers",
+        w.sub.try_configure_admin_signers(&soroban_sdk::vec![&w.env, stranger.clone()], &1)
+    );
+    rejected!(
+        "propose_admin_op",
+        w.sub.try_propose_admin_op(
+            &stranger,
+            &AdminOperation::SetAdminSigners(soroban_sdk::vec![&w.env, stranger.clone()], 1)
+        )
+    );
+    rejected!(
+        "approve_admin_op",
+        w.sub.try_approve_admin_op(&stranger, &1)
     );
 
     assert_sweep_matches_source(
@@ -17143,4 +17169,100 @@ fn set_dispute_timeout_rejects_zero_and_above_the_ceiling() {
         Err(Ok(Error::InvalidDisputeTimeout))
     );
     assert_eq!(w.sub.dispute_timeout(), DEFAULT_DISPUTE_TIMEOUT_LEDGERS);
+}
+
+// ---------------------------------------------------------------------------
+// #475 early termination fee and #478 admin multisig
+// ---------------------------------------------------------------------------
+
+#[test]
+fn early_termination_fee_is_charged_before_minimum_commitment() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_early_termination(&w.merchant, &plan_id, &1_500, &3);
+
+    let user = w.subscriber(100_000);
+    let id = w.sub.subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    let mandate = w.sub.get_mandate(&id);
+    assert_eq!(mandate.minimum_commitment, 3);
+
+    w.sub.cancel(&user, &id);
+    assert_eq!(w.vault.balance(&user, &w.token), 98_500);
+    assert_eq!(w.token_client.balance(&w.merchant), 1_500);
+}
+
+#[test]
+fn early_termination_fee_is_waived_after_minimum_commitment() {
+    let w = world();
+    let plan_id = w.plan();
+    w.registry
+        .set_plan_early_termination(&w.merchant, &plan_id, &1_500, &3);
+
+    let user = w.subscriber(100_000);
+    let id = w.sub.subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    for _ in 0..3 {
+        w.advance(MONTH);
+        w.sub.charge(&w.keeper, &id);
+    }
+    let before = w.vault.balance(&user, &w.token);
+    w.sub.cancel(&user, &id);
+    assert_eq!(w.vault.balance(&user, &w.token), before);
+}
+
+#[test]
+fn configure_admin_signers_requires_admin_auth() {
+    let w = world();
+    let signers = soroban_sdk::vec![&w.env, Address::generate(&w.env)];
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_configure_admin_signers(&signers, &1).is_err());
+    assert_eq!(w.sub.admin_threshold(), 0);
+}
+
+#[test]
+fn propose_admin_op_requires_proposer_auth() {
+    let w = world();
+    let s1 = Address::generate(&w.env);
+    let s2 = Address::generate(&w.env);
+    w.sub
+        .configure_admin_signers(&soroban_sdk::vec![&w.env, s1.clone(), s2.clone()], &2);
+    let op = AdminOperation::SetFeeBps(200);
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_propose_admin_op(&s1, &op).is_err());
+    assert!(w.sub.pending_admin_op(&1).is_none());
+}
+
+#[test]
+fn approve_admin_op_requires_approver_auth() {
+    let w = world();
+    let s1 = Address::generate(&w.env);
+    let s2 = Address::generate(&w.env);
+    w.sub
+        .configure_admin_signers(&soroban_sdk::vec![&w.env, s1.clone(), s2.clone()], &2);
+    let op_id = w.sub.propose_admin_op(&s1, &AdminOperation::SetFeeBps(200));
+    w.env.set_auths(&[]);
+    assert!(w.sub.try_approve_admin_op(&s2, &op_id).is_err());
+    assert_eq!(w.sub.fee_bps(), FEE_BPS);
+}
+
+#[test]
+fn admin_multisig_controls_fee_and_blocks_direct_calls() {
+    let w = world();
+    let s1 = Address::generate(&w.env);
+    let s2 = Address::generate(&w.env);
+    w.sub
+        .configure_admin_signers(&soroban_sdk::vec![&w.env, s1.clone(), s2.clone()], &2);
+
+    assert_eq!(
+        w.sub.try_set_fee_bps(&w.sub.admin(), &200, &u64::MAX),
+        Err(Ok(Error::MultisigRequired))
+    );
+    let op_id = w.sub.propose_admin_op(&s1, &AdminOperation::SetFeeBps(200));
+    assert_eq!(op_id, 1);
+    assert!(w.sub.pending_admin_op(&op_id).is_some());
+    assert_eq!(w.sub.fee_bps(), FEE_BPS);
+
+    w.sub.approve_admin_op(&s2, &op_id);
+    assert_eq!(w.sub.fee_bps(), 200);
+    assert!(w.sub.pending_admin_op(&op_id).is_none());
 }

@@ -1,5 +1,9 @@
 //! Events emitted by the plan registry contract.
+//!
+//! Every event carries `version`, the schema version described in
+//! `docs/event-versioning.md` (#482).
 
+use crate::types::AdminOperation;
 use soroban_sdk::{contractevent, Address, BytesN, String, Symbol, Vec};
 
 /// Emitted when a merchant publishes a new plan.
@@ -48,6 +52,8 @@ pub struct PlanCreated {
     pub trial_period_secs: u64,
     /// One-time setup fee added to the first charge (#217). `0` means none.
     pub setup_fee: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a new version of an existing plan is created.
@@ -76,6 +82,8 @@ pub struct PlansCreated {
     pub merchant: Address,
     /// IDs of the created plans, in request order.
     pub plan_ids: Vec<u64>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a plan's current owner proposes transferring it to a new owner.
@@ -88,6 +96,8 @@ pub struct PlanOwnershipProposed {
     #[topic]
     pub plan_id: u64,
     pub new_owner: Address,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the proposed owner accepts and the plan becomes theirs. The
@@ -100,6 +110,8 @@ pub struct PlanTransferred {
     #[topic]
     pub plan_id: u64,
     pub new_owner: Address,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant proposes transferring their entire catalogue to a
@@ -114,6 +126,8 @@ pub struct MerchantOwnershipProposed {
     /// Proposed new owner of all of `merchant`'s plans.
     #[topic]
     pub new_owner: Address,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a plan is transferred as part of a catalogue ownership
@@ -129,6 +143,8 @@ pub struct MerchantPlanTransferred {
     pub plan_id: u64,
     /// New owner of the plan.
     pub new_owner: Address,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant activates or deactivates a plan.
@@ -143,6 +159,8 @@ pub struct PlanStatusChanged {
     pub plan_id: u64,
     /// Whether the plan is active and accepting new subscriptions.
     pub active: bool,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant pauses or resumes charging for one plan (#315).
@@ -159,6 +177,8 @@ pub struct PlanChargesPausedChanged {
     pub plan_id: u64,
     /// Whether charging is now paused (`true`) or resumed (`false`).
     pub paused: bool,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant changes a plan's grace window (#312). Only new
@@ -174,6 +194,8 @@ pub struct PlanGracePeriodSet {
     pub plan_id: u64,
     /// Grace window in seconds. `0` disables the grace view.
     pub grace_period_secs: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant points a plan at the plan that replaces it, if any.
@@ -188,6 +210,8 @@ pub struct PlanSuccessorSet {
     pub plan_id: u64,
     /// ID of the successor replacement plan.
     pub successor_id: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant sets or updates its self-declared profile. The
@@ -202,6 +226,8 @@ pub struct ProfileUpdated {
     pub name: String,
     /// Website or terms URL of the merchant.
     pub url: String,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant renames a plan.
@@ -213,6 +239,8 @@ pub struct PlanRenamed {
     #[topic]
     pub plan_id: u64,
     pub name: String,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant sets or replaces a plan's category tags (#434),
@@ -229,6 +257,8 @@ pub struct PlanCategoriesSet {
     pub plan_id: u64,
     /// The plan's complete new tag list.
     pub categories: Vec<String>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant sets or replaces a plan's discovery tags through
@@ -245,6 +275,8 @@ pub struct PlanTagsSet {
     pub plan_id: u64,
     /// The plan's complete new tag list.
     pub tags: Vec<String>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant changes how many ledgers before a charge falls due
@@ -260,6 +292,8 @@ pub struct PlanPreChargeNoticeSet {
     pub plan_id: u64,
     /// New notice window in ledgers (about 5 seconds each).
     pub pre_charge_notice_ledgers: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a plan's minimum commitment is changed.
@@ -271,6 +305,8 @@ pub struct PlanMinimumCommitmentSet {
     #[topic]
     pub plan_id: u64,
     pub minimum_periods: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the admin replaces this contract's wasm. Persistent state is
@@ -281,6 +317,91 @@ pub struct ContractUpgraded {
     #[topic]
     pub admin: Address,
     pub new_wasm_hash: BytesN<32>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when a merchant configures a plan's early termination fee and
+/// minimum commitment periods (#475).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlanEarlyTerminationSet {
+    /// Merchant owning the plan.
+    #[topic]
+    pub merchant: Address,
+    /// Plan whose early termination terms changed.
+    #[topic]
+    pub plan_id: u64,
+    /// Fee charged when a subscriber cancels before the commitment completes.
+    pub fee_amount: i128,
+    /// Billing periods required before cancellation is free.
+    pub minimum_periods: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when the admin configures the admin multisig signer set and
+/// threshold (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminSignersSet {
+    /// Admin that configured the signer set.
+    #[topic]
+    pub admin: Address,
+    /// Signer addresses that may propose and approve operations.
+    pub signers: Vec<Address>,
+    /// Number of distinct approvals required to execute an operation.
+    pub threshold: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when a signer proposes a critical admin operation (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminOperationProposed {
+    /// Signer that proposed the operation.
+    #[topic]
+    pub proposer: Address,
+    /// Pending operation identifier.
+    #[topic]
+    pub op_id: u64,
+    /// Operation awaiting approvals.
+    pub operation: AdminOperation,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when another signer approves a pending admin operation, before the
+/// threshold is met (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminOperationApproved {
+    /// Signer that approved the operation.
+    #[topic]
+    pub approver: Address,
+    /// Pending operation identifier.
+    #[topic]
+    pub op_id: u64,
+    /// Number of distinct approvals recorded so far.
+    pub approvals: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when a pending admin operation reaches the threshold and executes
+/// (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminOperationExecuted {
+    /// Signer whose approval completed the threshold and executed it.
+    #[topic]
+    pub executor: Address,
+    /// Executed operation identifier.
+    #[topic]
+    pub op_id: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant allows or forbids partial charges on a plan (#429).
@@ -295,6 +416,8 @@ pub struct PlanPartialChargeSet {
     pub plan_id: u64,
     /// Whether a charge may settle for less than the full price.
     pub allow_partial_charge: bool,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant permanently deletes a plan (#428). The subscription
@@ -311,6 +434,8 @@ pub struct PlanDeleted {
     /// Mandate index positions not yet scanned for cancellation; 0 means every
     /// mandate on the plan is cancelled.
     pub remaining: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant schedules, moves or clears the ledger at which a
@@ -328,6 +453,8 @@ pub struct PlanActivationSet {
     /// Ledger sequence from which the plan accepts new subscribers, or
     /// `None` when the schedule was cleared.
     pub activation_ledger: Option<u32>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant sets, moves or clears a plan's expiry ledger
@@ -344,6 +471,8 @@ pub struct PlanExpirySet {
     /// Ledger sequence at which the plan stops accepting new subscribers,
     /// or `None` when the expiry was cleared.
     pub expiry_ledger: Option<u32>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted once, on the first successful `get_plan` at or after a plan's
@@ -363,6 +492,8 @@ pub struct PlanExpired {
     pub plan_id: u64,
     /// Ledger sequence at which the plan stopped accepting new subscribers.
     pub expiry_ledger: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant publishes or replaces a plan's metadata hashes
@@ -383,6 +514,8 @@ pub struct PlanMetadataUpdated {
     pub description_hash: Option<BytesN<32>>,
     /// SHA-256 of the plan's image, if published.
     pub image_hash: Option<BytesN<32>>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant changes a plan's free trial length (#217). Only
@@ -398,6 +531,8 @@ pub struct PlanTrialPeriodSet {
     pub plan_id: u64,
     /// New free trial length in seconds. `0` disables the trial.
     pub trial_period_secs: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant changes a plan's one-time setup fee (#217). Only
@@ -413,6 +548,8 @@ pub struct PlanSetupFeeSet {
     pub plan_id: u64,
     /// New one-time setup fee in the token's smallest unit. `0` disables it.
     pub setup_fee: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant soft-deletes a plan (#218): the plan stops taking
@@ -429,6 +566,8 @@ pub struct PlanSoftDeleted {
     pub plan_id: u64,
     /// Merchant-supplied reason for retiring the plan.
     pub reason: String,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant sets, changes or clears a plan's protocol fee
@@ -447,6 +586,8 @@ pub struct PlanFeeBpsSet {
     /// New override in basis points, at most `MAX_FEE_BPS`, or `None` when the
     /// override was cleared.
     pub fee_bps: Option<u32>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant sets, changes or removes a plan's seat cap (#214).
@@ -463,6 +604,8 @@ pub struct PlanMaxSubscribersSet {
     pub plan_id: u64,
     /// Most mandates that may be open at once. `0` means unlimited.
     pub max_subscribers: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a plan template is created (#470), including the monthly,
@@ -485,4 +628,6 @@ pub struct PlanTemplateCreated {
     pub period: u64,
     /// Keeper tip in basis points of the merchant share.
     pub keeper_bps: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }

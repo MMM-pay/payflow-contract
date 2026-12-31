@@ -150,6 +150,29 @@ pub enum Error {
     /// sweep refuses rather than taking a meaningful balance, so a caller
     /// sweeping leftovers cannot accidentally exit a funded vault.
     BalanceAboveDustThreshold = 246,
+    /// The caller is not the stored spending delegate for the vault owner
+    /// (#476).
+    NotDelegate = 247,
+    /// A critical admin operation was called directly while an admin multisig
+    /// is configured (#478). Propose and approve it instead.
+    MultisigRequired = 248,
+    /// A multisig operation was proposed before any admin signers were
+    /// configured (#478).
+    MultisigNotConfigured = 249,
+    /// The caller is not in the configured admin signer set (#478).
+    NotAdminSigner = 250,
+    /// The admin multisig threshold is zero or larger than the signer set
+    /// (#478).
+    InvalidAdminThreshold = 251,
+    /// The admin signer set is empty, too large, or contains duplicates
+    /// (#478).
+    InvalidAdminSigners = 252,
+    /// No pending admin operation exists for the given ID (#478).
+    PendingAdminOpNotFound = 253,
+    /// This signer has already approved the pending admin operation (#478).
+    AdminOpAlreadyApproved = 254,
+    /// The pending admin operation ID counter would overflow `u64` (#478).
+    AdminOpIdOverflow = 255,
 }
 
 impl From<Error> for ErrorCode {

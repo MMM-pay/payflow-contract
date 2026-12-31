@@ -98,22 +98,24 @@ mod test_zero_address;
 
 pub use error::Error;
 pub use events::{
+    AdminOperationApproved, AdminOperationExecuted, AdminOperationProposed, AdminSignersSet,
     ContractUpgraded, MerchantOwnershipProposed, MerchantPlanTransferred, PlanActivationSet,
-    PlanCategoriesSet, PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanExpired,
-    PlanExpirySet, PlanFeeBpsSet, PlanGracePeriodSet, PlanMaxSubscribersSet, PlanMetadataUpdated,
-    PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPartialChargeSet, PlanPreChargeNoticeSet,
-    PlanRenamed, PlanSetupFeeSet, PlanSoftDeleted, PlanStatusChanged, PlanSuccessorSet,
-    PlanTagsSet, PlanTemplateCreated, PlanTransferred, PlanTrialPeriodSet, PlansCreated,
-    ProfileUpdated,
+    PlanCategoriesSet, PlanChargesPausedChanged, PlanCreated, PlanDeleted, PlanEarlyTerminationSet,
+    PlanExpired, PlanExpirySet, PlanFeeBpsSet, PlanGracePeriodSet, PlanMaxSubscribersSet,
+    PlanMetadataUpdated, PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanPartialChargeSet,
+    PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet, PlanSoftDeleted, PlanStatusChanged,
+    PlanSuccessorSet, PlanTagsSet, PlanTemplateCreated, PlanTransferred, PlanTrialPeriodSet,
+    PlansCreated, ProfileUpdated,
 };
 pub use interfaces::SubscriptionContractClient;
 pub use payflow_shared::ContractHealth;
 pub use types::{
-    DataKey, Plan, PlanChargeTerms, PlanCore, PlanListing, PlanMeta, PlanMetadata, PlanParams,
-    PlanTemplate, PlanTombstone, Profile, UpgradeRecord,
+    AdminOperation, DataKey, EarlyTerminationTerms, PendingOperation, Plan, PlanChargeTerms,
+    PlanCore, PlanListing, PlanMeta, PlanMetadata, PlanParams, PlanTemplate, PlanTombstone,
+    Profile, UpgradeRecord,
 };
 
-use payflow_shared::{MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
+use payflow_shared::{EVENT_SCHEMA_VERSION, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_REFERRAL_BPS};
 use soroban_sdk::{
     contract, contractimpl, Address, BytesN, ContractExecutable, Env, String, Symbol, Vec,
 };
@@ -173,6 +175,10 @@ pub const MAX_ACCEPTED_TOKENS: u32 = 10;
 /// dust charges that cost more in fees than they transfer.
 pub const MIN_CHARGE_AMOUNT: i128 = payflow_shared::MIN_CHARGE_AMOUNT;
 
+/// Largest admin multisig signer set accepted by `configure_admin_signers`
+/// (#478). Bounds instance-storage size and approval iteration cost.
+pub const MAX_ADMIN_SIGNERS: u32 = 20;
+
 /// Longest pre-charge notice window, in ledgers: 30 days at about 5 seconds
 /// a ledger (#437). Longer than any sensible reminder, short enough that a
 /// notice always refers to the next charge rather than one far in the future.
@@ -195,21 +201,24 @@ pub const TEMPLATE_ANNUAL: u64 = 3;
 #[allow(missing_docs)]
 mod contract {
     use super::{
-        contract, contractimpl, Address, BytesN, ContractExecutable, ContractHealth,
-        ContractUpgraded, DataKey, Env, Error, MerchantOwnershipProposed, MerchantPlanTransferred,
-        Plan, PlanActivationSet, PlanCategoriesSet, PlanChargeTerms, PlanChargesPausedChanged,
-        PlanCore, PlanCreated, PlanDeleted, PlanExpired, PlanExpirySet, PlanFeeBpsSet,
-        PlanGracePeriodSet, PlanListing, PlanMaxSubscribersSet, PlanMeta, PlanMetadata,
-        PlanMetadataUpdated, PlanMinimumCommitmentSet, PlanOwnershipProposed, PlanParams,
-        PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet,
+        contract, contractimpl, Address, AdminOperation, AdminOperationApproved,
+        AdminOperationExecuted, AdminOperationProposed, AdminSignersSet, BytesN,
+        ContractExecutable, ContractHealth, ContractUpgraded, DataKey, EarlyTerminationTerms,
+        Env, Error, MerchantOwnershipProposed, MerchantPlanTransferred, PendingOperation, Plan,
+        PlanActivationSet, PlanCategoriesSet, PlanChargeTerms, PlanChargesPausedChanged, PlanCore,
+        PlanCreated, PlanDeleted, PlanEarlyTerminationSet, PlanExpired, PlanExpirySet,
+        PlanFeeBpsSet, PlanGracePeriodSet, PlanListing, PlanMaxSubscribersSet, PlanMeta,
+        PlanMetadata, PlanMetadataUpdated, PlanMinimumCommitmentSet, PlanOwnershipProposed,
+        PlanParams, PlanPartialChargeSet, PlanPreChargeNoticeSet, PlanRenamed, PlanSetupFeeSet,
         PlanSoftDeleted, PlanStatusChanged, PlanSuccessorSet, PlanTagsSet, PlanTemplate,
         PlanTemplateCreated, PlanTombstone, PlanTransferred, PlanTrialPeriodSet, PlansCreated,
         Profile, ProfileUpdated, String, SubscriptionContractClient, Symbol, UpgradeRecord, Vec,
-        INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_ACCEPTED_TOKENS, MAX_BATCH_PLANS, MAX_CATEGORIES,
-        MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN, MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE,
-        MAX_PRE_CHARGE_NOTICE_LEDGERS, MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_TOMBSTONE_REASON_LEN,
-        MAX_URL_LEN, MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD,
-        TEMPLATE_ANNUAL, TEMPLATE_MONTHLY, TEMPLATE_QUARTERLY,
+        EVENT_SCHEMA_VERSION, INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_ACCEPTED_TOKENS,
+        MAX_ADMIN_SIGNERS, MAX_BATCH_PLANS, MAX_CATEGORIES, MAX_CATEGORY_LEN, MAX_DESCRIPTION_LEN,
+        MAX_FEE_BPS, MAX_KEEPER_BPS, MAX_NAME_LEN, MAX_PAGE, MAX_PRE_CHARGE_NOTICE_LEDGERS,
+        MAX_REFERRAL_BPS, MAX_TERMS_LEN, MAX_TOMBSTONE_REASON_LEN, MAX_URL_LEN,
+        MIN_CHARGE_AMOUNT, MIN_PERIOD, PERSIST_BUMP, PERSIST_THRESHOLD, TEMPLATE_ANNUAL,
+        TEMPLATE_MONTHLY, TEMPLATE_QUARTERLY,
     };
     use payflow_common::{load_instance_or_err, load_or_err};
 
@@ -501,6 +510,7 @@ mod contract {
             PlansCreated {
                 merchant,
                 plan_ids: plan_ids.clone(),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -675,6 +685,7 @@ mod contract {
                 merchant,
                 plan_id,
                 name,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -724,6 +735,7 @@ mod contract {
                 merchant,
                 plan_id,
                 categories,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -769,6 +781,7 @@ mod contract {
                 merchant,
                 plan_id,
                 tags,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -847,6 +860,7 @@ mod contract {
                 merchant,
                 plan_id,
                 allow_partial_charge,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -895,6 +909,7 @@ mod contract {
                 merchant,
                 plan_id,
                 max_subscribers,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -938,6 +953,7 @@ mod contract {
                 merchant,
                 plan_id,
                 trial_period_secs,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -999,6 +1015,7 @@ mod contract {
                 merchant,
                 plan_id,
                 setup_fee,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1079,6 +1096,7 @@ mod contract {
                 merchant,
                 plan_id,
                 reason,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1154,6 +1172,7 @@ mod contract {
                 merchant,
                 plan_id,
                 remaining,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(remaining)
@@ -1199,6 +1218,7 @@ mod contract {
                 merchant,
                 plan_id,
                 active,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1252,6 +1272,7 @@ mod contract {
                 merchant,
                 plan_id,
                 paused,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1317,6 +1338,7 @@ mod contract {
                 merchant,
                 plan_id,
                 grace_period_secs,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1456,6 +1478,7 @@ mod contract {
                 merchant,
                 plan_id,
                 pre_charge_notice_ledgers,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1537,6 +1560,7 @@ mod contract {
                 merchant,
                 plan_id,
                 fee_bps,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1598,6 +1622,7 @@ mod contract {
                 merchant,
                 plan_id,
                 minimum_periods,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1669,6 +1694,7 @@ mod contract {
                 merchant,
                 plan_id,
                 activation_ledger,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1753,6 +1779,7 @@ mod contract {
                 merchant,
                 plan_id,
                 expiry_ledger,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1822,6 +1849,7 @@ mod contract {
                 name_hash: metadata.name_hash,
                 description_hash: metadata.description_hash,
                 image_hash: metadata.image_hash,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1854,6 +1882,87 @@ mod contract {
         pub fn plan_tombstone(env: Env, plan_id: u64) -> Result<Option<PlanTombstone>, Error> {
             let _ = Self::read_plan(&env, plan_id).ok_or(Error::PlanNotFound)?;
             Ok(Self::read_plan_tombstone(&env, plan_id))
+        }
+
+        /// Configure a plan's optional early termination fee (#475).
+        ///
+        /// A subscriber who cancels after fewer than `minimum_periods`
+        /// completed charges pays `fee_amount` from their vault balance to
+        /// the plan's payout address. The fee is waived once the mandate has
+        /// completed at least `minimum_periods` charges. `fee_amount == 0`
+        /// disables the fee.
+        ///
+        /// The terms are copied into every new mandate at sign-up, so a later
+        /// change never alters the exit cost of an open mandate. Existing
+        /// mandates opened before this setter was called carry zero terms.
+        ///
+        /// # Auth
+        /// Requires authorization from `merchant`.
+        ///
+        /// # Events
+        /// Emits [`PlanEarlyTerminationSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidAmount`] if `fee_amount < 0`,
+        /// [`Error::PlanNotFound`] if the plan does not exist, or
+        /// [`Error::NotPlanOwner`] if `merchant` does not own it.
+        pub fn set_plan_early_termination(
+            env: Env,
+            merchant: Address,
+            plan_id: u64,
+            fee_amount: i128,
+            minimum_periods: u32,
+        ) -> Result<(), Error> {
+            merchant.require_auth();
+
+            if fee_amount < 0 {
+                return Err(Error::InvalidAmount);
+            }
+
+            let plan = Self::get_plan(env.clone(), plan_id)?;
+            if plan.merchant != merchant {
+                return Err(Error::NotPlanOwner);
+            }
+
+            let key = DataKey::PlanEarlyTermination(plan_id);
+            let terms = EarlyTerminationTerms {
+                fee_amount,
+                minimum_periods,
+            };
+            env.storage().persistent().set(&key, &terms);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+
+            PlanEarlyTerminationSet {
+                merchant,
+                plan_id,
+                fee_amount,
+                minimum_periods,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// Early termination fee terms for `plan_id` (#475). Defaults to zero
+        /// fee and zero minimum periods, which waives the fee.
+        ///
+        /// # Errors
+        /// Returns [`Error::PlanNotFound`] if the plan does not exist.
+        pub fn plan_early_termination(
+            env: Env,
+            plan_id: u64,
+        ) -> Result<EarlyTerminationTerms, Error> {
+            let _ = Self::get_plan(env.clone(), plan_id)?;
+            Ok(env
+                .storage()
+                .persistent()
+                .get(&DataKey::PlanEarlyTermination(plan_id))
+                .unwrap_or(EarlyTerminationTerms {
+                    fee_amount: 0,
+                    minimum_periods: 0,
+                }))
         }
 
         /// Point a plan at the plan that replaces it, if any.
@@ -1921,6 +2030,7 @@ mod contract {
                 merchant,
                 plan_id,
                 successor_id,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -1975,6 +2085,7 @@ mod contract {
                 merchant,
                 name,
                 url,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
 
@@ -2037,6 +2148,7 @@ mod contract {
                     merchant: merchant.clone(),
                     plan_id,
                     active: false,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
 
@@ -2279,25 +2391,232 @@ mod contract {
         /// Records the upgrade in the contract's upgrade history, which can be
         /// queried via `upgrade_history` for transparency.
         ///
+        /// Once an admin multisig is configured (#478), this direct entry point
+        /// returns [`Error::MultisigRequired`]; use `propose_admin_op` and
+        /// `approve_admin_op` instead.
         /// # Role
         /// **admin** (#424).
         pub fn upgrade_wasm(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
             let admin: Address = Self::admin(env.clone())?;
             admin.require_auth();
+            if Self::multisig_configured(&env) {
+                return Err(Error::MultisigRequired);
+            }
+            Self::apply_upgrade_wasm(&env, admin, new_wasm_hash)
+        }
 
-            env.deployer()
-                .update_current_contract(ContractExecutable::Wasm(new_wasm_hash.clone()));
+        /// Configure the admin multisig signer set and execution threshold
+        /// (#478).
+        ///
+        /// Bootstrap-only: before signers are configured, the current admin may
+        /// call this once to turn on M-of-N approvals. After that, changing the
+        /// signer set or threshold must go through the multisig itself, using
+        /// [`AdminOperation::SetAdminSigners`], so a compromised single key
+        /// cannot disable the multisig.
+        ///
+        /// # Auth
+        /// Requires authorization from the current admin.
+        ///
+        /// # Events
+        /// Emits [`AdminSignersSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::MultisigRequired`] if signers are already configured,
+        /// [`Error::InvalidAdminSigners`] if `signers` is empty, larger than
+        /// `MAX_ADMIN_SIGNERS`, or has duplicates, or
+        /// [`Error::InvalidAdminThreshold`] if `threshold` is zero or exceeds
+        /// the number of signers.
+        pub fn configure_admin_signers(
+            env: Env,
+            signers: Vec<Address>,
+            threshold: u32,
+        ) -> Result<(), Error> {
+            let admin: Address = Self::admin(env.clone())?;
+            admin.require_auth();
+            if Self::multisig_configured(&env) {
+                return Err(Error::MultisigRequired);
+            }
+            Self::validate_admin_signers(&env, &signers, threshold)?;
+            Self::store_admin_signers(&env, &signers, threshold);
 
-            ContractUpgraded {
+            AdminSignersSet {
                 admin,
-                new_wasm_hash: new_wasm_hash.clone(),
+                signers,
+                threshold,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
-
-            // Record the upgrade in history.
-            Self::record_upgrade(&env, new_wasm_hash);
-
             Ok(())
+        }
+
+        /// Signer addresses that may propose and approve admin operations
+        /// (#478). Empty while the multisig is not configured.
+        pub fn admin_signers(env: Env) -> Vec<Address> {
+            env.storage()
+                .instance()
+                .get(&DataKey::AdminSigners)
+                .unwrap_or_else(|| Vec::new(&env))
+        }
+
+        /// Number of distinct approvals required by the admin multisig (#478).
+        /// Zero while the multisig is not configured.
+        pub fn admin_threshold(env: Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::AdminThreshold)
+                .unwrap_or(0)
+        }
+
+        /// Propose a critical admin operation (#478).
+        ///
+        /// `proposer` must be one of the configured signers. Their signature
+        /// counts as the first approval. When the threshold is met immediately
+        /// (for example threshold 1), the operation executes in this call;
+        /// otherwise it is stored as pending until enough distinct signers
+        /// approve it with [`approve_admin_op`](Self::approve_admin_op).
+        ///
+        /// # Auth
+        /// Requires authorization from `proposer`.
+        ///
+        /// # Events
+        /// Emits [`AdminOperationExecuted`] when the threshold is met in this
+        /// call, or [`AdminOperationProposed`] when it stays pending.
+        ///
+        /// # Errors
+        /// Returns [`Error::MultisigNotConfigured`] if no signers are set,
+        /// [`Error::NotAdminSigner`] if `proposer` is not a signer, or
+        /// [`Error::AdminOpIdOverflow`] if the operation id counter overflows.
+        pub fn propose_admin_op(
+            env: Env,
+            proposer: Address,
+            operation: AdminOperation,
+        ) -> Result<u64, Error> {
+            proposer.require_auth();
+            if !Self::multisig_configured(&env) {
+                return Err(Error::MultisigNotConfigured);
+            }
+            Self::require_admin_signer(&env, &proposer)?;
+
+            let op_id = Self::read_next_admin_op_id(&env)?;
+            let next_id = op_id
+                .checked_add(1)
+                .ok_or(Error::AdminOpIdOverflow)?;
+            env.storage()
+                .instance()
+                .set(&DataKey::NextAdminOpId, &next_id);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+
+            let threshold = Self::read_admin_threshold(&env);
+            if threshold <= 1 {
+                Self::execute_admin_operation(&env, &proposer, operation)?;
+                AdminOperationExecuted {
+                    executor: proposer,
+                    op_id,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(&env);
+            } else {
+                let mut approvals = Vec::new(&env);
+                approvals.push_back(proposer.clone());
+                let pending = PendingOperation {
+                    id: op_id,
+                    proposer: proposer.clone(),
+                    operation: operation.clone(),
+                    approvals,
+                };
+                Self::write_pending_admin_op(&env, &pending);
+                AdminOperationProposed {
+                    proposer,
+                    op_id,
+                    operation,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(&env);
+            }
+            Ok(op_id)
+        }
+
+        /// Approve a pending admin operation (#478).
+        ///
+        /// Each configured signer may approve once. When the distinct approval
+        /// count reaches the configured threshold, the operation executes and
+        /// the pending record is removed; otherwise the approval is stored and
+        /// the operation remains pending.
+        ///
+        /// # Auth
+        /// Requires authorization from `approver`.
+        ///
+        /// # Events
+        /// Emits [`AdminOperationExecuted`] when this approval meets the
+        /// threshold, or [`AdminOperationApproved`] otherwise.
+        ///
+        /// # Errors
+        /// Returns [`Error::MultisigNotConfigured`] if no signers are set,
+        /// [`Error::NotAdminSigner`] if `approver` is not a signer,
+        /// [`Error::PendingAdminOpNotFound`] if no pending operation has that
+        /// id, or [`Error::AdminOpAlreadyApproved`] if `approver` already
+        /// approved it.
+        pub fn approve_admin_op(
+            env: Env,
+            approver: Address,
+            op_id: u64,
+        ) -> Result<(), Error> {
+            approver.require_auth();
+            if !Self::multisig_configured(&env) {
+                return Err(Error::MultisigNotConfigured);
+            }
+            Self::require_admin_signer(&env, &approver)?;
+
+            let key = DataKey::PendingAdminOp(op_id);
+            let mut pending: PendingOperation =
+                load_or_err(&env, &key, Error::PendingAdminOpNotFound)?;
+            for existing in pending.approvals.iter() {
+                if existing == approver {
+                    return Err(Error::AdminOpAlreadyApproved);
+                }
+            }
+            pending.approvals.push_back(approver.clone());
+            let approvals_count = pending.approvals.len();
+
+            if approvals_count >= Self::read_admin_threshold(&env) {
+                env.storage().persistent().remove(&key);
+                Self::execute_admin_operation(&env, &approver, pending.operation)?;
+                AdminOperationExecuted {
+                    executor: approver,
+                    op_id,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(&env);
+            } else {
+                env.storage().persistent().set(&key, &pending);
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+                AdminOperationApproved {
+                    approver,
+                    op_id,
+                    approvals: approvals_count,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(&env);
+            }
+            Ok(())
+        }
+
+        /// Read a pending admin operation by id (#478), or `None` if it has
+        /// executed or never existed.
+        pub fn pending_admin_op(env: Env, op_id: u64) -> Option<PendingOperation> {
+            env.storage()
+                .persistent()
+                .get(&DataKey::PendingAdminOp(op_id))
+        }
+
+        /// The id the next proposed admin operation will receive (#478).
+        pub fn next_admin_op_id(env: Env) -> Result<u64, Error> {
+            Self::read_next_admin_op_id(&env)
         }
 
         /// Record an upgrade in the contract's upgrade history.
@@ -2367,6 +2686,7 @@ mod contract {
                 merchant,
                 plan_id,
                 new_owner,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2405,9 +2725,136 @@ mod contract {
                 merchant: old_owner,
                 plan_id,
                 new_owner,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
+        }
+
+        /// Apply a wasm upgrade once authorization or multisig approval has
+        /// been established (#158, #478).
+        fn apply_upgrade_wasm(
+            env: &Env,
+            admin: Address,
+            new_wasm_hash: BytesN<32>,
+        ) -> Result<(), Error> {
+            env.deployer()
+                .update_current_contract(ContractExecutable::Wasm(new_wasm_hash.clone()));
+
+            ContractUpgraded {
+                admin,
+                new_wasm_hash: new_wasm_hash.clone(),
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(env);
+
+            Self::record_upgrade(env, new_wasm_hash);
+            Ok(())
+        }
+
+        /// Whether an admin multisig signer set is configured (#478). While
+        /// it is absent, the classic single-admin path stays in force.
+        fn multisig_configured(env: &Env) -> bool {
+            env.storage().instance().has(&DataKey::AdminSigners)
+        }
+
+        fn read_admin_threshold(env: &Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::AdminThreshold)
+                .unwrap_or(0)
+        }
+
+        fn require_admin_signer(env: &Env, signer: &Address) -> Result<(), Error> {
+            let signers: Vec<Address> = env
+                .storage()
+                .instance()
+                .get(&DataKey::AdminSigners)
+                .unwrap_or_else(|| Vec::new(env));
+            for configured in signers.iter() {
+                if configured == *signer {
+                    return Ok(());
+                }
+            }
+            Err(Error::NotAdminSigner)
+        }
+
+        fn validate_admin_signers(
+            env: &Env,
+            signers: &Vec<Address>,
+            threshold: u32,
+        ) -> Result<(), Error> {
+            let len = signers.len();
+            if len == 0 || len > MAX_ADMIN_SIGNERS {
+                return Err(Error::InvalidAdminSigners);
+            }
+            if threshold == 0 || threshold > len {
+                return Err(Error::InvalidAdminThreshold);
+            }
+            for i in 0..len {
+                let signer = signers.get_unchecked(i);
+                if signer == env.current_contract_address() {
+                    return Err(Error::InvalidAddress);
+                }
+                for j in (i + 1)..len {
+                    if signers.get_unchecked(j) == signer {
+                        return Err(Error::InvalidAdminSigners);
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        fn store_admin_signers(env: &Env, signers: &Vec<Address>, threshold: u32) {
+            env.storage()
+                .instance()
+                .set(&DataKey::AdminSigners, signers);
+            env.storage()
+                .instance()
+                .set(&DataKey::AdminThreshold, &threshold);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+        }
+
+        fn read_next_admin_op_id(env: &Env) -> Result<u64, Error> {
+            Ok(env
+                .storage()
+                .instance()
+                .get(&DataKey::NextAdminOpId)
+                .unwrap_or(1u64))
+        }
+
+        fn write_pending_admin_op(env: &Env, pending: &PendingOperation) {
+            let key = DataKey::PendingAdminOp(pending.id);
+            env.storage().persistent().set(&key, pending);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+        }
+
+        fn execute_admin_operation(
+            env: &Env,
+            executor: &Address,
+            operation: AdminOperation,
+        ) -> Result<(), Error> {
+            match operation {
+                AdminOperation::UpgradeWasm(new_wasm_hash) => {
+                    Self::apply_upgrade_wasm(env, executor.clone(), new_wasm_hash)
+                }
+                AdminOperation::SetAdminSigners(signers, threshold) => {
+                    Self::validate_admin_signers(env, &signers, threshold)?;
+                    Self::store_admin_signers(env, &signers, threshold);
+                    AdminSignersSet {
+                        admin: executor.clone(),
+                        signers,
+                        threshold,
+                        version: EVENT_SCHEMA_VERSION,
+                    }
+                    .publish(env);
+                    Ok(())
+                }
+            }
         }
 
         /// Propose transferring all of `merchant`'s plans to `new_owner`
@@ -2446,6 +2893,7 @@ mod contract {
             MerchantOwnershipProposed {
                 merchant,
                 new_owner,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2524,6 +2972,7 @@ mod contract {
                     merchant: merchant.clone(),
                     plan_id,
                     new_owner: new_owner.clone(),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
 
@@ -2776,6 +3225,7 @@ mod contract {
                 merchant: plan.merchant.clone(),
                 plan_id: plan.id,
                 expiry_ledger,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
         }
@@ -2897,6 +3347,7 @@ mod contract {
                 description: template.description.clone(),
                 period: template.period,
                 keeper_bps: template.keeper_bps,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
         }
@@ -2984,6 +3435,7 @@ mod contract {
                 retry_window_ledgers: params.retry_window_ledgers,
                 trial_period_secs: params.trial_period_secs,
                 setup_fee: params.setup_fee,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -2994,6 +3446,7 @@ mod contract {
                     merchant: merchant.clone(),
                     plan_id: id,
                     categories: params.categories.clone(),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }
@@ -3005,6 +3458,7 @@ mod contract {
                     merchant: merchant.clone(),
                     plan_id: id,
                     fee_bps: Some(fee_bps),
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }

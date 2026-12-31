@@ -124,6 +124,27 @@ pub enum Error {
     /// `set_plan_fee_bps` or `create_plans` was given a fee above
     /// `MAX_FEE_BPS` (#224). No override is written.
     PlanFeeBpsTooHigh = 145,
+
+    /// A critical admin operation was called directly while an admin multisig
+    /// is configured (#478). Propose and approve it instead.
+    MultisigRequired = 146,
+    /// A multisig operation was proposed before any admin signers were
+    /// configured (#478).
+    MultisigNotConfigured = 147,
+    /// The caller is not in the configured admin signer set (#478).
+    NotAdminSigner = 148,
+    /// The admin multisig threshold is zero or larger than the signer set
+    /// (#478).
+    InvalidAdminThreshold = 149,
+    /// The admin signer set is empty, too large, or contains duplicates
+    /// (#478).
+    InvalidAdminSigners = 150,
+    /// No pending admin operation exists for the given ID (#478).
+    PendingAdminOpNotFound = 151,
+    /// This signer has already approved the pending admin operation (#478).
+    AdminOpAlreadyApproved = 152,
+    /// The pending admin operation ID counter would overflow `u64` (#478).
+    AdminOpIdOverflow = 153,
 }
 
 impl From<Error> for ErrorCode {

@@ -243,6 +243,26 @@ pub enum Error {
     /// `dispute_charge` was called for a mandate that has never settled a
     /// charge, so there is nothing to dispute (#483).
     NothingToDispute = 383,
+    /// A critical admin operation was called directly while an admin multisig
+    /// is configured (#478). Propose and approve it instead.
+    MultisigRequired = 384,
+    /// A multisig operation was proposed before any admin signers were
+    /// configured (#478).
+    MultisigNotConfigured = 385,
+    /// The caller is not in the configured admin signer set (#478).
+    NotAdminSigner = 386,
+    /// The admin multisig threshold is zero or larger than the signer set
+    /// (#478).
+    InvalidAdminThreshold = 387,
+    /// The admin signer set is empty, too large, or contains duplicates
+    /// (#478).
+    InvalidAdminSigners = 388,
+    /// No pending admin operation exists for the given ID (#478).
+    PendingAdminOpNotFound = 389,
+    /// This signer has already approved the pending admin operation (#478).
+    AdminOpAlreadyApproved = 390,
+    /// The pending admin operation ID counter would overflow `u64` (#478).
+    AdminOpIdOverflow = 391,
 }
 
 impl From<Error> for ErrorCode {

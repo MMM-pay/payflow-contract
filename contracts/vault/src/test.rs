@@ -5171,6 +5171,7 @@ fn set_withdrawal_cosigner_stores_and_reports_the_cosigner() {
         &WithdrawalCosignerSet {
             subscriber: user.clone(),
             cosigner: Some(cosigner.clone()),
+            version: 1,
         },
     );
     assert_eq!(h.vault.withdrawal_cosigner(&user), Some(cosigner));
@@ -5279,6 +5280,7 @@ fn remove_withdrawal_cosigner_requires_subscriber_auth() {
         &WithdrawalCosignerSet {
             subscriber: user.clone(),
             cosigner: None,
+            version: 1,
         },
     );
     assert_eq!(h.vault.withdrawal_cosigner(&user), None);
@@ -5316,6 +5318,7 @@ fn set_large_withdrawal_threshold_stores_validates_and_emits() {
         &LargeWithdrawalThresholdSet {
             admin: admin.clone(),
             threshold: LARGE,
+            version: 1,
         },
     );
     assert_eq!(h.vault.large_withdrawal_threshold(), LARGE);
@@ -5690,6 +5693,7 @@ fn cooldown_returns_the_full_balance_and_releases_reserves() {
                 amount: 10_000,
                 released_reserves: 4_000,
                 cooldown_ends_at: ends_at,
+                version: 1,
             }
             .to_xdr(&h.env, &h.vault_id),
             Withdraw {
@@ -5697,6 +5701,7 @@ fn cooldown_returns_the_full_balance_and_releases_reserves() {
                 token: h.token.clone(),
                 amount: 10_000,
                 balance: 0,
+                version: 1,
             }
             .to_xdr(&h.env, &h.vault_id),
         ]
@@ -5988,6 +5993,7 @@ fn initiate_recovery_records_new_owner_and_delay() {
             owner: old_owner.clone(),
             new_owner: new_owner.clone(),
             execute_after: 1_000 + RECOVERY_DELAY_SECS,
+            version: 1,
         },
     );
     let pending = h.vault.pending_recovery().unwrap();
@@ -6112,6 +6118,7 @@ fn complete_recovery_transfers_ownership_after_the_delay() {
         &RecoveryCompleted {
             old_owner: old_owner.clone(),
             new_owner: new_owner.clone(),
+            version: 1,
         },
     );
     assert_eq!(h.vault.admin(), new_owner);
@@ -6354,6 +6361,7 @@ fn set_snapshot_interval_stores_the_interval_and_emits_an_event() {
         std::vec![SnapshotIntervalSet {
             admin: admin.clone(),
             interval_ledgers: 10,
+            version: 1,
         }
         .to_xdr(&h.env, &h.vault_id)]
     );
@@ -6497,6 +6505,7 @@ fn owner_can_cancel_a_pending_recovery_during_the_delay() {
         &h,
         &RecoveryCancelled {
             owner: old_owner.clone(),
+            version: 1,
         },
     );
     assert_eq!(h.vault.pending_recovery(), None);
@@ -7115,6 +7124,7 @@ fn low_balance(h: &Harness, user: &Address, balance: i128, threshold: i128) -> L
         user: user.clone(),
         token: h.token.clone(),
         deficit: threshold - balance,
+        version: 1,
     }
 }
 
@@ -7188,6 +7198,7 @@ fn the_threshold_is_per_user_and_token_and_can_be_updated_or_removed() {
             user: user.clone(),
             token: h.token.clone(),
             threshold,
+            version: 1,
         };
         assert_eq!(
             h.env.events().all().events(),
@@ -7333,8 +7344,13 @@ const VAULT_PERMISSIONLESS: &[&str] = &[
     "paused",
     "complete_recovery",
     "recovery_config",
-    "pending_recovery",
-    "estimate_storage_cost", // pure view (#487)
+            "pending_recovery",
+        "estimate_storage_cost", // pure view (#487)
+        "admin_signers",
+        "admin_threshold",
+        "pending_admin_op",
+        "next_admin_op_id",
+        "delegate",
 ];
 
 /// Every `pub fn` inside the contract's `#[contractimpl]` block, minus the
@@ -7572,6 +7588,29 @@ fn every_mutating_entry_point_rejects_an_unauthenticated_call() {
             .try_initiate_recovery(&soroban_sdk::vec![&rh.env, guardian], &recovered_owner)
     );
     rejected!("cancel_recovery", h.vault.try_cancel_recovery());
+    rejected!(
+        "configure_admin_signers",
+        h.vault
+            .try_configure_admin_signers(&soroban_sdk::vec![&h.env, other.clone()], &1)
+    );
+    rejected!(
+        "propose_admin_op",
+        h.vault.try_propose_admin_op(
+            &other,
+            &AdminOperation::SetAllowlistEnabled(true)
+        )
+    );
+    rejected!("approve_admin_op", h.vault.try_approve_admin_op(&other, &1));
+    rejected!(
+        "set_delegate",
+        h.vault.try_set_delegate(&user, &Some(other.clone()))
+    );
+    rejected!("revoke_delegate", h.vault.try_revoke_delegate(&user));
+    rejected!(
+        "delegate_debit",
+        h.vault
+            .try_delegate_debit(&other, &user, &h.token, &other, &1)
+    );
 
     assert_sweep_matches_source(
         "vault",
@@ -8125,4 +8164,148 @@ fn fuzz_mutating_functions_reject_absent_and_wrong_signers() {
             h.vault.try_emergency_withdraw(&user, &h.token)
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// #476 spending delegate and #478 admin multisig
+// ---------------------------------------------------------------------------
+
+#[test]
+fn delegate_can_spend_to_third_parties_but_not_to_self_or_owner() {
+    let h = setup();
+    let owner = funded_user(&h, 10_000);
+    let delegate = Address::generate(&h.env);
+    let recipient = Address::generate(&h.env);
+    h.vault.deposit(&owner, &h.token, &5_000);
+    h.vault.set_delegate(&owner, &Some(delegate.clone()));
+    assert_eq!(h.vault.delegate(&owner), Some(delegate.clone()));
+
+    h.vault
+        .delegate_debit(&delegate, &owner, &h.token, &recipient, &1_000);
+    assert_eq!(h.vault.balance(&owner, &h.token), 4_000);
+    assert_eq!(h.token_client.balance(&recipient), 1_000);
+
+    assert_eq!(
+        h.vault
+            .try_delegate_debit(&delegate, &owner, &h.token, &delegate, &100),
+        Err(Ok(Error::InvalidAddress))
+    );
+    assert_eq!(
+        h.vault
+            .try_delegate_debit(&delegate, &owner, &h.token, &owner, &100),
+        Err(Ok(Error::InvalidAddress))
+    );
+
+    let stranger = Address::generate(&h.env);
+    assert_eq!(
+        h.vault
+            .try_delegate_debit(&stranger, &owner, &h.token, &recipient, &100),
+        Err(Ok(Error::NotDelegate))
+    );
+
+    h.vault.revoke_delegate(&owner);
+    assert_eq!(h.vault.delegate(&owner), None);
+    assert_eq!(
+        h.vault
+            .try_delegate_debit(&delegate, &owner, &h.token, &recipient, &100),
+        Err(Ok(Error::NotDelegate))
+    );
+}
+
+#[test]
+fn set_delegate_requires_owner_auth() {
+    let h = setup();
+    let owner = funded_user(&h, 10_000);
+    let delegate = Address::generate(&h.env);
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_set_delegate(&owner, &Some(delegate)).is_err());
+    assert_eq!(h.vault.delegate(&owner), None);
+}
+
+#[test]
+fn revoke_delegate_requires_owner_auth() {
+    let h = setup();
+    let owner = funded_user(&h, 10_000);
+    let delegate = Address::generate(&h.env);
+    h.vault.set_delegate(&owner, &Some(delegate.clone()));
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_revoke_delegate(&owner).is_err());
+    assert_eq!(h.vault.delegate(&owner), Some(delegate));
+}
+
+#[test]
+fn delegate_debit_requires_delegate_auth() {
+    let h = setup();
+    let owner = funded_user(&h, 10_000);
+    let delegate = Address::generate(&h.env);
+    let recipient = Address::generate(&h.env);
+    h.vault.deposit(&owner, &h.token, &5_000);
+    h.vault.set_delegate(&owner, &Some(delegate.clone()));
+    h.env.set_auths(&[]);
+    assert!(h.vault
+        .try_delegate_debit(&delegate, &owner, &h.token, &recipient, &100)
+        .is_err());
+    assert_eq!(h.vault.balance(&owner, &h.token), 5_000);
+}
+
+#[test]
+fn configure_admin_signers_requires_admin_auth() {
+    let h = setup();
+    let signers = soroban_sdk::vec![&h.env, Address::generate(&h.env)];
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_configure_admin_signers(&signers, &1).is_err());
+    assert_eq!(h.vault.admin_threshold(), 0);
+}
+
+#[test]
+fn propose_admin_op_requires_proposer_auth() {
+    let h = setup();
+    let s1 = Address::generate(&h.env);
+    let s2 = Address::generate(&h.env);
+    h.vault
+        .configure_admin_signers(&soroban_sdk::vec![&h.env, s1.clone(), s2.clone()], &2);
+    h.env.set_auths(&[]);
+    assert!(h.vault
+        .try_propose_admin_op(&s1, &AdminOperation::SetAllowlistEnabled(true))
+        .is_err());
+    assert!(h.vault.pending_admin_op(&1).is_none());
+}
+
+#[test]
+fn approve_admin_op_requires_approver_auth() {
+    let h = setup();
+    let s1 = Address::generate(&h.env);
+    let s2 = Address::generate(&h.env);
+    h.vault
+        .configure_admin_signers(&soroban_sdk::vec![&h.env, s1.clone(), s2.clone()], &2);
+    let op_id = h
+        .vault
+        .propose_admin_op(&s1, &AdminOperation::SetAllowlistEnabled(true));
+    h.env.set_auths(&[]);
+    assert!(h.vault.try_approve_admin_op(&s2, &op_id).is_err());
+    assert!(!h.vault.allowlist_enabled());
+}
+
+#[test]
+fn admin_multisig_controls_config_and_blocks_direct_calls() {
+    let h = setup();
+    let s1 = Address::generate(&h.env);
+    let s2 = Address::generate(&h.env);
+    h.vault
+        .configure_admin_signers(&soroban_sdk::vec![&h.env, s1.clone(), s2.clone()], &2);
+
+    assert_eq!(
+        h.vault.try_set_allowlist_enabled(&true),
+        Err(Ok(Error::MultisigRequired))
+    );
+    let op_id = h
+        .vault
+        .propose_admin_op(&s1, &AdminOperation::SetAllowlistEnabled(true));
+    assert_eq!(op_id, 1);
+    assert!(h.vault.pending_admin_op(&op_id).is_some());
+    assert!(!h.vault.allowlist_enabled());
+
+    h.vault.approve_admin_op(&s2, &op_id);
+    assert!(h.vault.allowlist_enabled());
+    assert!(h.vault.pending_admin_op(&op_id).is_none());
 }

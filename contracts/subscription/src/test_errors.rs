@@ -90,6 +90,14 @@ fn every_error_code_is_in_the_subscription_range() {
         (Error::DisputeNotExpired, 81),
         (Error::InvalidDisputeTimeout, 82),
         (Error::NothingToDispute, 83),
+        (Error::MultisigRequired, 84),
+        (Error::MultisigNotConfigured, 85),
+        (Error::NotAdminSigner, 86),
+        (Error::InvalidAdminThreshold, 87),
+        (Error::InvalidAdminSigners, 88),
+        (Error::PendingAdminOpNotFound, 89),
+        (Error::AdminOpAlreadyApproved, 90),
+        (Error::AdminOpIdOverflow, 91),
     ];
 
     let mut seen = std::vec::Vec::new();

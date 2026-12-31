@@ -98,6 +98,7 @@ fn subscribed_layout() {
             start_ledger: Some(1_000),
             trial_period_secs: 0,
             setup_fee: 0,
+            version: 1,
         },
     );
 }
@@ -115,6 +116,7 @@ fn mandate_activated_layout() {
             subscriber: a,
             start_ledger: 1_000,
             ledger: 1_005,
+            version: 1,
         },
     );
 }
@@ -168,6 +170,7 @@ fn mandate_updated_layout() {
                 },
                 start_ledger: None,
             },
+            version: 1,
         },
     );
 }
@@ -193,6 +196,7 @@ fn charged_layout() {
             next_charge: 1_700_086_400,
             referral: 0,
             referrer: None,
+            version: 1,
         },
     );
 }
@@ -215,6 +219,7 @@ fn charge_receipt_layout() {
             referral: 0,
             merchant_net: 4_000,
             vault_balance_remaining: 95_700,
+            version: 1,
         },
     );
 }
@@ -232,6 +237,7 @@ fn cancelled_layout() {
             subscriber: a,
             charges_made: 2,
             reason: 2,
+            version: 1,
         },
     );
 }
@@ -248,6 +254,7 @@ fn mandate_ended_layout() {
             merchant: a.clone(),
             subscriber: a,
             charges_made: 2,
+            version: 1,
         },
     );
 }
@@ -262,6 +269,7 @@ fn pause_changed_layout() {
             mandate_id: 11,
             subscriber: address(&env),
             paused: true,
+            version: 1,
         },
     );
 }
@@ -276,6 +284,7 @@ fn mandate_completed_layout() {
             mandate_id: 11,
             subscriber: address(&env),
             charges_made: 24,
+            version: 1,
         },
     );
 }
@@ -291,6 +300,7 @@ fn fee_pending_layout() {
             old_fee_bps: 250,
             new_fee_bps: 300,
             effective_at: 51_840,
+            version: 1,
         },
     );
 }
@@ -306,6 +316,7 @@ fn fee_activated_layout() {
             old_fee_bps: 250,
             new_fee_bps: 300,
             effective_at: 51_840,
+            version: 1,
         },
     );
 }
@@ -319,6 +330,7 @@ fn protocol_paused_layout() {
         super::ProtocolPaused::spec_xdr(),
         &super::ProtocolPaused {
             admin: address(&env),
+            version: 1,
         },
     );
 }
@@ -332,6 +344,7 @@ fn protocol_unpaused_layout() {
         super::ProtocolUnpaused::spec_xdr(),
         &super::ProtocolUnpaused {
             admin: address(&env),
+            version: 1,
         },
     );
 }
@@ -346,6 +359,7 @@ fn operator_changed_layout() {
         &super::OperatorChanged {
             admin: address(&env),
             operator: Some(address(&env)),
+            version: 1,
         },
     );
 }
@@ -360,6 +374,7 @@ fn charge_batch_limit_changed_layout() {
         &super::ChargeBatchLimitChanged {
             operator: address(&env),
             limit: 10,
+            version: 1,
         },
     );
 }
@@ -378,6 +393,7 @@ fn refunded_layout() {
             merchant: a,
             amount: 400,
             refunded_total: 900,
+            version: 1,
         },
     );
 }
@@ -396,6 +412,7 @@ fn grace_period_started_layout() {
             past_due_since: 1_700_000_000,
             grace_period_secs: 604_800,
             expires_at: 1_700_604_800,
+            version: 1,
         },
     );
 }
@@ -418,6 +435,7 @@ fn charge_failed_layout() {
             due_at: 1_700_000_000,
             failed_at: 1_700_003_600,
             charges_made: 2,
+            version: 1,
         },
     );
 }
@@ -432,6 +450,7 @@ fn protocol_pause_changed_layout() {
         &super::ProtocolPauseChanged {
             admin: address(&env),
             paused: true,
+            version: 1,
         },
     );
 }
@@ -447,6 +466,7 @@ fn committed_revenue_event_excludes_derivable_previous_value() {
         token: address(&env),
         new_committed: 12_000,
         period: 86_400,
+        version: 1,
     };
     let encoded = event
         .to_xdr(&env, &address(&env))
@@ -473,6 +493,7 @@ fn mandate_deleted_layout() {
         &super::MandateDeleted {
             mandate_id: 11,
             subscriber: address(&env),
+            version: 1,
         },
     );
 }
@@ -488,6 +509,7 @@ fn extra_charge_cap_changed_layout() {
             mandate_id: 11,
             subscriber: address(&env),
             cap: 5_000,
+            version: 1,
         },
     );
 }
@@ -512,6 +534,7 @@ fn extra_charged_layout() {
             keeper: a.clone(),
             referral: 25,
             referrer: Some(a),
+            version: 1,
         },
     );
 }
@@ -530,6 +553,7 @@ fn committed_revenue_changed_layout() {
             token: a,
             new_committed: 4_500,
             period: 86_400,
+            version: 1,
         },
     );
 }
@@ -551,6 +575,7 @@ fn charge_upcoming_layout() {
             amount: 4_500,
             due_at: 1_700_086_400,
             notice_ledgers: 17_280,
+            version: 1,
         },
     );
 }
@@ -570,6 +595,7 @@ fn partial_charge_layout() {
             token: a,
             amount_due: 10_000,
             amount_billed: 4_000,
+            version: 1,
         },
     );
 }
@@ -586,6 +612,7 @@ fn mandate_cancelled_layout() {
             subscriber: address(&env),
             plan_id: 3,
             reason: soroban_sdk::Symbol::new(&env, super::CANCELLED_PLAN_DELETED),
+            version: 1,
         },
     );
 }

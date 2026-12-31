@@ -78,6 +78,7 @@ fn deposit_layout() {
             token: a,
             amount: 1_250,
             balance: 9_750,
+            version: 1,
         },
     );
 }
@@ -94,6 +95,7 @@ fn withdraw_layout() {
             token: a,
             amount: 250,
             balance: 9_500,
+            version: 1,
         },
     );
 }
@@ -111,6 +113,7 @@ fn withdraw_to_layout() {
             token: a,
             amount: 250,
             balance: 9_500,
+            version: 1,
         },
     );
 }
@@ -128,6 +131,7 @@ fn debit_layout() {
             to: a,
             amount: 500,
             balance: 9_000,
+            version: 1,
         },
     );
 }
@@ -145,6 +149,7 @@ fn reserve_set_layout() {
             mandate_id: 7,
             amount: 3_000,
             reserved_total: 4_500,
+            version: 1,
         },
     );
 }
@@ -159,6 +164,7 @@ fn emergency_withdraw_layout() {
         &super::EmergencyWithdraw {
             subscriber: a,
             amount: 4_500,
+            version: 1,
         },
     );
 }
@@ -177,6 +183,7 @@ fn delegated_deposit_layout() {
             token: a,
             amount: 1_250,
             balance: 9_750,
+            version: 1,
         },
     );
 }
@@ -192,6 +199,7 @@ fn operator_set_layout() {
         &super::OperatorSet {
             subscriber: a.clone(),
             operator: Some(a),
+            version: 1,
         },
     );
 }
@@ -206,6 +214,7 @@ fn min_balance_set_layout() {
         &super::MinBalanceSet {
             admin: address(&env),
             min: 10_000,
+            version: 1,
         },
     );
 }
@@ -221,6 +230,7 @@ fn token_allowlist_updated_layout() {
         &super::TokenAllowlistUpdated {
             admin: a.clone(),
             tokens: soroban_sdk::vec![&env, a],
+            version: 1,
         },
     );
 }
@@ -241,6 +251,7 @@ fn vault_transfer_layout() {
             amount: 1_000,
             from_balance: 4_000,
             to_balance: 1_000,
+            version: 1,
         },
     );
 }
@@ -259,6 +270,7 @@ fn cooldown_withdrawal_layout() {
             amount: 10_000,
             released_reserves: 4_000,
             cooldown_ends_at: 17_290,
+            version: 1,
         },
     );
 }
@@ -273,6 +285,7 @@ fn snapshot_interval_set_layout() {
         &super::SnapshotIntervalSet {
             admin: address(&env),
             interval_ledgers: 17_280,
+            version: 1,
         },
     );
 }
@@ -289,6 +302,7 @@ fn low_balance_threshold_set_layout() {
             user: a.clone(),
             token: a,
             threshold: 5_000,
+            version: 1,
         },
     );
 }
@@ -305,6 +319,7 @@ fn low_balance_layout() {
             user: a.clone(),
             token: a,
             deficit: 3_750,
+            version: 1,
         },
     );
 }
@@ -321,6 +336,7 @@ fn recovery_initiated_layout() {
             owner: a.clone(),
             new_owner: a,
             execute_after: 1_000_086_400,
+            version: 1,
         },
     );
 }
@@ -336,6 +352,7 @@ fn recovery_completed_layout() {
         &super::RecoveryCompleted {
             old_owner: a.clone(),
             new_owner: a,
+            version: 1,
         },
     );
 }
@@ -349,6 +366,7 @@ fn recovery_cancelled_layout() {
         super::RecoveryCancelled::spec_xdr(),
         &super::RecoveryCancelled {
             owner: address(&env),
+            version: 1,
         },
     );
 }
@@ -367,6 +385,7 @@ fn dust_swept_layout() {
             amount: 37,
             threshold: 100,
             balance: 970,
+            version: 1,
         },
     );
 }

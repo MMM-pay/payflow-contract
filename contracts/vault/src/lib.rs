@@ -114,18 +114,21 @@ mod test_zero_address;
 
 pub use error::Error;
 pub use events::{
-    ContractUpgraded, CooldownWithdrawal, Debit, DelegatedDeposit, Deposit, DepositCapSet,
-    DustSwept, EmergencyWithdraw, LargeWithdrawalThresholdSet, LowBalance, LowBalanceThresholdSet,
-    MinBalanceSet, OperatorSet, PausedEvent, RecoveryCancelled, RecoveryCompleted,
-    RecoveryInitiated, ReserveSet, SnapshotIntervalSet, TokenAllowlistUpdated, UnpausedEvent,
-    VaultTransfer, Withdraw, WithdrawTo, WithdrawalCosignerSet,
+    AdminOperationApproved, AdminOperationExecuted, AdminOperationProposed, AdminSignersSet,
+    ContractUpgraded, CooldownWithdrawal, Debit, DelegatedDeposit, DelegateRevoked, DelegateSet,
+    Deposit, DepositCapSet, DustSwept, EmergencyWithdraw, LargeWithdrawalThresholdSet,
+    LowBalance, LowBalanceThresholdSet, MinBalanceSet, OperatorSet, PausedEvent, RecoveryCancelled,
+    RecoveryCompleted, RecoveryInitiated, ReserveSet, SnapshotIntervalSet, TokenAllowlistUpdated,
+    UnpausedEvent, VaultTransfer, Withdraw, WithdrawTo, WithdrawalCosignerSet,
 };
 pub use payflow_shared::ContractHealth;
 pub use types::{
-    BalanceSnapshot, CommittedVsFreeBalance, DataKey, OperationWindow, PendingRecovery,
-    RecoveryConfig, ReserveUpdate, SpendLimit, SpendWindow, UpgradeRecord,
+    AdminOperation, BalanceSnapshot, CommittedVsFreeBalance, DataKey, OperationWindow,
+    PendingOperation, PendingRecovery, RecoveryConfig, ReserveUpdate, SpendLimit, SpendWindow,
+    UpgradeRecord,
 };
 
+use payflow_shared::EVENT_SCHEMA_VERSION;
 use soroban_sdk::{
     contract, contractimpl, token, Address, BytesN, ContractExecutable, Env, String, Symbol, Vec,
 };
@@ -195,24 +198,31 @@ pub const SNAPSHOT_RETENTION_LEDGERS: u32 = 30 * DAY_IN_LEDGERS;
 /// write that may rewrite it — bounded.
 pub const MAX_BALANCE_SNAPSHOTS: u32 = 64;
 
+/// Largest admin multisig signer set accepted by `configure_admin_signers`
+/// (#478). Bounds instance-storage size and approval iteration cost.
+pub const MAX_ADMIN_SIGNERS: u32 = 20;
+
 #[allow(missing_docs)]
 mod contract {
     use super::{
-        contract, contractimpl, token, Address, BalanceSnapshot, BytesN, CommittedVsFreeBalance,
-        ContractExecutable, ContractHealth, ContractUpgraded, CooldownWithdrawal, DataKey, Debit,
-        DelegatedDeposit, Deposit, DepositCapSet, DustSwept, EmergencyWithdraw, Env, Error,
+        contract, contractimpl, token, Address, AdminOperation, AdminOperationApproved,
+        AdminOperationExecuted, AdminOperationProposed, AdminSignersSet, BalanceSnapshot, BytesN,
+        CommittedVsFreeBalance, ContractExecutable, ContractHealth, ContractUpgraded,
+        CooldownWithdrawal, DataKey, Debit, DelegatedDeposit, DelegateRevoked, DelegateSet,
+        Deposit, DepositCapSet, DustSwept, EmergencyWithdraw, Env, Error,
         LargeWithdrawalThresholdSet, LowBalance, LowBalanceThresholdSet, MinBalanceSet,
-        OperationWindow, OperatorSet, PausedEvent, PendingRecovery, RecoveryCancelled,
-        RecoveryCompleted, RecoveryConfig, RecoveryInitiated, ReserveSet, ReserveUpdate,
-        SnapshotIntervalSet, SpendLimit, SpendWindow, String, Symbol, TokenAllowlistUpdated,
-        UnpausedEvent, UpgradeRecord, VaultTransfer, Vec, Withdraw, WithdrawTo,
-        WithdrawalCosignerSet, BPS_DENOMINATOR, DEFAULT_COOLDOWN_LEDGERS, DEFAULT_RESERVE_CAP_BPS,
-        DEFAULT_SNAPSHOT_INTERVAL_LEDGERS, INSTANCE_BUMP, INSTANCE_THRESHOLD,
-        MAX_BALANCES_PER_CALL, MAX_BALANCE_SNAPSHOTS, MAX_COOLDOWN_LEDGERS, MAX_RESERVE_UPDATES,
+        OperationWindow, OperatorSet, PausedEvent, PendingOperation, PendingRecovery,
+        RecoveryCancelled, RecoveryCompleted, RecoveryConfig, RecoveryInitiated, ReserveSet,
+        ReserveUpdate, SnapshotIntervalSet, SpendLimit, SpendWindow, String, Symbol,
+        TokenAllowlistUpdated, UnpausedEvent, UpgradeRecord, VaultTransfer, Vec, Withdraw,
+        WithdrawTo, WithdrawalCosignerSet, BPS_DENOMINATOR, DEFAULT_COOLDOWN_LEDGERS,
+        DEFAULT_RESERVE_CAP_BPS, DEFAULT_SNAPSHOT_INTERVAL_LEDGERS, EVENT_SCHEMA_VERSION,
+        INSTANCE_BUMP, INSTANCE_THRESHOLD, MAX_ADMIN_SIGNERS, MAX_BALANCES_PER_CALL,
+        MAX_BALANCE_SNAPSHOTS, MAX_COOLDOWN_LEDGERS, MAX_RESERVE_UPDATES,
         MAX_SNAPSHOT_INTERVAL_LEDGERS, MAX_VAULT_OPERATIONS_PER_WINDOW, PERSIST_BUMP,
         PERSIST_THRESHOLD, SNAPSHOT_RETENTION_LEDGERS, VAULT_OPERATION_WINDOW_SECS,
     };
-    use payflow_common::load_instance_or_err;
+    use payflow_common::{load_instance_or_err, load_or_err};
     use soroban_sdk::auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation};
     use soroban_sdk::IntoVal;
 
@@ -368,21 +378,8 @@ mod contract {
         /// **admin** (#424).
         pub fn set_subscription(env: Env, subscription: Address) -> Result<(), Error> {
             payflow_common::validate_address(&env, &subscription, Error::ZeroAddress)?;
-            Self::require_admin(&env)?;
-            if subscription == env.current_contract_address() {
-                return Err(Error::InvalidAddress);
-            }
-            if env.storage().instance().has(&DataKey::Subscription) {
-                return Err(Error::SubscriptionAlreadySet);
-            }
-
-            env.storage()
-                .instance()
-                .set(&DataKey::Subscription, &subscription);
-            env.storage()
-                .instance()
-                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
-            Ok(())
+            Self::require_admin_for_direct(&env)?;
+            Self::apply_set_subscription(&env, subscription)
         }
 
         /// Turn the token allowlist on or off. Off by default, so a deployment
@@ -401,15 +398,8 @@ mod contract {
         /// # Role
         /// **admin** (#424).
         pub fn set_allowlist_enabled(env: Env, enabled: bool) -> Result<(), Error> {
-            Self::require_admin(&env)?;
-
-            env.storage()
-                .instance()
-                .set(&DataKey::AllowlistEnabled, &enabled);
-            env.storage()
-                .instance()
-                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
-            Ok(())
+            Self::require_admin_for_direct(&env)?;
+            Self::apply_set_allowlist_enabled(&env, enabled)
         }
 
         /// Add or remove one token from the allowlist. Removing a token blocks
@@ -431,17 +421,8 @@ mod contract {
             // `InvalidAddress`, not `ZeroAddress`: the code this entry point has
             // always returned for a zero token (#282), now for removals too.
             payflow_common::validate_address(&env, &token, Error::InvalidAddress)?;
-            Self::require_admin(&env)?;
-            if allowed && !payflow_common::is_valid_token_address(&env, &token) {
-                return Err(Error::InvalidAddress);
-            }
-
-            let key = DataKey::TokenAllowed(token);
-            env.storage().persistent().set(&key, &allowed);
-            env.storage()
-                .persistent()
-                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
-            Ok(())
+            Self::require_admin_for_direct(&env)?;
+            Self::apply_set_token_allowed(&env, token, allowed)
         }
 
         /// Replace the complete list of approved SEP-41 token addresses
@@ -496,7 +477,7 @@ mod contract {
                 p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
             }
 
-            TokenAllowlistUpdated { admin, tokens }.publish(&env);
+            TokenAllowlistUpdated { admin, tokens, version: EVENT_SCHEMA_VERSION }.publish(&env);
             Ok(())
         }
 
@@ -540,30 +521,160 @@ mod contract {
             amount: i128,
         ) -> Result<(), Error> {
             payflow_common::validate_addresses(&env, &[&user, &token], Error::ZeroAddress)?;
-            Self::require_admin(&env)?;
-
-            if amount < 0 {
-                return Err(Error::InvalidAmount);
-            }
-
-            let key = DataKey::DepositCap(user.clone(), token.clone());
-            env.storage().persistent().set(&key, &amount);
-            env.storage()
-                .persistent()
-                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
-
-            DepositCapSet {
-                user,
-                token,
-                cap: amount,
-            }
-            .publish(&env);
-            Ok(())
+            Self::require_admin_for_direct(&env)?;
+            Self::apply_set_deposit_cap(&env, user, token, amount)
         }
 
         /// The deposit cap for (user, token). Zero means unlimited.
         pub fn deposit_cap(env: Env, user: Address, token: Address) -> i128 {
             Self::read_deposit_cap(&env, &user, &token)
+        }
+
+        /// Appoint, replace or revoke the spending delegate for `owner`'s
+        /// vault balance (#476).
+        ///
+        /// A delegate can authorize charges through [`delegate_debit`](Self::delegate_debit)
+        /// but cannot withdraw: `withdraw`, `withdraw_to`, `withdraw_all`,
+        /// `set_reserve` and `set_spend_limit` still require `owner`'s own
+        /// signature. Passing `None` revokes the current delegate.
+        ///
+        /// # Auth
+        /// Requires authorization from `owner`.
+        ///
+        /// # Events
+        /// Emits [`DelegateSet`] when a delegate is set or replaced, or
+        /// [`DelegateRevoked`] when an existing delegate is removed.
+        ///
+        /// # Errors
+        /// Returns [`Error::InvalidAddress`] if the delegate is `owner`, this
+        /// vault contract, or a zero address.
+        pub fn set_delegate(
+            env: Env,
+            owner: Address,
+            delegate: Option<Address>,
+        ) -> Result<(), Error> {
+            owner.require_auth();
+            let key = DataKey::Delegate(owner.clone());
+            match &delegate {
+                Some(d) => {
+                    if d == &owner
+                        || d == &env.current_contract_address()
+                        || payflow_common::is_zero_address(&env, d)
+                    {
+                        return Err(Error::InvalidAddress);
+                    }
+                    env.storage().persistent().set(&key, d);
+                    env.storage()
+                        .persistent()
+                        .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+                    DelegateSet {
+                        owner,
+                        delegate: d.clone(),
+                        version: EVENT_SCHEMA_VERSION,
+                    }
+                    .publish(&env);
+                }
+                None => {
+                    if let Some(previous) = env.storage().persistent().get::<_, Address>(&key) {
+                        env.storage().persistent().remove(&key);
+                        DelegateRevoked {
+                            owner,
+                            delegate: previous,
+                            version: EVENT_SCHEMA_VERSION,
+                        }
+                        .publish(&env);
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        /// Revoke `owner`'s spending delegate (#476).
+        ///
+        /// # Auth
+        /// Requires authorization from `owner`.
+        ///
+        /// # Events
+        /// Emits [`DelegateRevoked`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotDelegate`] if `owner` has no delegate to revoke.
+        pub fn revoke_delegate(env: Env, owner: Address) -> Result<(), Error> {
+            owner.require_auth();
+            let key = DataKey::Delegate(owner.clone());
+            let delegate: Address = load_or_err(&env, &key, Error::NotDelegate)?;
+            env.storage().persistent().remove(&key);
+            DelegateRevoked {
+                owner,
+                delegate,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(&env);
+            Ok(())
+        }
+
+        /// The spending delegate `owner` appointed, if any (#476).
+        pub fn delegate(env: Env, owner: Address) -> Option<Address> {
+            env.storage().persistent().get(&DataKey::Delegate(owner))
+        }
+
+        /// Spend `owner`'s unreserved balance as their delegated spending
+        /// agent (#476).
+        ///
+        /// Only the owner's registered delegate may call this, and the
+        /// destination must be a third-party recipient: paying the delegate or
+        /// the owner themselves is rejected so delegation never becomes a
+        /// withdrawal path. Reserves are untouchable and the owner's spend
+        /// limit still applies, exactly as with `debit`.
+        ///
+        /// # Auth
+        /// Requires authorization from `delegate`.
+        ///
+        /// # Events
+        /// Emits [`Debit`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotDelegate`] if `delegate` is not `owner`'s
+        /// registered delegate, [`Error::InvalidAmount`] if `amount <= 0`,
+        /// [`Error::ZeroAddress`] if `to` is a zero address,
+        /// [`Error::InvalidAddress`] if `to` is the delegate or owner, or
+        /// [`Error::InsufficientBalance`] / [`Error::SpendLimitExceeded`] as
+        /// `debit`.
+        pub fn delegate_debit(
+            env: Env,
+            delegate: Address,
+            owner: Address,
+            token: Address,
+            to: Address,
+            amount: i128,
+        ) -> Result<(), Error> {
+            delegate.require_auth();
+            let stored: Option<Address> = env
+                .storage()
+                .persistent()
+                .get(&DataKey::Delegate(owner.clone()));
+            if stored.as_ref() != Some(&delegate) {
+                return Err(Error::NotDelegate);
+            }
+            if amount <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+            Self::require_recipient(&env, &to)?;
+            if to == delegate || to == owner {
+                return Err(Error::InvalidAddress);
+            }
+            let new_balance = Self::spend(&env, &owner, &token, None, amount)?;
+            Self::transfer_out(&env, &token, &to, amount)?;
+            Debit {
+                user: owner,
+                token,
+                to,
+                amount,
+                balance: new_balance,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(&env);
+            Ok(())
         }
 
         /// Move `amount` of `token` from the subscriber's wallet into the vault.
@@ -618,6 +729,7 @@ mod contract {
                 token,
                 amount,
                 balance: new_balance,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -668,6 +780,7 @@ mod contract {
             OperatorSet {
                 subscriber,
                 operator,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -757,6 +870,7 @@ mod contract {
                 token,
                 amount,
                 balance: new_balance,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -806,7 +920,7 @@ mod contract {
             }
             i.extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
 
-            MinBalanceSet { admin, min }.publish(&env);
+            MinBalanceSet { admin, min, version: EVENT_SCHEMA_VERSION }.publish(&env);
             Ok(())
         }
 
@@ -869,6 +983,7 @@ mod contract {
             SnapshotIntervalSet {
                 admin,
                 interval_ledgers,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -942,6 +1057,7 @@ mod contract {
                     amount,
                     released_reserves,
                     cooldown_ends_at,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
                 Withdraw {
@@ -949,6 +1065,7 @@ mod contract {
                     token,
                     amount,
                     balance: 0,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
                 return Ok(());
@@ -963,6 +1080,7 @@ mod contract {
                 token,
                 amount,
                 balance: new_balance,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1018,6 +1136,7 @@ mod contract {
                 token,
                 amount,
                 balance: new_balance,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1080,6 +1199,7 @@ mod contract {
                 token,
                 amount,
                 balance: reserved,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(amount)
@@ -1162,6 +1282,7 @@ mod contract {
                 amount,
                 threshold,
                 balance: reserved,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Withdraw {
@@ -1169,6 +1290,7 @@ mod contract {
                 token,
                 amount,
                 balance: reserved,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(amount)
@@ -1227,6 +1349,7 @@ mod contract {
             WithdrawalCosignerSet {
                 subscriber,
                 cosigner: Some(cosigner),
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1257,6 +1380,7 @@ mod contract {
             WithdrawalCosignerSet {
                 subscriber,
                 cosigner: None,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1312,7 +1436,7 @@ mod contract {
             instance.set(&DataKey::LargeWithdrawalThreshold, &threshold);
             instance.extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
 
-            LargeWithdrawalThresholdSet { admin, threshold }.publish(&env);
+            LargeWithdrawalThresholdSet { admin, threshold, version: EVENT_SCHEMA_VERSION }.publish(&env);
             Ok(())
         }
 
@@ -1578,6 +1702,7 @@ mod contract {
                 mandate_id,
                 amount,
                 reserved_total: new_total,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -1654,6 +1779,7 @@ mod contract {
                     mandate_id,
                     amount,
                     reserved_total: event_total,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(&env);
             }
@@ -2014,6 +2140,7 @@ mod contract {
                 amount,
                 from_balance: new_balance,
                 to_balance,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2248,6 +2375,7 @@ mod contract {
                 owner,
                 new_owner,
                 execute_after,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2292,6 +2420,7 @@ mod contract {
             RecoveryCompleted {
                 old_owner,
                 new_owner: pending.new_owner,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2319,7 +2448,7 @@ mod contract {
                 .instance()
                 .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
 
-            RecoveryCancelled { owner }.publish(&env);
+            RecoveryCancelled { owner, version: EVENT_SCHEMA_VERSION }.publish(&env);
             Ok(())
         }
 
@@ -2340,26 +2469,225 @@ mod contract {
         /// Records the upgrade in the contract's upgrade history, which can be
         /// queried via `upgrade_history` for transparency.
         ///
+        /// Once an admin multisig is configured (#478), this direct entry point
+        /// returns [`Error::MultisigRequired`]; use `propose_admin_op` and
+        /// `approve_admin_op` instead.
         /// # Role
         /// **admin** (#424).
         pub fn upgrade_wasm(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
-            let admin: Address =
-                load_instance_or_err(&env, &DataKey::Admin, Error::NotInitialized)?;
-            admin.require_auth();
+            let admin: Address = Self::require_admin_for_direct(&env)?;
+            Self::apply_upgrade_wasm(&env, admin, new_wasm_hash)
+        }
 
-            env.deployer()
-                .update_current_contract(ContractExecutable::Wasm(new_wasm_hash.clone()));
+        /// Configure the admin multisig signer set and execution threshold
+        /// (#478).
+        ///
+        /// Bootstrap-only: before signers are configured, the current admin may
+        /// call this once to turn on M-of-N approvals. After that, changing the
+        /// signer set or threshold must go through the multisig itself, using
+        /// [`AdminOperation::SetAdminSigners`], so a compromised single key
+        /// cannot disable the multisig.
+        ///
+        /// # Auth
+        /// Requires authorization from the current admin.
+        ///
+        /// # Events
+        /// Emits [`AdminSignersSet`].
+        ///
+        /// # Errors
+        /// Returns [`Error::NotInitialized`] if no admin is configured,
+        /// [`Error::MultisigRequired`] if signers are already configured,
+        /// [`Error::InvalidAdminSigners`] if `signers` is empty, larger than
+        /// `MAX_ADMIN_SIGNERS`, or has duplicates, or
+        /// [`Error::InvalidAdminThreshold`] if `threshold` is zero or exceeds
+        /// the number of signers.
+        pub fn configure_admin_signers(
+            env: Env,
+            signers: soroban_sdk::Vec<Address>,
+            threshold: u32,
+        ) -> Result<(), Error> {
+            let admin: Address = Self::require_admin(&env)?;
+            if Self::multisig_configured(&env) {
+                return Err(Error::MultisigRequired);
+            }
+            Self::validate_admin_signers(&env, &signers, threshold)?;
+            Self::store_admin_signers(&env, &signers, threshold);
 
-            ContractUpgraded {
+            AdminSignersSet {
                 admin,
-                new_wasm_hash: new_wasm_hash.clone(),
+                signers,
+                threshold,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
-
-            // Record the upgrade in history.
-            Self::record_upgrade(&env, new_wasm_hash);
-
             Ok(())
+        }
+
+        /// Signer addresses that may propose and approve admin operations
+        /// (#478). Empty while the multisig is not configured.
+        pub fn admin_signers(env: Env) -> soroban_sdk::Vec<Address> {
+            env.storage()
+                .instance()
+                .get(&DataKey::AdminSigners)
+                .unwrap_or_else(|| soroban_sdk::Vec::new(&env))
+        }
+
+        /// Number of distinct approvals required by the admin multisig (#478).
+        /// Zero while the multisig is not configured.
+        pub fn admin_threshold(env: Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::AdminThreshold)
+                .unwrap_or(0)
+        }
+
+        /// Propose a critical admin operation (#478).
+        ///
+        /// `proposer` must be one of the configured signers. Their signature
+        /// counts as the first approval. When the threshold is met immediately
+        /// (for example threshold 1), the operation executes in this call;
+        /// otherwise it is stored as pending until enough distinct signers
+        /// approve it with [`approve_admin_op`](Self::approve_admin_op).
+        ///
+        /// # Auth
+        /// Requires authorization from `proposer`.
+        ///
+        /// # Events
+        /// Emits [`AdminOperationExecuted`] when the threshold is met in this
+        /// call, or [`AdminOperationProposed`] when it stays pending.
+        ///
+        /// # Errors
+        /// Returns [`Error::MultisigNotConfigured`] if no signers are set,
+        /// [`Error::NotAdminSigner`] if `proposer` is not a signer, or
+        /// [`Error::AdminOpIdOverflow`] if the operation id counter overflows.
+        pub fn propose_admin_op(
+            env: Env,
+            proposer: Address,
+            operation: AdminOperation,
+        ) -> Result<u64, Error> {
+            proposer.require_auth();
+            if !Self::multisig_configured(&env) {
+                return Err(Error::MultisigNotConfigured);
+            }
+            Self::require_admin_signer(&env, &proposer)?;
+
+            let op_id = Self::read_next_admin_op_id(&env)?;
+            let next_id = op_id.checked_add(1).ok_or(Error::AdminOpIdOverflow)?;
+            env.storage()
+                .instance()
+                .set(&DataKey::NextAdminOpId, &next_id);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+
+            let threshold = Self::read_admin_threshold(&env);
+            if threshold <= 1 {
+                Self::execute_admin_operation(&env, &proposer, operation)?;
+                AdminOperationExecuted {
+                    executor: proposer,
+                    op_id,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(&env);
+            } else {
+                let mut approvals = soroban_sdk::Vec::new(&env);
+                approvals.push_back(proposer.clone());
+                let pending = PendingOperation {
+                    id: op_id,
+                    proposer: proposer.clone(),
+                    operation: operation.clone(),
+                    approvals,
+                };
+                Self::write_pending_admin_op(&env, &pending);
+                AdminOperationProposed {
+                    proposer,
+                    op_id,
+                    operation,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(&env);
+            }
+            Ok(op_id)
+        }
+
+        /// Approve a pending admin operation (#478).
+        ///
+        /// Each configured signer may approve once. When the distinct approval
+        /// count reaches the configured threshold, the operation executes and
+        /// the pending record is removed; otherwise the approval is stored and
+        /// the operation remains pending.
+        ///
+        /// # Auth
+        /// Requires authorization from `approver`.
+        ///
+        /// # Events
+        /// Emits [`AdminOperationExecuted`] when this approval meets the
+        /// threshold, or [`AdminOperationApproved`] otherwise.
+        ///
+        /// # Errors
+        /// Returns [`Error::MultisigNotConfigured`] if no signers are set,
+        /// [`Error::NotAdminSigner`] if `approver` is not a signer,
+        /// [`Error::PendingAdminOpNotFound`] if no pending operation has that
+        /// id, or [`Error::AdminOpAlreadyApproved`] if `approver` already
+        /// approved it.
+        pub fn approve_admin_op(
+            env: Env,
+            approver: Address,
+            op_id: u64,
+        ) -> Result<(), Error> {
+            approver.require_auth();
+            if !Self::multisig_configured(&env) {
+                return Err(Error::MultisigNotConfigured);
+            }
+            Self::require_admin_signer(&env, &approver)?;
+
+            let key = DataKey::PendingAdminOp(op_id);
+            let mut pending: PendingOperation =
+                load_or_err(&env, &key, Error::PendingAdminOpNotFound)?;
+            for existing in pending.approvals.iter() {
+                if existing == approver {
+                    return Err(Error::AdminOpAlreadyApproved);
+                }
+            }
+            pending.approvals.push_back(approver.clone());
+            let approvals_count = pending.approvals.len();
+
+            if approvals_count >= Self::read_admin_threshold(&env) {
+                env.storage().persistent().remove(&key);
+                Self::execute_admin_operation(&env, &approver, pending.operation)?;
+                AdminOperationExecuted {
+                    executor: approver,
+                    op_id,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(&env);
+            } else {
+                env.storage().persistent().set(&key, &pending);
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+                AdminOperationApproved {
+                    approver,
+                    op_id,
+                    approvals: approvals_count,
+                    version: EVENT_SCHEMA_VERSION,
+                }
+                .publish(&env);
+            }
+            Ok(())
+        }
+
+        /// Read a pending admin operation by id (#478), or `None` if it has
+        /// executed or never existed.
+        pub fn pending_admin_op(env: Env, op_id: u64) -> Option<PendingOperation> {
+            env.storage()
+                .persistent()
+                .get(&DataKey::PendingAdminOp(op_id))
+        }
+
+        /// The id the next proposed admin operation will receive (#478).
+        pub fn next_admin_op_id(env: Env) -> Result<u64, Error> {
+            Self::read_next_admin_op_id(&env)
         }
 
         /// Record an upgrade in the contract's upgrade history.
@@ -2501,6 +2829,7 @@ mod contract {
                 user,
                 token,
                 threshold,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(&env);
             Ok(())
@@ -2540,17 +2869,8 @@ mod contract {
             token: Address,
         ) -> Result<i128, Error> {
             payflow_common::validate_addresses(&env, &[&subscriber, &token], Error::ZeroAddress)?;
-            Self::require_admin(&env)?;
-
-            let released = Self::release_reserves(&env, &subscriber, &token);
-
-            EmergencyWithdraw {
-                subscriber,
-                amount: released,
-            }
-            .publish(&env);
-
-            Ok(released)
+            Self::require_admin_for_direct(&env)?;
+            Self::apply_emergency_withdraw(&env, subscriber, token)
         }
 
         /// Activate the emergency pause (#204). While paused, all debit
@@ -2587,7 +2907,7 @@ mod contract {
             env.storage()
                 .instance()
                 .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
-            PausedEvent { admin }.publish(&env);
+            PausedEvent { admin, version: EVENT_SCHEMA_VERSION }.publish(&env);
             Ok(())
         }
 
@@ -2622,7 +2942,7 @@ mod contract {
             env.storage()
                 .instance()
                 .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
-            UnpausedEvent { admin }.publish(&env);
+            UnpausedEvent { admin, version: EVENT_SCHEMA_VERSION }.publish(&env);
             Ok(())
         }
 
@@ -2803,6 +3123,7 @@ mod contract {
                 to: to.clone(),
                 amount,
                 balance: new_balance,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
             Self::alert_low_balance(env, user, token, new_balance);
@@ -2825,6 +3146,7 @@ mod contract {
                     user: user.clone(),
                     token: token.clone(),
                     deficit: threshold - balance,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }
@@ -2870,6 +3192,7 @@ mod contract {
                 to: to_a.clone(),
                 amount: amount_a,
                 balance: after_a,
+                version: EVENT_SCHEMA_VERSION,
             }
             .publish(env);
 
@@ -2881,6 +3204,7 @@ mod contract {
                     to: to_b.clone(),
                     amount: amount_b,
                     balance: after_both,
+                    version: EVENT_SCHEMA_VERSION,
                 }
                 .publish(env);
             }
@@ -2951,6 +3275,7 @@ mod contract {
                         to: to.clone(),
                         amount,
                         balance: running_balance,
+                        version: EVENT_SCHEMA_VERSION,
                     }
                     .publish(env);
 
@@ -3228,6 +3553,172 @@ mod contract {
             Ok(admin)
         }
 
+        /// Authorize a direct single-admin critical operation. Once an admin
+        /// multisig is configured, direct calls are rejected and must go
+        /// through `propose_admin_op` / `approve_admin_op` (#478).
+        fn require_admin_for_direct(env: &Env) -> Result<Address, Error> {
+            let admin = Self::require_admin(env)?;
+            if Self::multisig_configured(env) {
+                return Err(Error::MultisigRequired);
+            }
+            Ok(admin)
+        }
+
+        fn apply_set_subscription(env: &Env, subscription: Address) -> Result<(), Error> {
+            payflow_common::validate_address(env, &subscription, Error::ZeroAddress)?;
+            if subscription == env.current_contract_address() {
+                return Err(Error::InvalidAddress);
+            }
+            if env.storage().instance().has(&DataKey::Subscription) {
+                return Err(Error::SubscriptionAlreadySet);
+            }
+            env.storage()
+                .instance()
+                .set(&DataKey::Subscription, &subscription);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            Ok(())
+        }
+
+        fn apply_set_allowlist_enabled(env: &Env, enabled: bool) -> Result<(), Error> {
+            env.storage()
+                .instance()
+                .set(&DataKey::AllowlistEnabled, &enabled);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+            Ok(())
+        }
+
+        fn apply_set_token_allowed(
+            env: &Env,
+            token: Address,
+            allowed: bool,
+        ) -> Result<(), Error> {
+            payflow_common::validate_address(env, &token, Error::InvalidAddress)?;
+            if allowed && !payflow_common::is_valid_token_address(env, &token) {
+                return Err(Error::InvalidAddress);
+            }
+            let key = DataKey::TokenAllowed(token);
+            env.storage().persistent().set(&key, &allowed);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            Ok(())
+        }
+
+        fn apply_set_deposit_cap(
+            env: &Env,
+            user: Address,
+            token: Address,
+            amount: i128,
+        ) -> Result<(), Error> {
+            payflow_common::validate_addresses(env, &[&user, &token], Error::ZeroAddress)?;
+            if amount < 0 {
+                return Err(Error::InvalidAmount);
+            }
+            let key = DataKey::DepositCap(user.clone(), token.clone());
+            env.storage().persistent().set(&key, &amount);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+            DepositCapSet {
+                user,
+                token,
+                cap: amount,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(env);
+            Ok(())
+        }
+
+        fn apply_emergency_withdraw(
+            env: &Env,
+            subscriber: Address,
+            token: Address,
+        ) -> Result<i128, Error> {
+            payflow_common::validate_addresses(env, &[&subscriber, &token], Error::ZeroAddress)?;
+            let released = Self::release_reserves(env, &subscriber, &token);
+            EmergencyWithdraw {
+                subscriber,
+                amount: released,
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(env);
+            Ok(released)
+        }
+
+        fn apply_upgrade_wasm(
+            env: &Env,
+            admin: Address,
+            new_wasm_hash: BytesN<32>,
+        ) -> Result<(), Error> {
+            env.deployer()
+                .update_current_contract(ContractExecutable::Wasm(new_wasm_hash.clone()));
+            ContractUpgraded {
+                admin,
+                new_wasm_hash: new_wasm_hash.clone(),
+                version: EVENT_SCHEMA_VERSION,
+            }
+            .publish(env);
+            Self::record_upgrade(env, new_wasm_hash);
+            Ok(())
+        }
+
+        /// Whether an admin multisig signer set is configured (#478). While
+        /// it is absent, the classic single-admin path stays in force.
+        fn multisig_configured(env: &Env) -> bool {
+            env.storage().instance().has(&DataKey::AdminSigners)
+        }
+
+        fn read_admin_threshold(env: &Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&DataKey::AdminThreshold)
+                .unwrap_or(0)
+        }
+
+        fn require_admin_signer(env: &Env, signer: &Address) -> Result<(), Error> {
+            let signers: soroban_sdk::Vec<Address> = env
+                .storage()
+                .instance()
+                .get(&DataKey::AdminSigners)
+                .unwrap_or_else(|| soroban_sdk::Vec::new(env));
+            for configured in signers.iter() {
+                if configured == *signer {
+                    return Ok(());
+                }
+            }
+            Err(Error::NotAdminSigner)
+        }
+
+        fn validate_admin_signers(
+            env: &Env,
+            signers: &soroban_sdk::Vec<Address>,
+            threshold: u32,
+        ) -> Result<(), Error> {
+            let len = signers.len();
+            if len == 0 || len > MAX_ADMIN_SIGNERS {
+                return Err(Error::InvalidAdminSigners);
+            }
+            if threshold == 0 || threshold > len {
+                return Err(Error::InvalidAdminThreshold);
+            }
+            for i in 0..len {
+                let signer = signers.get_unchecked(i);
+                if signer == env.current_contract_address() {
+                    return Err(Error::InvalidAddress);
+                }
+                for j in (i + 1)..len {
+                    if signers.get_unchecked(j) == signer {
+                        return Err(Error::InvalidAdminSigners);
+                    }
+                }
+            }
+            Ok(())
+        }
+
         fn read_paused(env: &Env) -> bool {
             env.storage()
                 .instance()
@@ -3241,6 +3732,78 @@ mod contract {
                 return Err(Error::Paused);
             }
             Ok(())
+        }
+
+        fn store_admin_signers(
+            env: &Env,
+            signers: &soroban_sdk::Vec<Address>,
+            threshold: u32,
+        ) {
+            env.storage()
+                .instance()
+                .set(&DataKey::AdminSigners, signers);
+            env.storage()
+                .instance()
+                .set(&DataKey::AdminThreshold, &threshold);
+            env.storage()
+                .instance()
+                .extend_ttl(INSTANCE_THRESHOLD, INSTANCE_BUMP);
+        }
+
+        fn read_next_admin_op_id(env: &Env) -> Result<u64, Error> {
+            Ok(env
+                .storage()
+                .instance()
+                .get(&DataKey::NextAdminOpId)
+                .unwrap_or(1u64))
+        }
+
+        fn write_pending_admin_op(env: &Env, pending: &PendingOperation) {
+            let key = DataKey::PendingAdminOp(pending.id);
+            env.storage().persistent().set(&key, pending);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
+        }
+
+        fn execute_admin_operation(
+            env: &Env,
+            executor: &Address,
+            operation: AdminOperation,
+        ) -> Result<(), Error> {
+            match operation {
+                AdminOperation::SetSubscription(subscription) => {
+                    Self::apply_set_subscription(env, subscription)
+                }
+                AdminOperation::SetAllowlistEnabled(enabled) => {
+                    Self::apply_set_allowlist_enabled(env, enabled)
+                }
+                AdminOperation::SetTokenAllowed(token, allowed) => {
+                    Self::apply_set_token_allowed(env, token, allowed)
+                }
+                AdminOperation::SetDepositCap(user, token, amount) => {
+                    Self::apply_set_deposit_cap(env, user, token, amount)
+                }
+                AdminOperation::EmergencyWithdraw(subscriber, token) => {
+                    Self::apply_emergency_withdraw(env, subscriber, token)?;
+                    Ok(())
+                }
+                AdminOperation::UpgradeWasm(new_wasm_hash) => {
+                    Self::apply_upgrade_wasm(env, executor.clone(), new_wasm_hash)
+                }
+                AdminOperation::SetAdminSigners(signers, threshold) => {
+                    Self::validate_admin_signers(env, &signers, threshold)?;
+                    Self::store_admin_signers(env, &signers, threshold);
+                    AdminSignersSet {
+                        admin: executor.clone(),
+                        signers,
+                        threshold,
+                        version: EVENT_SCHEMA_VERSION,
+                    }
+                    .publish(env);
+                    Ok(())
+                }
+            }
         }
 
         fn allowlist_on(env: &Env) -> bool {

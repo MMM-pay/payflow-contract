@@ -8,7 +8,7 @@ This page is the integration reference for the errors returned by the contracts 
 
 The Rust enums remain the source of truth: [plan-registry errors](../contracts/plan-registry/src/error.rs), [subscription errors](../contracts/subscription/src/error.rs), and [vault errors](../contracts/vault/src/error.rs). Error variants are append-only so existing client mappings remain stable.
 
-## Plan registry (101–145)
+## Plan registry (101–153)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -56,8 +56,16 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 143 | `PlanSoftDeleted` | `soft_delete_plan` was called for a plan that is already soft-deleted, or `set_plan_active(true)` tried to reactivate one (#218). |
 | 144 | `InvalidActivationLedger` | `set_plan_activation_ledger` was given an activation ledger that is not in the future (#216). |
 | 145 | `PlanFeeBpsTooHigh` | `set_plan_fee_bps` or `create_plans` was given a fee above `MAX_FEE_BPS` (#224). |
+| 146 | `MultisigRequired` | A critical admin operation was called directly while an admin multisig is configured; use `propose_admin_op` and `approve_admin_op`. |
+| 147 | `MultisigNotConfigured` | A multisig operation was proposed before any admin signers were configured. |
+| 148 | `NotAdminSigner` | The caller is not in the configured admin signer set. |
+| 149 | `InvalidAdminThreshold` | The admin multisig threshold is zero or larger than the signer set. |
+| 150 | `InvalidAdminSigners` | The admin signer set is empty, too large, or contains duplicates. |
+| 151 | `PendingAdminOpNotFound` | No pending admin operation exists for the given ID. |
+| 152 | `AdminOpAlreadyApproved` | This signer has already approved the pending admin operation. |
+| 153 | `AdminOpIdOverflow` | The pending admin operation ID counter would overflow `u64`. |
 
-## Subscription (301–383)
+## Subscription (301–391)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -140,8 +148,16 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 381 | `DisputeNotExpired` | `finalize_dispute` ran before the dispute's resolution timeout passed (#483). |
 | 382 | `InvalidDisputeTimeout` | `set_dispute_timeout` was given 0 or more than `MAX_DISPUTE_TIMEOUT_LEDGERS` ledgers (#483). |
 | 383 | `NothingToDispute` | `dispute_charge` ran for a mandate that has never settled a charge (#483). |
+| 384 | `MultisigRequired` | A critical admin operation was called directly while an admin multisig is configured; use `propose_admin_op` and `approve_admin_op`. |
+| 385 | `MultisigNotConfigured` | A multisig operation was proposed before any admin signers were configured. |
+| 386 | `NotAdminSigner` | The caller is not in the configured admin signer set. |
+| 387 | `InvalidAdminThreshold` | The admin multisig threshold is zero or larger than the signer set. |
+| 388 | `InvalidAdminSigners` | The admin signer set is empty, too large, or contains duplicates. |
+| 389 | `PendingAdminOpNotFound` | No pending admin operation exists for the given ID. |
+| 390 | `AdminOpAlreadyApproved` | This signer has already approved the pending admin operation. |
+| 391 | `AdminOpIdOverflow` | The pending admin operation ID counter would overflow `u64`. |
 
-## Vault (201–246)
+## Vault (201–255)
 
 | Code | Variant | Returned when |
 | --- | --- | --- |
@@ -191,5 +207,14 @@ The Rust enums remain the source of truth: [plan-registry errors](../contracts/p
 | 244 | `RecoveryDelayNotElapsed` | `complete_recovery` was called before the configured delay elapsed (#506). |
 | 245 | `SubscriptionAlreadySet` | `set_subscription` was called after a subscription contract was already configured; the pointer is one-time fixed wiring (#212). |
 | 246 | `BalanceAboveDustThreshold` | `sweep_dust` was called while the unreserved balance exceeds the caller's dust threshold (#206); nothing moves. |
+| 247 | `NotDelegate` | The caller is not the stored spending delegate for the vault owner, or the owner has no delegate to revoke. |
+| 248 | `MultisigRequired` | A critical admin operation was called directly while an admin multisig is configured; use `propose_admin_op` and `approve_admin_op`. |
+| 249 | `MultisigNotConfigured` | A multisig operation was proposed before any admin signers were configured. |
+| 250 | `NotAdminSigner` | The caller is not in the configured admin signer set. |
+| 251 | `InvalidAdminThreshold` | The admin multisig threshold is zero or larger than the signer set. |
+| 252 | `InvalidAdminSigners` | The admin signer set is empty, too large, or contains duplicates. |
+| 253 | `PendingAdminOpNotFound` | No pending admin operation exists for the given ID. |
+| 254 | `AdminOpAlreadyApproved` | This signer has already approved the pending admin operation. |
+| 255 | `AdminOpIdOverflow` | The pending admin operation ID counter would overflow `u64`. |
 
 When adding a new error, append it to the relevant enum and update this catalog in the same change. Clients should match on the numeric code and handle unknown future codes gracefully.

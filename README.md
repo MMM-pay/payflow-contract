@@ -166,6 +166,9 @@ events each flow emits, and what the protocol pause blocks.
 the trust assumptions and attack surface for charge, vault debit and refund.
 
 See the [event contribution guide](docs/adding-events.md) to add or change a
+typed contract event, test its wire layout and regenerate bindings, and
+[`docs/event-versioning.md`](docs/event-versioning.md) for the `version` field
+stamped into every event and when to bump the schema version.
 typed contract event, test its wire layout and regenerate bindings.
 [`docs/notifications.md`](docs/notifications.md) lists the notification events
 an off-chain service can subscribe to: charge upcoming, charge succeeded,

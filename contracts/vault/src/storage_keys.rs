@@ -96,4 +96,17 @@ pub enum DataKey {
     /// (user, token) balance below which a charge emits `LowBalance` (#472).
     /// Absent means 0: no alert.
     LowBalanceThreshold(Address, Address),
+    /// Spending delegate appointed by a vault owner (#476). Missing means the
+    /// owner has no delegate.
+    Delegate(Address),
+    /// Configured admin multisig signers (#478). Missing means the admin is
+    /// still a single signer and critical operations run directly.
+    AdminSigners,
+    /// Number of distinct signer approvals required by the admin multisig
+    /// (#478). Missing while the multisig is not configured.
+    AdminThreshold,
+    /// Pending admin operation awaiting signer approvals (#478).
+    PendingAdminOp(u64),
+    /// Next sequential pending-admin-operation ID (#478).
+    NextAdminOpId,
 }

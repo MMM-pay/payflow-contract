@@ -1,6 +1,9 @@
 //! Events emitted by the subscription contract.
+//!
+//! Every event carries `version`, the schema version described in
+//! `docs/event-versioning.md` (#482).
 
-use crate::types::DisputeOutcome;
+use crate::types::{AdminOperation, DisputeOutcome};
 use soroban_sdk::{contractevent, Address, BytesN, Symbol};
 
 /// Emitted when a subscriber opens a new mandate against a plan.
@@ -49,6 +52,8 @@ pub struct Subscribed {
     /// One-time setup fee frozen from the plan (#217), added to the first
     /// charge. `0` means none.
     pub setup_fee: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a batch of mandates is opened in a single call by
@@ -65,6 +70,8 @@ pub struct SubscribedMany {
     pub mandate_ids: soroban_sdk::Vec<u64>,
     /// IDs of the plans subscribed to, in request order.
     pub plan_ids: soroban_sdk::Vec<u64>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a mandate charge is successfully executed.
@@ -102,6 +109,8 @@ pub struct Charged {
     pub referral: i128,
     /// Account paid the referral share, if any.
     pub referrer: Option<Address>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Detailed receipt for a successful charge.
@@ -138,6 +147,8 @@ pub struct ChargeReceipt {
     pub merchant_net: i128,
     /// Subscriber's vault balance in `token` after this charge settled.
     pub vault_balance_remaining: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Merchant notification hook (#296): emitted the first time a due mandate's
@@ -175,6 +186,8 @@ pub struct ChargeFailed {
     pub failed_at: u64,
     /// Charges settled so far under this mandate.
     pub charges_made: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a subscriber cancels a mandate.
@@ -194,6 +207,34 @@ pub struct Cancelled {
     /// `cancel_page` emit. Carried on the wire so a merchant can compute
     /// churn without a contract read per cancellation.
     pub reason: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when a subscriber cancels before a plan's minimum commitment and
+/// the early termination fee is debited from their vault (#475).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EarlyTerminationCharged {
+    /// ID of the cancelled mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber whose vault balance was debited.
+    #[topic]
+    pub subscriber: Address,
+    /// Merchant that received the fee.
+    #[topic]
+    pub merchant: Address,
+    /// Token the fee was denominated in.
+    pub token: Address,
+    /// Fee amount debited from the vault.
+    pub amount: i128,
+    /// Minimum billing periods the plan required before free cancellation.
+    pub minimum_periods: u32,
+    /// Charges completed before cancellation.
+    pub charges_made: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the merchant ends a mandate, for example because it stopped
@@ -212,6 +253,8 @@ pub struct MandateEnded {
     pub subscriber: Address,
     /// Total number of charges completed before ending.
     pub charges_made: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a mandate is paused or resumed.
@@ -226,6 +269,8 @@ pub struct PauseChanged {
     pub subscriber: Address,
     /// Whether the mandate is now paused (`true`) or resumed (`false`).
     pub paused: bool,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a mandate's pause exceeds its merchant-set maximum and the
@@ -243,6 +288,8 @@ pub struct PauseExpired {
     pub max_pause_secs: u64,
     /// Timestamp at which the pause began.
     pub paused_at: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted once, on the first settled charge of a mandate created with a
@@ -261,6 +308,8 @@ pub struct MandateActivated {
     pub start_ledger: u32,
     /// Ledger sequence in which the activating charge settled.
     pub ledger: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a mandate reaches its maximum allowed charges and completes.
@@ -275,6 +324,8 @@ pub struct MandateCompleted {
     pub subscriber: Address,
     /// Total number of charges executed.
     pub charges_made: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// A merchant refunded part of what it collected for a mandate. The event
@@ -297,6 +348,8 @@ pub struct Refunded {
     pub amount: i128,
     /// Cumulative amount refunded on this mandate so far.
     pub refunded_total: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a mandate's ownership moves from one subscriber to another via
@@ -316,6 +369,8 @@ pub struct MandateTransferred {
     pub old_subscriber: Address,
     /// Subscriber the mandate moved to.
     pub new_subscriber: Address,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a subscriber moves a mandate onto a different plan.
@@ -352,6 +407,8 @@ pub struct Upgraded {
     pub period: u64,
     /// When the next charge falls due. The upgrade does not move it.
     pub next_charge: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a subscriber upgrades a mandate onto another plan via
@@ -389,6 +446,8 @@ pub struct MandateUpgraded {
     pub period: u64,
     /// When the next charge falls due. The upgrade does not move it.
     pub next_charge: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a subscriber changes the charge cap of their own open
@@ -402,6 +461,8 @@ pub struct MaxChargesChanged {
     pub subscriber: Address,
     /// New cap. 0 means the mandate is now open-ended.
     pub max_charges: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a subscriber sets, changes or revokes the one-off charge cap.
@@ -416,6 +477,8 @@ pub struct ExtraChargeCapChanged {
     pub subscriber: Address,
     /// Maximum amount authorized, or 0 when revoked.
     pub cap: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a mandate's one-time additional charge settles successfully.
@@ -447,6 +510,8 @@ pub struct ExtraCharged {
     pub referral: i128,
     /// Account paid the referral share, if any.
     pub referrer: Option<Address>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the admin schedules a protocol fee change (#426). A later
@@ -463,6 +528,8 @@ pub struct FeePending {
     pub new_fee_bps: u32,
     /// First ledger sequence at which the new fee applies.
     pub effective_at: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a scheduled protocol fee is written as the current fee (#426),
@@ -477,6 +544,8 @@ pub struct FeeActivated {
     pub new_fee_bps: u32,
     /// Ledger sequence from which the new fee applies.
     pub effective_at: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the admin stops new mandates from being created (#425).
@@ -487,6 +556,8 @@ pub struct ProtocolPaused {
     /// Admin account that paused mandate creation.
     #[topic]
     pub admin: Address,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the admin allows new mandates again (#425).
@@ -496,6 +567,8 @@ pub struct ProtocolUnpaused {
     /// Admin account that resumed mandate creation.
     #[topic]
     pub admin: Address,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the admin sets, replaces or removes the operator (#424).
@@ -507,6 +580,8 @@ pub struct OperatorChanged {
     pub admin: Address,
     /// New operator, or `None` when the role was removed.
     pub operator: Option<Address>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the operator changes the `charge_batch` limit (#424).
@@ -518,6 +593,8 @@ pub struct ChargeBatchLimitChanged {
     pub operator: Address,
     /// Most mandates one `charge_batch` may now take.
     pub limit: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the admin pauses or resumes the protocol (#285). Only emitted
@@ -531,6 +608,8 @@ pub struct ProtocolPauseChanged {
     pub admin: Address,
     /// `true` when the protocol is now paused, `false` when it resumed.
     pub paused: bool,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted after every state change to a mandate, carrying a complete snapshot
@@ -544,6 +623,8 @@ pub struct MandateUpdated {
     pub mandate_id: u64,
     /// Complete snapshot of the mandate after update.
     pub mandate: crate::types::Mandate,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a subscriber changes the seat count on their mandate.
@@ -563,6 +644,8 @@ pub struct SeatsChanged {
     pub old_seats: u32,
     /// Seat count after the change, effective from the next charge.
     pub new_seats: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the admin replaces this contract's wasm. Persistent state is
@@ -575,6 +658,8 @@ pub struct ContractUpgraded {
     #[topic]
     pub admin: Address,
     pub new_wasm_hash: BytesN<32>,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a plan's committed revenue per period changes. This allows
@@ -596,6 +681,8 @@ pub struct CommittedRevenueChanged {
     pub new_committed: i128,
     /// Billing period in seconds.
     pub period: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted ahead of a recurring charge, at most once per billing cycle, when
@@ -631,6 +718,8 @@ pub struct ChargeUpcoming {
     pub due_at: u64,
     /// The plan's notice window, in ledgers, when the notice was emitted.
     pub notice_ledgers: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a subscriber deletes a cancelled or completed mandate,
@@ -644,6 +733,8 @@ pub struct MandateDeleted {
     /// Account of the subscriber who deleted the mandate.
     #[topic]
     pub subscriber: Address,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant attaches a discount to a mandate (#37).
@@ -660,6 +751,8 @@ pub struct DiscountAttached {
     pub discount_bps: u32,
     /// Number of charges for which the discount applies.
     pub discount_charges: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a mandate transitions into the `PastDue` state (#34).
@@ -677,6 +770,8 @@ pub struct MarkedPastDue {
     pub subscriber: Address,
     /// Unix seconds when the mandate was marked past due.
     pub past_due_since: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a mandate enters its grace period after a failed charge (#469).
@@ -703,6 +798,8 @@ pub struct GracePeriodStarted {
     pub grace_period_secs: u64,
     /// Unix seconds when the grace period ends and cancellation is allowed.
     pub expires_at: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a past-due mandate is cancelled after the grace period (#34).
@@ -721,6 +818,8 @@ pub struct PastDueExpired {
     pub subscriber: Address,
     /// Unix seconds when the mandate was first marked past due.
     pub past_due_since: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a merchant reports metered usage for a mandate (#35).
@@ -735,6 +834,8 @@ pub struct UsageReported {
     pub merchant: Address,
     /// Amount of usage reported for the current billing period.
     pub amount: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a referral share is paid out to a referrer on a successful charge (#364).
@@ -751,6 +852,72 @@ pub struct ReferralPaid {
     pub token: Address,
     /// Amount paid to the referrer out of the merchant share.
     pub amount: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when the admin configures the admin multisig signer set and
+/// threshold (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminSignersSet {
+    /// Admin that configured the signer set.
+    #[topic]
+    pub admin: Address,
+    /// Signer addresses that may propose and approve operations.
+    pub signers: soroban_sdk::Vec<Address>,
+    /// Number of distinct approvals required to execute an operation.
+    pub threshold: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when a signer proposes a critical admin operation (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminOperationProposed {
+    /// Signer that proposed the operation.
+    #[topic]
+    pub proposer: Address,
+    /// Pending operation identifier.
+    #[topic]
+    pub op_id: u64,
+    /// Operation awaiting approvals.
+    pub operation: AdminOperation,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when another signer approves a pending admin operation, before the
+/// threshold is met (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminOperationApproved {
+    /// Signer that approved the operation.
+    #[topic]
+    pub approver: Address,
+    /// Pending operation identifier.
+    #[topic]
+    pub op_id: u64,
+    /// Number of distinct approvals recorded so far.
+    pub approvals: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
+}
+
+/// Emitted when a pending admin operation reaches the threshold and executes
+/// (#478).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminOperationExecuted {
+    /// Signer whose approval completed the threshold and executed it.
+    #[topic]
+    pub executor: Address,
+    /// Executed operation identifier.
+    #[topic]
+    pub op_id: u64,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted with `Charged` when a charge settles for less than the full price
@@ -773,6 +940,8 @@ pub struct PartialCharge {
     pub amount_due: i128,
     /// Amount actually debited from the subscriber, fee and tips included.
     pub amount_billed: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted for each mandate cancelled without its subscriber asking, because
@@ -791,6 +960,8 @@ pub struct MandateCancelled {
     pub plan_id: u64,
     /// Why it was cancelled. Always `plan_deleted` today.
     pub reason: Symbol,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a subscriber sets, changes or clears the rolling spending
@@ -808,6 +979,8 @@ pub struct SpendLimitChanged {
     pub amount: i128,
     /// New window length in ledgers, or `0` when the limit was cleared.
     pub window_ledgers: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a settled charge brings a mandate's rolling-window spend to
@@ -834,6 +1007,8 @@ pub struct SpendLimitReached {
     pub window_start_ledger: u32,
     /// Window length in ledgers.
     pub window_ledgers: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a subscriber flags a charge under a mandate as disputed
@@ -856,6 +1031,8 @@ pub struct DisputeOpened {
     pub opened_at: u64,
     /// Last ledger in which the merchant may resolve it.
     pub resolve_by_ledger: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when a dispute is closed, by the merchant or by its timeout (#483).
@@ -873,6 +1050,8 @@ pub struct DisputeResolved {
     /// Amount the merchant refunded. `0` when it refunded nothing or the
     /// dispute timed out; a timeout cannot move the merchant's funds.
     pub refunded: i128,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Emitted when the admin changes the dispute resolution timeout (#483).
@@ -884,6 +1063,8 @@ pub struct DisputeTimeoutChanged {
     pub admin: Address,
     /// New timeout in ledgers.
     pub ledger_count: u32,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }
 
 /// Structured notification (#486): emitted when a settled charge leaves its
@@ -917,4 +1098,6 @@ pub struct MandateExpiring {
     /// `true` when the mandate ended at its charge cap, `false` when it ended
     /// at its spend cap.
     pub max_charges_reached: bool,
+    /// Schema version of this event, currently `1` (#482).
+    pub version: u32,
 }

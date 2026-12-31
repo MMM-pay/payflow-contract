@@ -1,6 +1,6 @@
 //! Cross-contract interfaces for plan registry and vault clients.
 
-use crate::types::{Plan, PlanChargeTerms};
+use crate::types::{EarlyTerminationTerms, Plan, PlanChargeTerms};
 use soroban_sdk::{contractclient, Address, Env};
 
 /// Read side of `payflow-plan-registry`.
@@ -19,6 +19,9 @@ pub trait PlanRegistryInterface {
 
     /// Grace window for new mandates against this plan (#312).
     fn plan_grace_period(env: Env, plan_id: u64) -> u64;
+
+    /// Early termination fee and minimum commitment for this plan (#475).
+    fn plan_early_termination(env: Env, plan_id: u64) -> EarlyTerminationTerms;
 
     /// Merchant, token, period and charges-paused flag in one call, so a
     /// settlement reads the plan once.
