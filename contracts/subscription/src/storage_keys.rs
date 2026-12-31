@@ -81,10 +81,6 @@ pub enum DataKey {
     /// The `next_charge` timestamp a `ChargeUpcoming` notice was last
     /// emitted for (#437), so each billing cycle is announced at most once.
     ChargeNoticeSent(u64),
-    /// How much less the merchant received from a mandate's partial charges
-    /// than its full price would have paid (#429). Lowers the refund ceiling.
-    /// Absent means no partial charge was ever settled.
-    PartialShortfall(u64),
     /// Scan position of a deleted plan's mandate cancellation (#428), over the
     /// sign-up index followed by the moved-in index. Present from deletion on.
     DeletedPlanCursor(u64),

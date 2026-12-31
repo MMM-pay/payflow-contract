@@ -111,7 +111,6 @@ subscriber pays.
   favour; a cheaper plan takes effect at the next charge and never refunds
   anything. See [Plan Upgrade and Downgrade Semantics](docs/plan-changes.md)
   and [ADR 0006](docs/adr/0006-prorated-upgrade-charging.md).
-  anything. See [ADR 0006](docs/adr/0006-prorated-upgrade-charging.md).
 - A subscriber can authorize one separate additional charge with
   `set_extra_charge_cap`. Anyone may settle an amount up to that cap once;
   it counts toward the mandate's charge and spend limits but does not move the
@@ -215,8 +214,8 @@ by Stellar Wallets Kit) set to **Testnet**.
 2. **Fund your vault.** In the [demo](https://mmm-pay.github.io/payflow-frontend/),
    connect your wallet, open **Account** and deposit 5 XLM. The vault is the
    only balance a mandate can draw from, and you can withdraw it at any time.
-3. **Subscribe.** Open **Subscribe**, pick **Demo Monthly** (1 XLM every
-   minute; the name predates the period), set a charge limit of 3 and confirm.
+3. **Subscribe.** Open **Subscribe**, pick **Every minute demo** (1 XLM
+   every minute), set a charge limit of 3 and confirm.
 4. **Watch it bill.** The first charge is due at once. A scheduled keeper
    settles due mandates about every 15 minutes, and **Account** shows the
    charges. Anyone can settle a due mandate, so a merchant does not have to
@@ -224,37 +223,42 @@ by Stellar Wallets Kit) set to **Testnet**.
 5. **Stay in control.** Pause, resume or cancel from **Account**. Withdrawing
    your vault balance also stops further charges.
 6. **Be the merchant.** On **Merchant**, publish your own plan, charge due
-   mandates yourself, or end a subscriber's mandate.
+   mandates yourself, refund or discount a subscriber, or end a mandate.
 
 ## Deployed — Stellar Testnet
 
 | Contract | ID |
 |---|---|
-| `plan-registry` | [`CDQ5EJTVXXX2CBMHWP3BGGUDHSK6D4I25IF5XXH3QGL2TNTBMJUOFKDB`](https://stellar.expert/explorer/testnet/contract/CDQ5EJTVXXX2CBMHWP3BGGUDHSK6D4I25IF5XXH3QGL2TNTBMJUOFKDB) |
-| `vault` | [`CBNQEWSYYQOKNX5KB62OFT6ID5TCVSWN4PS4AXAJK6IWUEXOLVN6DXII`](https://stellar.expert/explorer/testnet/contract/CBNQEWSYYQOKNX5KB62OFT6ID5TCVSWN4PS4AXAJK6IWUEXOLVN6DXII) |
-| `subscription` | [`CD5YZUJU6WLFIHGAV4J2BV42GCVZE5ZGDUGSW5CBRIA47TQHSZZW3XMM`](https://stellar.expert/explorer/testnet/contract/CD5YZUJU6WLFIHGAV4J2BV42GCVZE5ZGDUGSW5CBRIA47TQHSZZW3XMM) |
+| `plan-registry` | [`CAWYEDOVCMOGCATG4GQ6DLDZBDDMEU5IM56UOCU4N4VGLGJVKFH5CWEF`](https://stellar.expert/explorer/testnet/contract/CAWYEDOVCMOGCATG4GQ6DLDZBDDMEU5IM56UOCU4N4VGLGJVKFH5CWEF) |
+| `vault` | [`CC4RR234RNXSHADIXUBE5E3P5OJ7MCKXDSZR2FF6HZKIG4UFROHV6GLY`](https://stellar.expert/explorer/testnet/contract/CC4RR234RNXSHADIXUBE5E3P5OJ7MCKXDSZR2FF6HZKIG4UFROHV6GLY) |
+| `subscription` | [`CAEUOVWVGHNVUR2CY6VZQBDCC44XZSYQWFEGXF6Q2AYT64JSYSYDRSBK`](https://stellar.expert/explorer/testnet/contract/CAEUOVWVGHNVUR2CY6VZQBDCC44XZSYQWFEGXF6Q2AYT64JSYSYDRSBK) |
 
 Settlement token: the native XLM Stellar Asset Contract
 (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`). The same ids, the admin and the ledger the suite was
 deployed at are in [`deployments/testnet.env`](deployments/testnet.env).
 
-**Which code is deployed.** These ids run the contracts as of
-[`31b6a4c`](https://github.com/MMM-pay/payflow-contract/tree/31b6a4c)
-(2026-10-09): plans, the vault, and mandates with subscribe, permissionless
-`charge`, pause, cancel and merchant-side end, plus a protocol fee frozen
-into each mandate. `main` has grown well past that, with trials, discounts,
-plan versions and upgrades, refunds, mandate transfers, profiles,
-`deposit_for`, batch charging and keeper fees. All of it is covered by
-`cargo test`, but **none of it is deployed**: `payflow_subscription.wasm`
-on `main` is about 192 KB, over the network's 131,072-byte contract size
-limit (`ci/wasm_budgets.json`, `scripts/check_wasm_size.py`). Deploying it
-first needs the subscription contract split into smaller contracts.
+**Which code is deployed.** These ids run `main` as released:
+[v0.3.0](https://github.com/MMM-pay/payflow-contract/releases/tag/v0.3.0) for
+the registry and the vault, and
+[v0.3.1](https://github.com/MMM-pay/payflow-contract/releases/tag/v0.3.1) for
+the subscription contract, which was upgraded in place with
+`scripts/upgrade.sh`. Everything `cargo test` covers is therefore on testnet:
+trials, discounts, refunds, disputes, plan changes, dated pauses, mandate
+transfers, merchant profiles, sponsor deposits and keeper tips.
+
+**How it fits.** The network rejects contracts over 131,072 bytes, and
+`payflow_subscription.wasm` is about 192 KB as compiled. Nearly half of that
+is documentation text the compiler embeds in the interface section.
+`scripts/strip_spec_docs.py` removes only those strings, which leaves about
+108 KB with the same code and the same interface. `deploy.sh`, `upgrade.sh`
+and the releases all ship that version, and CI fails if it goes over the limit.
 
 **Verify it on-chain in one command.** `npm run demo` in
 [payflow-frontend](https://github.com/MMM-pay/payflow-frontend#1-judges-guide)
 drives these deployed contracts end to end with fresh Friendbot accounts:
-create a plan, deposit, subscribe, have a third-party keeper charge, refuse
-an early charge, charge again, cancel, withdraw. It prints every
+create a plan, deposit and subscribe with one signature, have a third-party
+keeper charge for a tip, refuse an early charge, charge again, dispute a
+charge, settle it with a refund, cancel, withdraw. It prints every
 transaction hash.
 
 ## Testing networks
@@ -271,7 +275,7 @@ See [TESTING_NETWORKS.md](docs/TESTING_NETWORKS.md) for guidance on testing on t
 # prerequisites: Rust 1.96+, stellar-cli 27+
 rustup target add wasm32v1-none
 
-cargo test --all          # 250 tests
+cargo test --all          # 1,100+ tests
 stellar contract build    # wasm -> target/wasm32v1-none/release
 ```
 

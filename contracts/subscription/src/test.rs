@@ -4399,6 +4399,48 @@ fn refund_cap_grows_with_every_charge() {
 }
 
 #[test]
+fn refund_cap_after_a_discounted_charge_is_what_the_merchant_received() {
+    let w = world();
+    let plan_id = w.plan();
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.attach_discount(&w.merchant, &id, &5_000, &1);
+    w.sub.charge(&w.keeper, &id);
+
+    // Half price, less the 1% protocol fee.
+    let received = w.token_client.balance(&w.merchant);
+    assert_eq!(received, 4_950);
+    assert_eq!(
+        w.sub.try_refund(&w.merchant, &id, &(received + 1)),
+        Err(Ok(Error::RefundExceedsReceived))
+    );
+    w.sub.refund(&w.merchant, &id, &received);
+}
+
+#[test]
+fn refund_cap_is_not_repriced_by_a_plan_change() {
+    let w = world();
+    let plan_id = w.plan();
+    let cheaper = w.plan_priced(PRICE / 2);
+    let user = w.subscriber(100_000);
+    let id = w
+        .sub
+        .subscribe(&user, &plan_id, &w.token, &0, &0, &None::<Address>);
+    w.sub.charge(&w.keeper, &id);
+    let received = w.token_client.balance(&w.merchant);
+
+    w.sub.upgrade(&user, &id, &cheaper);
+
+    assert_eq!(
+        w.sub.try_refund(&w.merchant, &id, &(received + 1)),
+        Err(Ok(Error::RefundExceedsReceived))
+    );
+    w.sub.refund(&w.merchant, &id, &received);
+}
+
+#[test]
 fn refund_cap_includes_the_extra_charge_merchant_receipt() {
     let w = world();
     let plan_id = w.plan();

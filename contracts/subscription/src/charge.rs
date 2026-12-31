@@ -27,17 +27,14 @@ pub(super) fn split_amount(
     Ok((fee, tip, referral, merchant_gross - tip - referral))
 }
 
-pub(super) fn split(mandate: &Mandate) -> Result<(i128, i128, i128, i128), Error> {
-    split_amount(mandate, mandate.amount)
-}
-
+/// What the merchant has collected for this mandate: everything billed so far,
+/// less the frozen fee, tip and referral shares.
+///
+/// `total_spent` moves with every settled charge, so discounted, partial,
+/// setup-fee and extra charges all count for what they really paid, and a plan
+/// change does not reprice the past. Splitting the total instead of each
+/// charge rounds down, so this never exceeds what was received.
 pub(super) fn merchant_received(mandate: &Mandate) -> Result<i128, Error> {
-    let (_, _, _, merchant_amount) = split(mandate)?;
-    let recurring_charges = mandate
-        .charges_made
-        .saturating_sub(u32::from(mandate.extra_charge_used));
-    merchant_amount
-        .checked_mul(i128::from(recurring_charges))
-        .and_then(|amount| amount.checked_add(mandate.extra_charge_merchant_received))
-        .ok_or(Error::AmountOverflow)
+    let (_, _, _, merchant_amount) = split_amount(mandate, mandate.total_spent)?;
+    Ok(merchant_amount)
 }
