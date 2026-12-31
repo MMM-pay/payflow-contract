@@ -7,6 +7,16 @@ change the contract interface.
 
 ## Unreleased
 
+## [0.3.1] - 2026-12-31
+
+### Fixed
+
+- The refund ceiling is now what the merchant really collected. It was the
+  mandate's current price times the number of charges, so after a discounted
+  charge or a plan change the contract accepted refunds above that amount, or
+  refused ones below it. It applies to `refund` and `resolve_dispute`. The
+  separate shortfall entry for partial charges is no longer needed.
+
 ## [0.3.0] - 2026-12-31
 
 The first release of `main` that fits on the network, and the version deployed

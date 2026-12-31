@@ -11,13 +11,14 @@
 # uploaded first; its hash is then passed to the contract's `upgrade_wasm`
 # function, which swaps the code without touching any storage.
 #
-# Reads the contract ids from deployments/<network>.env.
+# Reads the contract ids from deployments/<network>.env. Set SKIP_BUILD=1 and
+# WASM_DIR to upgrade to WASMs that are already built, such as a release.
 set -euo pipefail
 
 CONTRACT="${1:?usage: upgrade.sh <plan-registry|vault|subscription> <network> [source]}"
 NETWORK="${2:-testnet}"
 SOURCE="${3:-payflow-deployer}"
-WASM_DIR="target/deploy"
+WASM_DIR="${WASM_DIR:-target/deploy}"
 
 case "$CONTRACT" in
   plan-registry) WASM="payflow_plan_registry.wasm";  ID_VAR="PLAN_REGISTRY_ID" ;;
@@ -34,9 +35,11 @@ ENV_FILE="deployments/$NETWORK.env"
 . "$ENV_FILE"
 ID="${!ID_VAR:?missing $ID_VAR in $ENV_FILE}"
 
-echo "==> building"
-stellar contract build >/dev/null
-python3 scripts/strip_spec_docs.py target/wasm32v1-none/release "$WASM_DIR"
+if [[ -z "${SKIP_BUILD:-}" ]]; then
+  echo "==> building"
+  stellar contract build >/dev/null
+  python3 scripts/strip_spec_docs.py target/wasm32v1-none/release "$WASM_DIR"
+fi
 
 echo "==> uploading $WASM"
 HASH="$(stellar contract upload --wasm "$WASM_DIR/$WASM" --source "$SOURCE" --network "$NETWORK" | tail -1)"

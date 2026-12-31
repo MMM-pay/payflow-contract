@@ -1336,27 +1336,11 @@ mod contract {
                 }
             }
 
-            // The refund ceiling assumes every charge paid the full price, so
-            // record what this one fell short by.
-            let shortfall_total = if partial {
-                let (_, _, _, full_merchant_amount) = super::charge::split(&mandate)?;
-                let shortfall = (full_merchant_amount - merchant_amount).max(0);
-                Some(
-                    Self::read_partial_shortfall(env, mandate_id)
-                        .checked_add(shortfall)
-                        .ok_or(Error::AmountOverflow)?,
-                )
-            } else {
-                None
-            };
-
-            if let Err(failure) = vault.try_debit_multi_mandate(
-                &mandate.subscriber,
-                &mandate.token,
-                &mandate_id,
-                &legs,
-            ) {
-                return Err(super::charge::ChargeStop::from_vault(failure.ok()));
+            if vault
+                .try_debit_multi_mandate(&mandate.subscriber, &mandate.token, &mandate_id, &legs)
+                .is_err()
+            {
+                return Err(Error::VaultCallFailed);
             }
 
             if let Some((window, limit, reached)) = spend_window {
@@ -1376,13 +1360,6 @@ mod contract {
                     }
                     .publish(env);
                 }
-            }
-
-            if let Some(total) = shortfall_total {
-                let key = DataKey::PartialShortfall(mandate_id);
-                let p = env.storage().persistent();
-                p.set(&key, &total);
-                p.extend_ttl(&key, PERSIST_THRESHOLD, PERSIST_BUMP);
             }
 
             // Settling through a scheduled pause that has run its course resumes
@@ -2666,7 +2643,6 @@ mod contract {
             p.remove(&DataKey::MandateSetupFee(mandate_id));
             p.remove(&DataKey::FirstFailedCharge(mandate_id));
             p.remove(&DataKey::ChargeNoticeSent(mandate_id));
-            p.remove(&DataKey::PartialShortfall(mandate_id));
             p.remove(&DataKey::MandateSpendLimit(mandate_id));
             p.remove(&DataKey::MandateSpendWindow(mandate_id));
             p.remove(&DataKey::MandateDispute(mandate_id));
@@ -2831,7 +2807,7 @@ mod contract {
         /// its holdings.
         ///
         /// Total refunds are capped at what the merchant actually collected for
-        /// this mandate (price minus the frozen fee and tip, per settled charge),
+        /// this mandate (the amount billed minus the frozen fee, tip and referral),
         /// so a merchant can never "refund" more than it ever received. The cap
         /// holds regardless of mandate status, which is why a cancelled mandate
         /// remains refundable.
@@ -2865,9 +2841,7 @@ mod contract {
                 return Err(Error::InvalidAmount);
             }
 
-            let remaining = super::charge::merchant_received(&mandate)?
-                - Self::read_partial_shortfall(&env, mandate_id)
-                - mandate.refunded;
+            let remaining = super::charge::merchant_received(&mandate)? - mandate.refunded;
             if amount > remaining {
                 return Err(Error::RefundExceedsReceived);
             }
@@ -4287,9 +4261,7 @@ mod contract {
 
             let mut refunded = 0;
             if refund_amount > 0 {
-                let remaining = super::charge::merchant_received(&mandate)?
-                    - Self::read_partial_shortfall(&env, mandate_id)
-                    - mandate.refunded;
+                let remaining = super::charge::merchant_received(&mandate)? - mandate.refunded;
                 if refund_amount > remaining {
                     return Err(Error::RefundExceedsReceived);
                 }
@@ -4995,13 +4967,6 @@ mod contract {
             }
             let vault_addr: Address = Self::cfg_address(env, DataKey::Vault)?;
             Ok(Self::billable(&VaultClient::new(env, &vault_addr), mandate, amount)? > 0)
-        }
-
-        fn read_partial_shortfall(env: &Env, mandate_id: u64) -> i128 {
-            env.storage()
-                .persistent()
-                .get(&DataKey::PartialShortfall(mandate_id))
-                .unwrap_or(0)
         }
 
         /// The rolling spend window a settled charge of `amount` would leave,
