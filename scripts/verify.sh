@@ -5,7 +5,7 @@ set -euo pipefail
 
 NETWORK="${1:-testnet}"
 ENV_FILE="deployments/$NETWORK.env"
-WASM_DIR="target/wasm32v1-none/release"
+WASM_DIR="target/deploy"
 
 command -v stellar >/dev/null || { echo "stellar CLI not found" >&2; exit 1; }
 command -v sha256sum >/dev/null || { echo "sha256sum not found" >&2; exit 1; }
@@ -20,6 +20,7 @@ command -v sha256sum >/dev/null || { echo "sha256sum not found" >&2; exit 1; }
 
 echo "==> building source WASMs"
 stellar contract build >/dev/null
+python3 scripts/strip_spec_docs.py target/wasm32v1-none/release "$WASM_DIR"
 
 TEMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TEMP_DIR"' EXIT

@@ -20,7 +20,7 @@ echo "==> seeding sample plans and mandates"
 MANDATE="$(./scripts/seed.sh "$NETWORK")"
 MERCHANT="$(stellar keys address pf-demo-merchant)"
 
-echo "==> charging as an unrelated third party"
+echo "==> settling the mandate (anyone may call charge; here the merchant does)"
 # Run the charge unfiltered: grepping the output for "Charged|Error" would
 # let a failed charge exit zero, so CI could go green without billing.
 stellar contract invoke --id "$SUBSCRIPTION" --source pf-demo-merchant --network "$NETWORK" \

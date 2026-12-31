@@ -15,9 +15,11 @@ clippy:
 test:
     cargo test --all
     ./scripts/check_auth_tests.sh
+    python3 -m unittest discover -s scripts
 
 build:
     stellar contract build
+    python3 scripts/strip_spec_docs.py
 
 # Compare built wasm sizes with ci/wasm_budgets.json (#457). Run after build.
 wasm-size:

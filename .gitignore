@@ -12,3 +12,5 @@ target/
 contracts/*/test_snapshots/*
 !contracts/*/test_snapshots/events/
 !contracts/*/test_snapshots/budgets.csv
+
+__pycache__/

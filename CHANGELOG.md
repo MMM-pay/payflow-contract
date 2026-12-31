@@ -7,6 +7,19 @@ change the contract interface.
 
 ## Unreleased
 
+### Fixed
+
+- **`main` can be deployed again.** The subscription WASM was 192,419 bytes,
+  over the network's 131,072-byte limit, but 109 KB of that was `///` comments
+  that soroban-sdk embeds in the contract spec. `scripts/strip_spec_docs.py`
+  packages a copy without them in `target/deploy/` (108,207 bytes, same code,
+  same interface), and `deploy.sh`, `upgrade.sh`, `verify.sh`, CI and releases
+  now use it. The size check fails, instead of warning, over the limit.
+- `scripts/upgrade.sh` calls `upgrade_wasm`. It still called `upgrade`, which on
+  the subscription contract now changes a mandate's plan.
+- `scripts/seed.sh`, and so `scripts/demo.sh`, uses the current `create_plan` and
+  `subscribe` arguments.
+
 ### Added
 
 - **#480: rolling-window spending limits per mandate.** New subscriber entry
