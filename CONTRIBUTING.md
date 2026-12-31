@@ -70,7 +70,7 @@ opens an issue automatically when a new advisory affects the dependency tree.
 
 ## Upgrades and storage compatibility
 
-All three contracts expose an admin-gated `upgrade(new_wasm_hash)`; deploy the
+All three contracts expose an admin-gated `upgrade_wasm(new_wasm_hash)`; deploy the
 new wasm with `scripts/upgrade.sh <contract> <network>`. An upgrade swaps only
 the code — instance and persistent storage stay as they are, so the new code
 must read exactly the keys and shapes the old code wrote:
@@ -123,16 +123,22 @@ committing it.
 ### WASM size budgets
 
 Each deployable contract has a byte budget in `ci/wasm_budgets.json`. The
-`wasm-size-budget` CI job checks the release WASM from the `build` job against
+`wasm-size-budget` CI job checks the packaged WASM from the `build` job against
 it with `scripts/check_wasm_size.py`, writes a size/budget/headroom table to the
 step summary, and fails when a contract is over budget, when a built contract
 has no budget, or when a budgeted contract was not built.
 
 If a change has to make a contract bigger, raise its `max_bytes` in the same PR
 and update its `reason` to say why; reviewers see the increase in the diff.
-The job also warns when a contract is over Stellar's deployable size limit
-(`network_limit_bytes`); such a contract cannot be deployed at all.
-Locally, run `stellar contract build` and then `just wasm-size`.
+The job also fails when a contract is over Stellar's deployable size limit
+(`network_limit_bytes`), whatever its budget says.
+Locally, run `just build` and then `just wasm-size`.
+
+The packaged WASM comes from `scripts/strip_spec_docs.py`. soroban-sdk embeds
+every `///` comment in the contract, which used to make the subscription
+contract too large to deploy. The script empties those doc strings in a copy
+under `target/deploy/` and changes nothing else, so write doc comments freely:
+they cost no deployed bytes. Bindings are generated from the unstripped build.
 
 ### Event snapshots
 
