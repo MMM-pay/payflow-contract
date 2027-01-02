@@ -161,8 +161,8 @@ pub use events::{
     CommittedRevenueChanged, ContractUpgraded, DiscountAttached, DisputeOpened, DisputeResolved,
     DisputeTimeoutChanged, ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending,
     GracePeriodStarted, MandateActivated, MandateCancelled, MandateCompleted, MandateDeleted,
-    MandateEnded, MandateTransferred, MandateUpdated, MandateUpgraded, MarkedPastDue,
-    MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
+    MandateEnded, MandateMigrated, MandateTransferred, MandateUpdated, MandateUpgraded,
+    MarkedPastDue, MaxChargesChanged, OperatorChanged, PartialCharge, PastDueExpired, PauseChanged,
     ProtocolPauseChanged, ProtocolPaused, ProtocolUnpaused, ReferralPaid, Refunded, SeatsChanged,
     SpendLimitChanged, SpendLimitReached, Subscribed, Upgraded, UsageReported,
 };
@@ -293,7 +293,7 @@ mod contract {
         DisputeOutcome, DisputeResolved, DisputeTimeoutChanged, Env, Error, EstimatedEnd,
         ExtraChargeCapChanged, ExtraCharged, FeeActivated, FeePending, GracePeriodStarted,
         LegacyMandate, Mandate, MandateActivated, MandateCancelled, MandateCompleted,
-        MandateDeleted, MandateEnded, MandateStatus, MandateSummary, MandateTerms,
+        MandateDeleted, MandateEnded, MandateMigrated, MandateStatus, MandateSummary, MandateTerms,
         MandateTransferred, MandateUpdated, MandateUpgraded, MarkedPastDue, MaxChargesChanged,
         OperatorChanged, PartialCharge, PastDueExpired, PauseChanged, PendingFee,
         PendingMandateTransfer, Plan, PlanChargeTerms, PlanRegistryClient, PlanSnapshot,
@@ -2382,7 +2382,7 @@ mod contract {
         /// Requires authorization from `new_subscriber`.
         ///
         /// # Events
-        /// Emits [`MandateUpdated`] and [`MandateTransferred`].
+        /// Emits [`MandateUpdated`], [`MandateMigrated`] and [`MandateTransferred`].
         pub fn accept_mandate_owner(
             env: Env,
             new_subscriber: Address,
@@ -2432,7 +2432,7 @@ mod contract {
         /// Requires authorization from both `subscriber` and `new_subscriber`.
         ///
         /// # Events
-        /// Emits [`MandateUpdated`] and [`MandateTransferred`].
+        /// Emits [`MandateUpdated`], [`MandateMigrated`] and [`MandateTransferred`].
         ///
         /// # Errors
         /// Returns [`Error::SameSubscriber`] if both addresses are the same,
@@ -5552,6 +5552,13 @@ mod contract {
             MandateUpdated {
                 mandate_id,
                 mandate,
+            }
+            .publish(env);
+            MandateMigrated {
+                mandate_id,
+                old_owner: old_subscriber.clone(),
+                new_owner: new_subscriber.clone(),
+                ledger: env.ledger().sequence(),
             }
             .publish(env);
             MandateTransferred {

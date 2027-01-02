@@ -1334,5 +1334,34 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = PlanCreatedEvent | PlanDeletedEvent | PlanExpiredEvent | PlanRenamedEvent | PlanTagsSetEvent | PlansCreatedEvent | PlanExpirySetEvent | PlanFeeBpsSetEvent | ProfileUpdatedEvent | PlanSetupFeeSetEvent | PlanSoftDeletedEvent | PlanTransferredEvent | ContractUpgradedEvent | PlanSuccessorSetEvent | PlanActivationSetEvent | PlanCategoriesSetEvent | PlanStatusChangedEvent | PlanGracePeriodSetEvent | PlanTrialPeriodSetEvent | PlanMetadataUpdatedEvent | PlanTemplateCreatedEvent | PlanPartialChargeSetEvent | PlanMaxSubscribersSetEvent | PlanOwnershipProposedEvent | PlanPreChargeNoticeSetEvent | MerchantPlanTransferredEvent | PlanChargesPausedChangedEvent | PlanMinimumCommitmentSetEvent | MerchantOwnershipProposedEvent;
+    export type ContractEvent = 
+      | PlanCreatedEvent
+      | PlanDeletedEvent
+      | PlanExpiredEvent
+      | PlanRenamedEvent
+      | PlanTagsSetEvent
+      | PlansCreatedEvent
+      | PlanExpirySetEvent
+      | PlanFeeBpsSetEvent
+      | ProfileUpdatedEvent
+      | PlanSetupFeeSetEvent
+      | PlanSoftDeletedEvent
+      | PlanTransferredEvent
+      | ContractUpgradedEvent
+      | PlanSuccessorSetEvent
+      | PlanActivationSetEvent
+      | PlanCategoriesSetEvent
+      | PlanStatusChangedEvent
+      | PlanGracePeriodSetEvent
+      | PlanTrialPeriodSetEvent
+      | PlanMetadataUpdatedEvent
+      | PlanTemplateCreatedEvent
+      | PlanPartialChargeSetEvent
+      | PlanMaxSubscribersSetEvent
+      | PlanOwnershipProposedEvent
+      | PlanPreChargeNoticeSetEvent
+      | MerchantPlanTransferredEvent
+      | PlanChargesPausedChangedEvent
+      | PlanMinimumCommitmentSetEvent
+      | MerchantOwnershipProposedEvent;
     

@@ -7,6 +7,15 @@ change the contract interface.
 
 ## Unreleased
 
+### Added
+
+- **#420: `MandateMigrated` event.** Every successful ownership move of a
+  mandate (`accept_mandate_owner` or `transfer_mandate`) emits `MandateMigrated`
+  with `mandate_id`, `old_owner`, `new_owner` and the `ledger` that recorded it,
+  before `MandateTransferred`. Documented in the events reference and pinned by
+  a snapshot test. Interface follow-up: regenerate bindings; `payflow-backend`,
+  `payflow-frontend` and `payflow-docs` can index the new event.
+
 ## [0.3.1] - 2026-12-31
 
 ### Fixed

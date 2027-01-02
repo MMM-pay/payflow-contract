@@ -1,4 +1,4 @@
-import {Error, ContractHealth, SpendLimit, ReserveUpdate, RecoveryConfig, UpgradeRecord, PendingRecovery, BalanceSnapshot, CommittedVsFreeBalance, ContractEvent} from './types.js';
+import {Error, ContractHealth, SpendLimit, ReserveUpdate, RecoveryConfig, UpgradeRecord, PendingRecovery, BalanceSnapshot, StorageOperation, CommittedVsFreeBalance, ContractEvent} from './types.js';
 import {Result, Spec, AssembledTransaction, Client as ContractClient, ClientOptions as ContractClientOptions, MethodOptions, ExternalExecutableRef} from '@stellar/stellar-sdk/contract';
 import {Address, xdr} from '@stellar/stellar-sdk';
 

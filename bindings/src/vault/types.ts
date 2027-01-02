@@ -987,5 +987,30 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = DebitEvent | DepositEvent | WithdrawEvent | DustSweptEvent | LowBalanceEvent | ReserveSetEvent | WithdrawToEvent | OperatorSetEvent | PausedEventEvent | DepositCapSetEvent | MinBalanceSetEvent | UnpausedEventEvent | VaultTransferEvent | ContractUpgradedEvent | DelegatedDepositEvent | EmergencyWithdrawEvent | RecoveryCancelledEvent | RecoveryCompletedEvent | RecoveryInitiatedEvent | CooldownWithdrawalEvent | SnapshotIntervalSetEvent | TokenAllowlistUpdatedEvent | WithdrawalCosignerSetEvent | LowBalanceThresholdSetEvent | LargeWithdrawalThresholdSetEvent;
+    export type ContractEvent = 
+      | DebitEvent
+      | DepositEvent
+      | WithdrawEvent
+      | DustSweptEvent
+      | LowBalanceEvent
+      | ReserveSetEvent
+      | WithdrawToEvent
+      | OperatorSetEvent
+      | PausedEventEvent
+      | DepositCapSetEvent
+      | MinBalanceSetEvent
+      | UnpausedEventEvent
+      | VaultTransferEvent
+      | ContractUpgradedEvent
+      | DelegatedDepositEvent
+      | EmergencyWithdrawEvent
+      | RecoveryCancelledEvent
+      | RecoveryCompletedEvent
+      | RecoveryInitiatedEvent
+      | CooldownWithdrawalEvent
+      | SnapshotIntervalSetEvent
+      | TokenAllowlistUpdatedEvent
+      | WithdrawalCosignerSetEvent
+      | LowBalanceThresholdSetEvent
+      | LargeWithdrawalThresholdSetEvent;
     

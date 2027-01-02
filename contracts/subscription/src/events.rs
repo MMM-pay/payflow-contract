@@ -299,6 +299,24 @@ pub struct Refunded {
     pub refunded_total: i128,
 }
 
+/// Emitted when a mandate changes owner, on every successful ownership move
+/// (#420). Carries the ledger sequence that recorded the migration so indexers
+/// can order transfers without a separate lookup.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MandateMigrated {
+    /// ID of the migrated mandate.
+    #[topic]
+    pub mandate_id: u64,
+    /// Subscriber the mandate moved away from.
+    #[topic]
+    pub old_owner: Address,
+    /// Subscriber the mandate moved to.
+    pub new_owner: Address,
+    /// Ledger sequence in which the migration was recorded.
+    pub ledger: u32,
+}
+
 /// Emitted when a mandate's ownership moves from one subscriber to another via
 /// `propose_mandate_owner` / `accept_mandate_owner`, or in one call via
 /// `transfer_mandate` (#471). Future charges are debited from the new
