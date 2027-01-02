@@ -619,6 +619,17 @@ Structured notification (#486): emitted when a settled charge leaves its mandate
 | `last_charge` | `u64` |  | Unix seconds of the final settled charge. |
 | `max_charges_reached` | `bool` |  | `true` when the mandate ended at its charge cap, `false` when it ended at its spend cap. |
 
+### `MandateMigrated` (`mandate_migrated`)
+
+Emitted when a mandate changes owner, on every successful ownership move (#420). Carries the ledger sequence that recorded the migration so indexers can order transfers without a separate lookup.
+
+| Field | Type | Topic | Description |
+| --- | --- | --- | --- |
+| `mandate_id` | `u64` | yes | ID of the migrated mandate. |
+| `old_owner` | `Address` | yes | Subscriber the mandate moved away from. |
+| `new_owner` | `Address` |  | Subscriber the mandate moved to. |
+| `ledger` | `u32` |  | Ledger sequence in which the migration was recorded. |
+
 ### `MandateTransferred` (`mandate_transferred`)
 
 Emitted when a mandate's ownership moves from one subscriber to another via `propose_mandate_owner` / `accept_mandate_owner`, or in one call via `transfer_mandate` (#471). Future charges are debited from the new subscriber's vault; the mandate's history, its frozen terms and the merchant index are unchanged. An unused one-off charge authorization does not carry over. Preceded by a `MandateUpdated` with the full mandate.

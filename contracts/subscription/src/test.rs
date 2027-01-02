@@ -15250,6 +15250,12 @@ fn transfer_mandate_changes_only_the_owner_and_future_charges_follow() {
         mandate_id: id,
         mandate: expected.clone(),
     };
+    let migrated = MandateMigrated {
+        mandate_id: id,
+        old_owner: old.clone(),
+        new_owner: new.clone(),
+        ledger: w.env.ledger().sequence(),
+    };
     let transferred = MandateTransferred {
         mandate_id: id,
         old_subscriber: old.clone(),
@@ -15259,6 +15265,7 @@ fn transfer_mandate_changes_only_the_owner_and_future_charges_follow() {
         w.env.events().all().events(),
         [
             updated.to_xdr(&w.env, &w.sub_id),
+            migrated.to_xdr(&w.env, &w.sub_id),
             transferred.to_xdr(&w.env, &w.sub_id)
         ]
     );

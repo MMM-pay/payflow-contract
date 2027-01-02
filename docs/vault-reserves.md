@@ -94,7 +94,7 @@ In the table below, `R` is `reserved(user, token, mandate_id)` before the call,
 | `withdraw` / `withdraw_to` / `withdraw_all` (`amt`) | Vault | `0` | `0` | `-amt` | `Withdraw` / `WithdrawTo` (none if `withdraw_all` returns `0`) |
 | `debit` / `debit_split` / other mandate `m2` charge (`amt`) | Vault | `0` (`m1` untouched) | `-min(R_m2, amt)` | `-(amt - min(R_m2, amt))` | `Debit` |
 | `set_paused` / `pause_until` | Subscription | `0` | `0` | `0` | `MandateUpdated`, `PauseChanged` |
-| `propose_mandate_owner` / `accept_mandate_owner` | Subscription | `0` (stays on old subscriber) | `0` | `0` | `MandateTransferred` |
+| `propose_mandate_owner` / `accept_mandate_owner` / `transfer_mandate` | Subscription | `0` (stays on old subscriber) | `0` | `0` | `MandateUpdated`, `MandateMigrated`, `MandateTransferred` |
 | `cancel` / `cancel_with_reason` / `cancel_page` / `end_mandate` | Subscription | `0` (not auto-released) | `0` | `0` | `MandateUpdated`, `Cancelled` / `MandateEnded`, `CommittedRevenueChanged` |
 | Mandate completes via `charge` (`max_charges` / `max_total`) | Subscription → Vault | `-min(R, total)` | `-min(R, total)` | `-(total - min(R, total))` | `Debit`, `MandateUpdated`, `Charged`, `MandateCompleted` |
 | Mandate completes via `set_max_charges` | Subscription | `0` (not auto-released) | `0` | `0` | `MandateUpdated`, `MaxChargesChanged`, `MandateCompleted` |

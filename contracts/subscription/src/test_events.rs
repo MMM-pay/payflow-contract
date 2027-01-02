@@ -464,6 +464,22 @@ fn committed_revenue_event_excludes_derivable_previous_value() {
 }
 
 #[test]
+fn mandate_migrated_layout() {
+    let env = Env::default();
+    snapshot(
+        &env,
+        "mandate_migrated",
+        super::MandateMigrated::spec_xdr(),
+        &super::MandateMigrated {
+            mandate_id: 11,
+            old_owner: address(&env),
+            new_owner: address(&env),
+            ledger: 1_005,
+        },
+    );
+}
+
+#[test]
 fn mandate_deleted_layout() {
     let env = Env::default();
     snapshot(
