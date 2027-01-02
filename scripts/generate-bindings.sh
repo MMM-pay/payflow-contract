@@ -82,4 +82,28 @@ if (wrapped === updated) {
 }
 fs.writeFileSync(file, wrapped);
 NODE
+
+  # The generated `ContractEvent` union is one long line that grows with every
+  # event. Wrap it so a large event set never trips the long-source-line rule.
+  node - "$OUT_DIR/$package_name/types.ts" <<'NODE'
+const fs = require('node:fs');
+const file = process.argv[2];
+const source = fs.readFileSync(file, 'utf8');
+const wrapped = source.replace(
+  /^([ \t]*)(export type ContractEvent = )([^;]+);$/gm,
+  (match, indent, prefix, body) => {
+    const members = body.split(' | ');
+    const lines = members.map(
+      (member, index) =>
+        `${indent}  | ${member}${index < members.length - 1 ? '' : ';'}`
+    );
+    return `${indent}${prefix}\n${lines.join('\n')}`;
+  }
+);
+if (wrapped === source) {
+  console.error(`No single-line ContractEvent union found in ${file}`);
+  process.exit(1);
+}
+fs.writeFileSync(file, wrapped);
+NODE
 done

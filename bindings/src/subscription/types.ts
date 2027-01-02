@@ -2437,5 +2437,49 @@ export interface ContractHealth {
    */
   version: string;
 }
-    export type ContractEvent = ChargedEvent | RefundedEvent | UpgradedEvent | CancelledEvent | FeePendingEvent | SubscribedEvent | ChargeFailedEvent | ExtraChargedEvent | FeeActivatedEvent | MandateEndedEvent | PauseChangedEvent | ReferralPaidEvent | SeatsChangedEvent | ChargeReceiptEvent | DisputeOpenedEvent | MarkedPastDueEvent | PartialChargeEvent | UsageReportedEvent | ChargeUpcomingEvent | MandateDeletedEvent | MandateUpdatedEvent | PastDueExpiredEvent | ProtocolPausedEvent | DisputeResolvedEvent | MandateExpiringEvent | MandateMigratedEvent | MandateUpgradedEvent | OperatorChangedEvent | ContractUpgradedEvent | DiscountAttachedEvent | MandateActivatedEvent | MandateCancelledEvent | MandateCompletedEvent | ProtocolUnpausedEvent | MaxChargesChangedEvent | SpendLimitChangedEvent | SpendLimitReachedEvent | GracePeriodStartedEvent | MandateTransferredEvent | ProtocolPauseChangedEvent | DisputeTimeoutChangedEvent | ExtraChargeCapChangedEvent | ChargeBatchLimitChangedEvent | CommittedRevenueChangedEvent;
+    export type ContractEvent = 
+      | ChargedEvent
+      | RefundedEvent
+      | UpgradedEvent
+      | CancelledEvent
+      | FeePendingEvent
+      | SubscribedEvent
+      | ChargeFailedEvent
+      | ExtraChargedEvent
+      | FeeActivatedEvent
+      | MandateEndedEvent
+      | PauseChangedEvent
+      | ReferralPaidEvent
+      | SeatsChangedEvent
+      | ChargeReceiptEvent
+      | DisputeOpenedEvent
+      | MarkedPastDueEvent
+      | PartialChargeEvent
+      | UsageReportedEvent
+      | ChargeUpcomingEvent
+      | MandateDeletedEvent
+      | MandateUpdatedEvent
+      | PastDueExpiredEvent
+      | ProtocolPausedEvent
+      | DisputeResolvedEvent
+      | MandateExpiringEvent
+      | MandateMigratedEvent
+      | MandateUpgradedEvent
+      | OperatorChangedEvent
+      | ContractUpgradedEvent
+      | DiscountAttachedEvent
+      | MandateActivatedEvent
+      | MandateCancelledEvent
+      | MandateCompletedEvent
+      | ProtocolUnpausedEvent
+      | MaxChargesChangedEvent
+      | SpendLimitChangedEvent
+      | SpendLimitReachedEvent
+      | GracePeriodStartedEvent
+      | MandateTransferredEvent
+      | ProtocolPauseChangedEvent
+      | DisputeTimeoutChangedEvent
+      | ExtraChargeCapChangedEvent
+      | ChargeBatchLimitChangedEvent
+      | CommittedRevenueChangedEvent;
     
